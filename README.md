@@ -119,6 +119,7 @@ Private personal infrastructure project. No license is granted for redistributio
 ## Documentation
 
 - [Implementation report](docs/report.md)
+- [Live Oracle deployment record](docs/deployment-oracle-amd-2.md)
 - [Operations runbook](docs/operations.md)
 - [Deployment](docs/deployment.md)
 - [Architecture](docs/architecture.md)

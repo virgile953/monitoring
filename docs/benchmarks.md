@@ -70,3 +70,10 @@ for a 1 GB VPS. Production figures should be re-measured with your retention and
 
 Re-run the benchmark after schema, index or protocol changes. Do not publish new numbers without
 recording the host, workload and command used.
+
+## Peak memory during deployment
+
+On the live 1 GiB Oracle host, the server cgroup reported a 315 MiB startup peak and about 90 MiB
+steady-state current memory. The agent cgroup reported a 192 MiB peak during startup/collectors and a
+54 MiB RSS at steady state. The agent unit therefore uses a 256 MiB cgroup limit rather than a value
+close to the startup peak.

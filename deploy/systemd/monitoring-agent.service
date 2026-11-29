@@ -33,9 +33,8 @@ CapabilityBoundingSet=
 AmbientCapabilities=
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 SystemCallArchitectures=native
-ReadWritePaths=/var/lib/monitoring-agent
-ReadOnlyPaths=/etc/monitoring-agent
-MemoryMax=192M
+ReadWritePaths=/var/lib/monitoring-agent /etc/monitoring-agent
+MemoryMax=256M
 TasksMax=64
 LimitNOFILE=8192
 

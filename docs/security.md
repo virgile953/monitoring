@@ -30,9 +30,14 @@ hostname broadly.
 
 ## Agent hardening
 
+The agent configuration and its parent directory are owned by the `monitoring-agent` user with
+`0600`/`0700` permissions so the agent can atomically persist its credential after enrollment. It is
+the only host path outside the agent data directory writable by the service; systemd `ReadWritePaths`
+allows only `/var/lib/monitoring-agent` and `/etc/monitoring-agent`.
+
 The agent runs as `monitoring-agent`, never root. The systemd unit sets `NoNewPrivileges`,
 `ProtectSystem=strict`, `ProtectHome`, empty capabilities, a restricted address-family list, a
-memory limit and a single writable data directory. It opens no inbound socket.
+memory limit and only the two scoped writable paths above. It opens no inbound socket.
 
 Expensive or privileged collectors are optional and fail independently. Docker metrics are disabled
 in provisioning defaults because read-only access to a Docker socket is not read-only in effect. If

@@ -1173,11 +1173,11 @@ ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true
 LockPersonality=true
-ReadWritePaths=/var/lib/monitoring-agent
+ReadWritePaths=/var/lib/monitoring-agent /etc/monitoring-agent
 CapabilityBoundingSet=
 AmbientCapabilities=
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-MemoryMax=160M
+MemoryMax=256M
 TasksMax=64
 TimeoutStopSec=20s
 
@@ -1215,7 +1215,7 @@ if ! id monitoring-agent >/dev/null 2>&1; then
   useradd --system --home-dir /var/lib/monitoring-agent --shell /usr/sbin/nologin monitoring-agent
 fi
 install -d -o monitoring-agent -g monitoring-agent -m 0750 /var/lib/monitoring-agent
-install -d -o root -g monitoring-agent -m 0750 /etc/monitoring-agent
+install -d -o monitoring-agent -g monitoring-agent -m 0700 /etc/monitoring-agent
 install -m 0755 "$TMP" /usr/local/bin/monitoring-agent
 cat > /etc/monitoring-agent/agent.json <<'AGENT_CONFIG'
 ${JSON.stringify(
@@ -1230,8 +1230,8 @@ ${JSON.stringify(
   2,
 )}
 AGENT_CONFIG
-chown root:monitoring-agent /etc/monitoring-agent/agent.json
-chmod 0640 /etc/monitoring-agent/agent.json
+chown monitoring-agent:monitoring-agent /etc/monitoring-agent/agent.json
+chmod 0600 /etc/monitoring-agent/agent.json
 cat > /etc/systemd/system/monitoring-agent.service <<'UNIT'
 ${service}UNIT
 systemctl daemon-reload

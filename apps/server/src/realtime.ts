@@ -13,7 +13,7 @@ import {
   DASHBOARD_MESSAGE_MAX_BYTES,
   DashboardClientMessageSchema,
 } from '@monitoring/protocol'
-import { DEFAULT_COLLECTION_INTERVALS, PROTOCOL_VERSION } from '@monitoring/shared'
+import { PROTOCOL_VERSION } from '@monitoring/shared'
 import { and, eq, isNull } from 'drizzle-orm'
 import type { EventBus } from './events.ts'
 import type { Logger } from './logger.ts'
@@ -531,11 +531,7 @@ export class RealtimeHub {
       protocolVersion: PROTOCOL_VERSION,
       serverTime: now,
       machineId: machine.id,
-      config: {
-        intervals: { ...DEFAULT_COLLECTION_INTERVALS },
-        dockerEnabled: true,
-        updatesEnabled: true,
-      },
+      config: {},
     })
     this.logger.info('agent.connected', {
       machineId: machine.id,
