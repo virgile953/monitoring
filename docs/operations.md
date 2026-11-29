@@ -1,0 +1,106 @@
+# Operations runbook
+
+## Health and readiness
+
+- Liveness: `GET /api/v1/health` on the application listener (and on the agent listener for a
+  standalone check).
+- Readiness: `GET /api/v1/ready` verifies SQLite is reachable and returns database size/page stats.
+- A 200 liveness response does not prove agents are connected. Check the Overview or
+  `GET /api/v1/overview`.
+
+Never put the health endpoints on the public internet without authentication unless you accept
+revealing that the service exists. `/api/v1/ready` requires a session unless requested from a trusted
+private address under the default private dashboard gate.
+
+## Logs
+
+Structured JSON is written to stdout/stderr and collected by systemd/Docker. Useful events:
+`agent.connected`, aggregation/retention summaries, provisioning step updates, backup failures,
+notification failures and HTTP errors. Secrets and PEMs are redacted before logging. Adjust with
+`LOG_LEVEL=debug` temporarily; revert to `info` afterwards.
+
+```bash
+sudo journalctl -u monitoring -f
+sudo journalctl -u monitoring-provisioner -f
+sudo journalctl -u monitoring-agent -f
+```
+
+## Agent lifecycle
+
+- **Pending:** token did not auto-approve. Approve the machine in the UI/API.
+- **Offline / unreachable:** check the agent unit, `/etc/monitoring-agent/agent.json`, DNS/Tailscale
+  reachability to the agent hostname, TLS trust and the credential. Do not expect the central server
+  to know why a host disappeared; the UI reports last observation only.
+- **Credential revoked:** create an identity-recovery token bound to the same machine, rerun the
+  installer, and confirm the new session replaces the old one.
+- **Version update:** a controlled update is initiated per machine, verifies the artifact checksum,
+  atomically replaces the binary, restarts and verifies heartbeat/version; failure restores the
+  `.previous` binary.
+
+Agent config changes for collector intervals and monitored services can be applied live. CPU/memory
+snapshot interval and heartbeat interval changes require an agent restart (known limitation).
+
+## Availability and alerts
+
+- Unreachable after `UNREACHABLE_AFTER_SECONDS` (default 20 s), offline after
+  `OFFLINE_AFTER_SECONDS` (60 s), then an incident grace period.
+- On-demand/development machines are expected to be offline and do not raise availability incidents.
+- Maintenance mode suppresses new incidents for that machine and is ended automatically when
+  `maintenanceUntil` passes.
+- Acknowledge incidents to record operator awareness; resolve manually only when the condition is
+  genuinely gone. Automatic recovery resolves the same condition key.
+- Notification jobs retry with backoff and retain delivery status. Test destinations before relying
+  on them.
+
+## Provisioning
+
+1. Add the SSH credential file under `PROVISIONING_KEY_DIR` (dedicated deployment key, not a personal
+   key), with mode 0600 and ownership of the provisioner user.
+2. Add the target to `PROVISIONING_ALLOWED_HOSTS`.
+3. Scan the host key and compare the fingerprint with an independent source before approving it.
+4. Queue the installation. Watch persistent steps over WebSocket/Jobs. Success requires authenticated
+   enrollment and the first valid telemetry snapshot; SSH success alone is not enough.
+5. If a job is interrupted, the worker recovers leases after expiry. Retry is safe/idempotent. Cancel
+   is honored between steps and cannot interrupt an in-flight SSH command.
+
+For a machine without SSH, use a manual enrollment token and the generated install command. The token
+is short-lived and single-use; it is removed from the agent config after successful enrollment.
+
+## Database maintenance and growth
+
+- WAL is checkpointed on shutdown and bounded by autocheckpoint. Monitor
+  **Settings → Backups** / `GET /api/v1/system/storage` for database, WAL and table sizes.
+- Aggregation watermarks prevent duplicate rollups after restart. Raw data is deleted only when
+  lower-resolution aggregates are persisted.
+- `incremental_vacuum` runs during retention; a full `VACUUM` requires stopping the service and
+  ensuring free disk space.
+- If the disk fills, stop ingestion/retention, free space, verify integrity, and restore a backup if
+  necessary. Never delete the database while the service is running.
+
+## Upgrade procedure
+
+1. Take a verified manual backup.
+2. Read release notes and check protocol compatibility.
+3. Build web/server and agent artifacts in a staging/CI environment.
+4. Install the new server, run migrations at startup, verify `/api/v1/ready`.
+5. Roll out agents one at a time; verify reconnection and telemetry.
+6. Keep the previous agent release available for rollback.
+
+The database schema is migrated forward automatically. Downgrades are not supported; restore a
+backup instead.
+
+## Certificate and proxy checks
+
+- Caddy handles certificates automatically; Traefik users must configure their resolver.
+- Verify WebSocket upgrades through the proxy (`/ws/dashboard` and `/ws/agent`) and that proxy
+  timeouts are longer than the agent's heartbeat/reconnect window.
+- Keep `TRUSTED_PROXIES` limited to the actual proxy addresses.
+- Test from outside and inside Tailscale separately: an internal success does not prove public
+  reachability, and vice versa.
+
+## Emergency contacts and recovery
+
+- Keep the external monitor (for example Uptime Kuma) independent of the monitoring VPS.
+- Store the database backups, `.env`, and agent signing public key in separate secure locations.
+- Follow [backups.md](backups.md) for central server loss, corruption, VPS replacement, secret rotation
+  and identity recovery.

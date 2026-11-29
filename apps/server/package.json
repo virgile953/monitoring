@@ -1,0 +1,24 @@
+{
+  "name": "@monitoring/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun --watch src/index.ts",
+    "start": "NODE_ENV=production bun dist/index.js"
+  },
+  "dependencies": {
+    "@monitoring/collectors": "workspace:*",
+    "@monitoring/database": "workspace:*",
+    "@monitoring/protocol": "workspace:*",
+    "@monitoring/shared": "workspace:*",
+    "better-auth": "^1.7.29",
+    "drizzle-orm": "^0.45.4",
+    "hono": "^4.13.23",
+    "nodemailer": "^10.6.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/nodemailer": "^8.0.2"
+  }
+}

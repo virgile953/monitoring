@@ -1,0 +1,112 @@
+# Architecture
+
+## Process model
+
+Two listeners run from one Bun process:
+
+| Listener      |          Default | Purpose                                                 |
+| ------------- | ---------------: | ------------------------------------------------------- |
+| Application   | `127.0.0.1:3000` | React frontend, `/api/v1`, Better Auth, `/ws/dashboard` |
+| Agent ingress | `127.0.0.1:3001` | authenticated enrollment proxy and `/ws/agent`          |
+
+The dashboard listener never accepts agent sockets and the agent listener serves no dashboard
+assets. A reverse proxy maps them to separate hostnames; Tailscale ACLs can restrict agent ingress
+to machines tagged as monitored. `apps/server/src/provisioner.ts` is a second, optional process
+that shares SQLite and the enrollment service but has no HTTP listener. It is the only component
+that opens SSH connections.
+
+The monitoring host runs the same agent as every other machine; there is no special local-only
+telemetry path.
+
+## Data flow
+
+```text
+Linux /proc /sys / sysfs ──► collectors ──► agent buffers ──► WSS /ws/agent
+                                                            │
+                 enrollment, authentication, sequence dedupe │
+                                                            ▼
+                                      TelemetryService ──► SQLite (WAL)
+                                                            │
+                rollups, retention, availability, alerts     ├──► /ws/dashboard
+                network delta accounting                     └──► REST history/overview
+```
+
+- Agents always connect outbound. They expose no listener.
+- Machine credentials are independent from dashboard sessions and cannot call admin APIs.
+- The server uses receipt time for connectivity and the observation time for history. Late samples
+  are stored but cannot overwrite newer live state.
+- Telemetry is buffered in a bounded agent queue and acknowledged over the socket. Sequence numbers
+  and a unique `(machine, session, sequence)` constraint make retries idempotent.
+
+## Shared protocol
+
+`packages/protocol` contains versioned Zod schemas for agent→server, server→agent, dashboard
+messages and DTOs. `PROTOCOL_VERSION` is 1. Incompatible agents receive a fatal
+`protocol_mismatch` error; they do not get silently degraded.
+
+Agent announcement carries the persistent machine ID, hostname, versions, boot/session IDs, OS,
+architecture, collectors, interfaces and optional Tailscale information. The server rejects an
+announcement whose machine ID does not match the authenticated credential.
+
+## Machine identity
+
+- The machine ID is a server-generated UUID stored in `/etc/monitoring-agent/agent.json` and in the
+  agent data directory. Hostname, IP and MAC are descriptive only.
+- The boot ID comes from `/proc/sys/kernel/random/boot_id`; the session ID is fresh per agent start.
+- Rebooting changes the boot ID; restarting the agent changes the session ID. Both are recorded and
+  visible in availability events.
+- Re-enrollment with a recovery token rotates the machine credential while keeping the identity.
+- A duplicate persistent identity connecting with a different credential is rejected explicitly
+  instead of silently merging machines.
+
+## Database
+
+Drizzle ORM over `bun:sqlite`, with WAL, foreign keys, a 5 second busy timeout and prepared
+statements. Timestamps are integer epoch milliseconds (Better Auth tables use Date for compatibility).
+
+Main groups:
+
+- Identity and inventory: `machines`, `machine_credentials`, `enrollment_tokens`,
+  `machine_inventory`, `machine_collectors`, `agent_sessions`, `availability_events`.
+- Telemetry: grouped `telemetry_snapshots` rows (one row per observation, not one row per scalar),
+  `filesystem_samples`, `disk_io_samples`, `network_interface_samples`, `network_interfaces`,
+  `network_state`, `telemetry_rollups`.
+- Accounting: `network_usage_hourly`, `network_usage_daily`, `provider_quota_groups`,
+  `provider_quota_members`.
+- Monitoring: `containers`, `services`, `synthetic_monitors`, `monitor_checks`.
+- Response: `alert_rules`, `incidents`, `incident_events`, `notification_destinations`,
+  `notification_jobs`, `notification_logs`.
+- Management: `provisioning_jobs`, `ssh_host_keys`, `agent_releases`, `audit_events`,
+  `app_settings`, `backups`.
+
+Telemetry uses wide rows with min/max/avg/last/count rollups. Cumulative network counters are never
+averaged; deltas are attributed to hourly UTC buckets using elapsed time. A boot/session change, a
+counter decrease or a long gap resets state and marks the affected usage incomplete instead of
+fabricating a traffic spike.
+
+Raw 5-second rows are deleted only after the 1-minute rollup watermark covers their cutoff, and each
+higher resolution follows the same rule. Daily usage and daily rollups are retained indefinitely by
+default.
+
+## Background jobs
+
+- Availability tick (5 s): receipt-time thresholds and maintenance windows.
+- Alert evaluation (15 s), notification delivery (5 s), synthetic monitors (5 s).
+- Aggregation (60 s): 1m from raw, then 15m, 1h, 1d; restart-safe watermarks.
+- Retention (hourly): rollup-gated deletion, checkpoint and incremental vacuum.
+- Backups: scheduled verified `VACUUM INTO` snapshots.
+- Provisioning worker: leases one persistent job at a time, renews a lease, recovers stale running
+  jobs and is cancellable between steps.
+
+## Frontend
+
+React 19 with TanStack Router, Query, Table and Charts, plus official shadcn/ui components. The
+dashboard receives an authoritative snapshot after each WebSocket reconnect, then applies incremental
+events. Historical queries use a resolution chosen from the requested range. Live samples are kept in
+bounded per-machine rings and rendered only by subscribed components. Missing samples are gaps, never
+zeroes.
+
+## Deliberate non-goals
+
+No PostgreSQL, Redis, Kubernetes, Next.js, Cloudflare-specific services, microservices, container
+execution, interactive shells or arbitrary remote command API are used.

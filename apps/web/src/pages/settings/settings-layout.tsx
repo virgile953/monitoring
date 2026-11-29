@@ -1,0 +1,371 @@
+import type { AppSettingsDTO } from '@monitoring/protocol'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
+import { type ReactNode, useEffect, useState } from 'react'
+import { toast } from 'sonner'
+import { ErrorState, LoadingState, PageHeader } from '@/components/page'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Switch } from '@/components/ui/switch'
+import { api, queryKeys } from '@/lib/api'
+import { cn } from '@/lib/utils'
+
+export type SettingsSection = keyof AppSettingsDTO
+
+const TABS: Array<{ section: SettingsSection; label: string; path: string }> = [
+  { section: 'general', label: 'General', path: '/settings/general' },
+  { section: 'authentication', label: 'Authentication', path: '/settings/authentication' },
+  { section: 'monitoring', label: 'Monitoring', path: '/settings/monitoring' },
+  { section: 'retention', label: 'Data retention', path: '/settings/retention' },
+]
+
+export function SettingsTabs({ active }: { active: string }) {
+  return (
+    <div className="mb-4 flex flex-wrap gap-1 border-b pb-2">
+      {TABS.map((tab) => (
+        <Link
+          key={tab.path}
+          to={tab.path}
+          className={cn(
+            'rounded-md px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground',
+            active === tab.section && 'bg-muted text-foreground',
+          )}
+        >
+          {tab.label}
+        </Link>
+      ))}
+      <Link
+        to="/settings/provider-quotas"
+        className={cn(
+          'rounded-md px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground',
+          active === 'quotas' && 'bg-muted text-foreground',
+        )}
+      >
+        Provider quotas
+      </Link>
+      <Link
+        to="/settings/notifications"
+        className={cn(
+          'rounded-md px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground',
+          active === 'notifications' && 'bg-muted text-foreground',
+        )}
+      >
+        Notifications
+      </Link>
+      <Link
+        to="/settings/backups"
+        className={cn(
+          'rounded-md px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground',
+          active === 'backups' && 'bg-muted text-foreground',
+        )}
+      >
+        Backups
+      </Link>
+    </div>
+  )
+}
+
+interface FieldDef {
+  key: string
+  label: string
+  description?: string
+  kind: 'text' | 'number' | 'boolean' | 'url'
+  suffix?: string
+}
+
+const FIELDS: Record<SettingsSection, FieldDef[]> = {
+  general: [
+    { key: 'instanceName', label: 'Instance name', kind: 'text' },
+    {
+      key: 'publicUrl',
+      label: 'Public URL',
+      kind: 'url',
+      description:
+        'Used in install commands and external links. Changing it does not reconfigure the web server.',
+    },
+    {
+      key: 'defaultTimezone',
+      label: 'Default timezone',
+      kind: 'text',
+      description: 'IANA timezone, for example Europe/Paris.',
+    },
+    {
+      key: 'dashboardPublic',
+      label: 'Allow public dashboard access',
+      kind: 'boolean',
+      description:
+        'When disabled, requests originating outside private or trusted networks are rejected before authentication.',
+    },
+  ],
+  monitoring: [
+    {
+      key: 'unreachableAfterSeconds',
+      label: 'Unreachable after',
+      kind: 'number',
+      suffix: 'seconds',
+    },
+    { key: 'offlineAfterSeconds', label: 'Offline after', kind: 'number', suffix: 'seconds' },
+    {
+      key: 'incidentGraceSeconds',
+      label: 'Availability incident grace',
+      kind: 'number',
+      suffix: 'seconds',
+    },
+    {
+      key: 'agentOutdatedAfterDays',
+      label: 'Agent outdated after',
+      kind: 'number',
+      suffix: 'days',
+    },
+    {
+      key: 'simulatorEnabled',
+      label: 'Development simulator',
+      kind: 'boolean',
+      description:
+        'Development-only. Simulated machines are marked and must never be enabled in production.',
+    },
+  ],
+  retention: [
+    { key: 'rawHours', label: 'Raw telemetry', kind: 'number', suffix: 'hours' },
+    { key: 'oneMinuteDays', label: '1-minute rollups', kind: 'number', suffix: 'days' },
+    { key: 'fifteenMinuteDays', label: '15-minute rollups', kind: 'number', suffix: 'days' },
+    { key: 'hourlyDays', label: 'Hourly rollups', kind: 'number', suffix: 'days' },
+    { key: 'availabilityEventDays', label: 'Availability events', kind: 'number', suffix: 'days' },
+    { key: 'monitorCheckDays', label: 'Synthetic monitor checks', kind: 'number', suffix: 'days' },
+  ],
+  authentication: [
+    {
+      key: 'twoFactorRequiredForAdmins',
+      label: 'Require two-factor authentication for admins',
+      kind: 'boolean',
+    },
+    { key: 'sessionExpiryDays', label: 'Session lifetime', kind: 'number', suffix: 'days' },
+  ],
+}
+
+export function SettingsFormPage({
+  section,
+  title,
+  description,
+  children,
+}: {
+  section: SettingsSection
+  title: string
+  description: string
+  children?: ReactNode
+}) {
+  const queryClient = useQueryClient()
+  const query = useQuery({
+    queryKey: queryKeys.settings,
+    queryFn: () => api.get<AppSettingsDTO>('/settings'),
+  })
+  const fields = FIELDS[section]
+  const [values, setValues] = useState<Record<string, string | number | boolean>>({})
+  useEffect(() => {
+    if (query.data)
+      setValues(query.data[section] as unknown as Record<string, string | number | boolean>)
+  }, [query.data, section])
+  const save = useMutation({
+    mutationFn: () => api.patch(`/settings/${section}`, values),
+    onSuccess: () => {
+      toast.success('Settings saved')
+      void queryClient.invalidateQueries({ queryKey: queryKeys.settings })
+    },
+    onError: (error) => toast.error(error instanceof Error ? error.message : 'Save failed'),
+  })
+  if (query.isLoading) return <LoadingState />
+  if (query.error) return <ErrorState error={query.error} onRetry={() => query.refetch()} />
+  return (
+    <div>
+      <PageHeader
+        title={title}
+        description={description}
+        actions={
+          <Button size="sm" onClick={() => save.mutate()} disabled={save.isPending}>
+            {save.isPending ? 'Saving…' : 'Save changes'}
+          </Button>
+        }
+      />
+      <SettingsTabs active={section} />
+      <Card>
+        <CardContent className="divide-y p-0">
+          {fields.map((field) => (
+            <div
+              key={field.key}
+              className="grid gap-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] sm:items-center"
+            >
+              <div>
+                <Label htmlFor={field.key} className="text-xs">
+                  {field.label}
+                </Label>
+                {field.description ? (
+                  <p className="mt-0.5 text-[11px] text-muted-foreground">{field.description}</p>
+                ) : null}
+              </div>
+              {field.kind === 'boolean' ? (
+                <div className="flex sm:justify-end">
+                  <Switch
+                    id={field.key}
+                    checked={Boolean(values[field.key])}
+                    onCheckedChange={(checked) =>
+                      setValues((current) => ({ ...current, [field.key]: checked }))
+                    }
+                  />
+                </div>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <Input
+                    id={field.key}
+                    type={
+                      field.kind === 'number' ? 'number' : field.kind === 'url' ? 'url' : 'text'
+                    }
+                    className="h-8 text-xs"
+                    value={String(values[field.key] ?? '')}
+                    onChange={(event) =>
+                      setValues((current) => ({
+                        ...current,
+                        [field.key]:
+                          field.kind === 'number' ? Number(event.target.value) : event.target.value,
+                      }))
+                    }
+                  />
+                  {field.suffix ? (
+                    <span className="shrink-0 text-[11px] text-muted-foreground">
+                      {field.suffix}
+                    </span>
+                  ) : null}
+                </div>
+              )}
+            </div>
+          ))}
+        </CardContent>
+      </Card>
+      {children}
+    </div>
+  )
+}
+
+const sectionCopy: Record<SettingsSection, { title: string; description: string }> = {
+  general: {
+    title: 'General settings',
+    description: 'Instance identity, external URL and access defaults.',
+  },
+  monitoring: {
+    title: 'Monitoring configuration',
+    description:
+      'Default availability thresholds and agent expectations. Per-machine overrides take precedence.',
+  },
+  retention: {
+    title: 'Data retention',
+    description:
+      'Raw samples are only deleted after the next rollup is durable. Aggregate ranges are resolved automatically by the API.',
+  },
+  authentication: {
+    title: 'Authentication',
+    description: 'Session policy and two-factor requirements for administrator accounts.',
+  },
+}
+
+export function GenericSettingsPage({ section }: { section: SettingsSection }) {
+  const copy = sectionCopy[section]
+  return (
+    <SettingsFormPage section={section} title={copy.title} description={copy.description}>
+      {section === 'authentication' ? <TwoFactorCard /> : null}
+    </SettingsFormPage>
+  )
+}
+
+function TwoFactorCard() {
+  const queryClient = useQueryClient()
+  const session = useQuery({
+    queryKey: queryKeys.session,
+    queryFn: async () =>
+      (await fetch('/api/v1/auth/me', { credentials: 'same-origin' })).ok
+        ? await (await fetch('/api/v1/auth/me', { credentials: 'same-origin' })).json()
+        : null,
+  })
+  const [enableData, setEnableData] = useState<{ totpURI: string; backupCodes: string[] } | null>(
+    null,
+  )
+  const [code, setCode] = useState('')
+  const enable = useMutation({
+    mutationFn: () =>
+      api.post<{ totpURI: string; backupCodes: string[] }>('/api/auth/two-factor/enable', {
+        password: prompt('Confirm your password to enable two-factor authentication') ?? '',
+      }),
+    onSuccess: (data) => setEnableData(data),
+    onError: (error) =>
+      toast.error(error instanceof Error ? error.message : 'Unable to enable 2FA'),
+  })
+  const verify = useMutation({
+    mutationFn: () => api.post('/api/auth/two-factor/verify-totp', { code }),
+    onSuccess: () => {
+      toast.success('Two-factor authentication enabled')
+      setEnableData(null)
+      setCode('')
+      void queryClient.invalidateQueries({ queryKey: queryKeys.session })
+    },
+    onError: (error) => toast.error(error instanceof Error ? error.message : 'Invalid code'),
+  })
+  const enabled = Boolean(
+    (session.data as { user?: { twoFactorEnabled?: boolean } } | null)?.user?.twoFactorEnabled,
+  )
+  return (
+    <Card className="mt-4">
+      <CardHeader>
+        <CardTitle className="text-sm">Two-factor authentication</CardTitle>
+        <CardDescription>
+          Add a TOTP authenticator as a second factor for this administrator account.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3 text-xs">
+        {enabled ? (
+          <p className="text-emerald-500">Two-factor authentication is enabled for this account.</p>
+        ) : enableData ? (
+          <>
+            <p>
+              Add this URI to your authenticator, then enter the six-digit code. Backup codes are
+              shown only once.
+            </p>
+            <code className="block break-all rounded-md border bg-muted/40 p-2 text-[10px]">
+              {enableData.totpURI}
+            </code>
+            <div className="grid grid-cols-2 gap-1 rounded-md border p-2 font-mono text-[10px] sm:grid-cols-4">
+              {enableData.backupCodes.map((backup) => (
+                <span key={backup}>{backup}</span>
+              ))}
+            </div>
+            <div className="flex max-w-xs gap-2">
+              <Input
+                className="h-8"
+                inputMode="numeric"
+                maxLength={6}
+                value={code}
+                onChange={(event) => setCode(event.target.value)}
+                placeholder="000000"
+              />
+              <Button
+                size="sm"
+                disabled={code.length < 6 || verify.isPending}
+                onClick={() => verify.mutate()}
+              >
+                Verify
+              </Button>
+            </div>
+          </>
+        ) : (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => enable.mutate()}
+            disabled={enable.isPending}
+          >
+            Enable two-factor authentication
+          </Button>
+        )}
+      </CardContent>
+    </Card>
+  )
+}

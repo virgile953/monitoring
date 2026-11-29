@@ -1,0 +1,359 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Link, Outlet, useNavigate } from '@tanstack/react-router'
+import {
+  ActivityIcon,
+  ArchiveIcon,
+  BellIcon,
+  BoxesIcon,
+  ChevronLeftIcon,
+  CircleUserIcon,
+  DatabaseIcon,
+  GaugeIcon,
+  HistoryIcon,
+  LayoutDashboardIcon,
+  LogOutIcon,
+  MenuIcon,
+  MonitorIcon,
+  MoonIcon,
+  NetworkIcon,
+  PackageIcon,
+  RocketIcon,
+  ScrollTextIcon,
+  SearchIcon,
+  SendIcon,
+  ServerIcon,
+  SettingsIcon,
+  ShieldCheckIcon,
+  SunIcon,
+  WifiOffIcon,
+  XIcon,
+} from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { toast } from 'sonner'
+import { CommandPalette } from '@/components/layout/command-palette'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { useLive } from '@/hooks/use-live'
+import { useTheme } from '@/hooks/use-theme'
+import { queryKeys } from '@/lib/api'
+import { cn } from '@/lib/utils'
+import { useCurrentPath, useSessionQuery } from '@/routes/root'
+
+const groups = [
+  {
+    label: 'Monitoring',
+    items: [
+      { label: 'Overview', to: '/', icon: LayoutDashboardIcon },
+      { label: 'Machines', to: '/machines', icon: ServerIcon },
+      { label: 'Network', to: '/network', icon: NetworkIcon },
+      { label: 'Services', to: '/services', icon: BoxesIcon },
+      { label: 'Alerts', to: '/alerts', icon: BellIcon },
+    ],
+  },
+  {
+    label: 'Management',
+    items: [
+      { label: 'Agent deployments', to: '/deployments', icon: RocketIcon },
+      { label: 'Agent versions', to: '/agent-versions', icon: PackageIcon },
+      { label: 'Infrastructure events', to: '/events', icon: HistoryIcon },
+      { label: 'Audit logs', to: '/audit', icon: ScrollTextIcon },
+    ],
+  },
+  {
+    label: 'Settings',
+    items: [
+      { label: 'General', to: '/settings/general', icon: SettingsIcon },
+      { label: 'Authentication', to: '/settings/authentication', icon: ShieldCheckIcon },
+      { label: 'Monitoring configuration', to: '/settings/monitoring', icon: ActivityIcon },
+      { label: 'Provider quotas', to: '/settings/provider-quotas', icon: GaugeIcon },
+      { label: 'Notifications', to: '/settings/notifications', icon: SendIcon },
+      { label: 'Data retention', to: '/settings/retention', icon: DatabaseIcon },
+      { label: 'Backups', to: '/settings/backups', icon: ArchiveIcon },
+    ],
+  },
+] as const
+
+const titles: Record<string, string> = {
+  '/': 'Overview',
+  '/machines': 'Machines',
+  '/network': 'Network',
+  '/services': 'Services',
+  '/alerts': 'Alerts',
+  '/deployments': 'Agent deployments',
+  '/agent-versions': 'Agent versions',
+  '/events': 'Infrastructure events',
+  '/audit': 'Audit logs',
+}
+
+function pageTitle(path: string): string {
+  if (titles[path]) return titles[path]
+  if (path.startsWith('/machines/')) return 'Machine detail'
+  if (path.startsWith('/settings/')) return 'Settings'
+  return 'Infrastructure'
+}
+
+export function AppShell() {
+  const path = useCurrentPath()
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const session = useSessionQuery()
+  const { status } = useLive()
+  const { theme, setTheme } = useTheme()
+  const [collapsed, setCollapsed] = useState(
+    () => localStorage.getItem('monitoring-sidebar') === 'collapsed',
+  )
+  const [mobileOpen, setMobileOpen] = useState(false)
+  const [paletteOpen, setPaletteOpen] = useState(false)
+
+  useEffect(() => {
+    localStorage.setItem('monitoring-sidebar', collapsed ? 'collapsed' : 'expanded')
+  }, [collapsed])
+
+  useEffect(() => {
+    setMobileOpen(false)
+  }, [])
+
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setPaletteOpen((open) => !open)
+      }
+    }
+    window.addEventListener('keydown', listener)
+    return () => window.removeEventListener('keydown', listener)
+  }, [])
+
+  const logout = useMutation({
+    mutationFn: async () => {
+      const response = await fetch('/api/auth/sign-out', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      })
+      if (!response.ok && response.status !== 401) throw new Error('Sign out failed')
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: queryKeys.session })
+      await navigate({ to: '/login' })
+    },
+    onError: (error: Error) => toast.error(error.message),
+  })
+
+  const cycleTheme = () =>
+    setTheme(theme === 'dark' ? 'light' : theme === 'light' ? 'system' : 'dark')
+  const ThemeIcon = theme === 'dark' ? MoonIcon : theme === 'light' ? SunIcon : MonitorIcon
+  const user = session.data?.user
+
+  return (
+    <div className="flex min-h-dvh bg-background">
+      {mobileOpen ? (
+        <button
+          type="button"
+          aria-label="Close navigation"
+          className="fixed inset-0 z-30 bg-black/60 md:hidden"
+          onClick={() => setMobileOpen(false)}
+        />
+      ) : null}
+      <aside
+        className={cn(
+          'fixed inset-y-0 left-0 z-40 flex w-60 flex-col border-r bg-card/60 transition-transform md:sticky md:top-0 md:h-dvh md:translate-x-0',
+          collapsed ? 'md:w-14' : 'md:w-60',
+          mobileOpen ? 'translate-x-0' : '-translate-x-full',
+        )}
+      >
+        <div className="flex h-12 items-center gap-2 border-b px-3">
+          <div className="flex size-7 shrink-0 items-center justify-center rounded-md border bg-background">
+            <ActivityIcon className="size-4 text-primary" />
+          </div>
+          {!collapsed ? (
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-xs font-semibold">Infrastructure</div>
+              <div className="truncate text-[10px] text-muted-foreground">Monitoring console</div>
+            </div>
+          ) : null}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="ml-auto hidden md:inline-flex"
+            onClick={() => setCollapsed((value) => !value)}
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          >
+            <ChevronLeftIcon className={cn('transition-transform', collapsed && 'rotate-180')} />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="ml-auto md:hidden"
+            onClick={() => setMobileOpen(false)}
+            aria-label="Close sidebar"
+          >
+            <XIcon />
+          </Button>
+        </div>
+
+        <nav className="scrollbar-thin flex-1 overflow-y-auto px-2 py-3">
+          {groups.map((group) => (
+            <div key={group.label} className="mb-4">
+              {!collapsed ? (
+                <div className="px-2 pb-1.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                  {group.label}
+                </div>
+              ) : null}
+              <div className="space-y-0.5">
+                {group.items.map((item) => {
+                  const active =
+                    item.to === '/'
+                      ? path === '/'
+                      : path === item.to || path.startsWith(`${item.to}/`)
+                  const link = (
+                    <Link
+                      key={item.to}
+                      to={item.to as never}
+                      className={cn(
+                        'flex h-8 items-center gap-2 rounded-md px-2 text-xs transition-colors',
+                        active
+                          ? 'bg-accent font-medium text-accent-foreground'
+                          : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground',
+                        collapsed && 'justify-center px-0',
+                      )}
+                    >
+                      <item.icon className="size-3.5 shrink-0" />
+                      {!collapsed ? (
+                        <span className="truncate">{item.label}</span>
+                      ) : (
+                        <span className="sr-only">{item.label}</span>
+                      )}
+                    </Link>
+                  )
+                  if (!collapsed) return link
+                  return (
+                    <Tooltip key={item.to}>
+                      <TooltipTrigger asChild>{link}</TooltipTrigger>
+                      <TooltipContent side="right">{item.label}</TooltipContent>
+                    </Tooltip>
+                  )
+                })}
+              </div>
+            </div>
+          ))}
+        </nav>
+
+        <div className="border-t p-2">
+          {!collapsed ? (
+            <div className="mb-1 flex items-center gap-2 rounded-md px-2 py-1.5">
+              <CircleUserIcon className="size-4 text-muted-foreground" />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[11px] font-medium">
+                  {user?.name ?? user?.email ?? 'Account'}
+                </div>
+                <div className="truncate text-[10px] text-muted-foreground">
+                  {user?.role ?? 'viewer'}
+                </div>
+              </div>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                onClick={() => logout.mutate()}
+                aria-label="Sign out"
+                disabled={logout.isPending}
+              >
+                <LogOutIcon />
+              </Button>
+            </div>
+          ) : (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="w-full"
+              onClick={() => logout.mutate()}
+              aria-label="Sign out"
+            >
+              <LogOutIcon />
+            </Button>
+          )}
+          {!collapsed ? (
+            <div className="px-2 text-[10px] text-muted-foreground">Protocol v1 · v0.1.0</div>
+          ) : null}
+        </div>
+      </aside>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-20 flex h-12 items-center gap-2 border-b bg-background/90 px-3 backdrop-blur">
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="md:hidden"
+            onClick={() => setMobileOpen(true)}
+            aria-label="Open navigation"
+          >
+            <MenuIcon />
+          </Button>
+          <div className="flex min-w-0 items-center gap-1.5 text-xs">
+            <span className="hidden text-muted-foreground sm:inline">monitoring</span>
+            <span className="hidden text-muted-foreground sm:inline">/</span>
+            <span className="truncate font-medium">{pageTitle(path)}</span>
+          </div>
+          <div className="ml-auto flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              className="mr-1 hidden h-7 items-center gap-2 rounded-md border bg-card px-2.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent sm:flex"
+            >
+              <SearchIcon className="size-3.5" />
+              Search
+              <kbd className="rounded border px-1 font-mono text-[9px]">⌘K</kbd>
+            </button>
+            <div
+              className={cn(
+                'mr-1 flex items-center gap-1.5 rounded-md border px-2 py-1 text-[10px]',
+                status === 'connected'
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : status === 'connecting'
+                    ? 'text-amber-600 dark:text-amber-400'
+                    : 'text-destructive',
+              )}
+              title={
+                status === 'connected' ? 'Live updates connected' : 'Live updates disconnected'
+              }
+            >
+              {status === 'connected' ? (
+                <span className="size-1.5 rounded-full bg-current" />
+              ) : (
+                <WifiOffIcon className="size-3" />
+              )}
+              <span className="hidden sm:inline">
+                {status === 'connected'
+                  ? 'Live'
+                  : status === 'connecting'
+                    ? 'Connecting'
+                    : 'Offline'}
+              </span>
+            </div>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={cycleTheme}
+                  aria-label={`Theme: ${theme}`}
+                >
+                  <ThemeIcon />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Theme: {theme}</TooltipContent>
+            </Tooltip>
+            {user?.role === 'admin' ? <Badge variant="outline">admin</Badge> : null}
+          </div>
+        </header>
+        <main className="min-w-0 flex-1 p-3 md:p-5">
+          <Outlet />
+        </main>
+      </div>
+
+      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
+    </div>
+  )
+}

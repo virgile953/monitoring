@@ -1,0 +1,43 @@
+[Unit]
+Description=Infrastructure Monitoring agent
+Documentation=https://monitoring.vbarbera.com/docs/agent
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/monitoring-agent/agent.json
+
+[Service]
+Type=simple
+User=monitoring-agent
+Group=monitoring-agent
+ExecStart=/usr/local/bin/monitoring-agent --config /etc/monitoring-agent/agent.json
+Restart=always
+RestartSec=10s
+TimeoutStopSec=20s
+KillSignal=SIGTERM
+UMask=0077
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+ReadWritePaths=/var/lib/monitoring-agent
+ReadOnlyPaths=/etc/monitoring-agent
+MemoryMax=192M
+TasksMax=64
+LimitNOFILE=8192
+
+[Install]
+WantedBy=multi-user.target

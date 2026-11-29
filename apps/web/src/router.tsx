@@ -1,0 +1,56 @@
+import { createRouter } from '@tanstack/react-router'
+import { agentVersionsRoute } from '@/pages/agent-versions'
+import { alertsRoute } from '@/pages/alerts'
+import { auditRoute } from '@/pages/audit'
+import { deploymentsRoute } from '@/pages/deployments'
+import { eventsRoute } from '@/pages/events'
+import { loginRoute } from '@/pages/login'
+import { machineDetailRoute } from '@/pages/machine-detail'
+import { machinesRoute } from '@/pages/machines'
+import { networkRoute } from '@/pages/network'
+import { overviewRoute } from '@/pages/overview'
+import { servicesRoute } from '@/pages/services'
+import { backupsRoute } from '@/pages/settings/backups'
+import { notificationsRoute } from '@/pages/settings/notifications'
+import { quotasRoute } from '@/pages/settings/quotas'
+import {
+  settingsAuthenticationRoute,
+  settingsGeneralRoute,
+  settingsMonitoringRoute,
+  settingsRetentionRoute,
+} from '@/pages/settings/sections'
+import { rootRoute } from '@/routes/root'
+
+export const routeTree = rootRoute.addChildren([
+  overviewRoute,
+  machinesRoute,
+  machineDetailRoute,
+  networkRoute,
+  servicesRoute,
+  eventsRoute,
+  alertsRoute,
+  deploymentsRoute,
+  agentVersionsRoute,
+  auditRoute,
+  settingsGeneralRoute,
+  settingsAuthenticationRoute,
+  settingsMonitoringRoute,
+  settingsRetentionRoute,
+  quotasRoute,
+  notificationsRoute,
+  backupsRoute,
+  loginRoute,
+])
+
+export const router = createRouter({
+  routeTree,
+  context: { queryClient: undefined! },
+  defaultPreload: 'intent',
+  scrollRestoration: true,
+})
+
+declare module '@tanstack/react-router' {
+  interface Register {
+    router: typeof router
+  }
+}

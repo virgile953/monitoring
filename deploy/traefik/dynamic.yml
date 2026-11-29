@@ -1,0 +1,36 @@
+# File-provider example. Adjust the entrypoint and certificate resolver names to
+# match the existing Traefik installation.
+http:
+  routers:
+    monitoring:
+      rule: Host(`monitoring.vbarbera.com`)
+      entryPoints: [websecure]
+      tls:
+        certResolver: letsencrypt
+      service: monitoring
+      middlewares: [monitoring-headers]
+    monitoring-agents:
+      rule: Host(`agents.vbarbera.com`)
+      entryPoints: [websecure]
+      tls:
+        certResolver: letsencrypt
+      service: monitoring-agents
+  services:
+    monitoring:
+      loadBalancer:
+        servers:
+          - url: http://127.0.0.1:3000
+    monitoring-agents:
+      loadBalancer:
+        servers:
+          - url: http://127.0.0.1:3001
+  middlewares:
+    monitoring-headers:
+      headers:
+        stsSeconds: 31536000
+        stsIncludeSubdomains: true
+        contentTypeNosniff: true
+        frameDeny: true
+        referrerPolicy: strict-origin-when-cross-origin
+        customResponseHeaders:
+          Server: ""

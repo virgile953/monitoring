@@ -1,0 +1,44 @@
+{
+  "name": "monitoring",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "bun run scripts/dev.ts",
+    "dev:server": "bun --watch apps/server/src/index.ts",
+    "dev:web": "bun run --cwd apps/web vite",
+    "dev:agent": "bun --watch apps/agent/src/index.ts --config ./agent.dev.json",
+    "build": "bun run build:web && bun run build:server",
+    "build:web": "bun run --cwd apps/web build",
+    "build:server": "bun build apps/server/src/index.ts apps/server/src/provisioner.ts --target=bun --outdir=apps/server/dist --sourcemap=external",
+    "start": "NODE_ENV=production bun apps/server/dist/index.js",
+    "typecheck": "bun run scripts/typecheck.ts",
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "format": "biome format --write .",
+    "test": "bun test --preload ./tests/setup.ts tests/*.test.ts",
+    "test:e2e": "playwright test",
+    "db:generate": "bunx drizzle-kit generate --config packages/database/drizzle.config.ts",
+    "db:migrate": "bun run packages/database/src/migrate-cli.ts",
+    "agent:build": "bun run scripts/build-agent.ts",
+    "package:deploy": "bun run scripts/package-deploy.ts",
+    "benchmark": "bun run scripts/benchmark.ts",
+    "seed:simulator": "bun run scripts/seed-simulator.ts"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.9",
+    "@playwright/test": "^1.65.1",
+    "@types/bun": "^1.4.5",
+    "@types/node": "^24.0.0",
+    "drizzle-kit": "^0.31.11",
+    "drizzle-orm": "^0.45.4",
+    "typescript": "^5.9.3"
+  },
+  "engines": {
+    "bun": ">=1.3.0"
+  }
+}

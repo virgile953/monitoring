@@ -1,0 +1,96 @@
+# Backup and recovery
+
+## What is backed up
+
+The SQLite database contains machine inventory, credentials (hashed), encrypted notification
+secrets, historical telemetry, incidents, provisioning metadata, users/sessions and settings. Treat
+every backup as a secret.
+
+Backups are created with SQLite `VACUUM INTO`, not by copying a live database file while ignoring its
+WAL. Each snapshot is opened read-only and checked with `PRAGMA integrity_check`; a SHA-256 checksum,
+size and verification status are recorded. Integrity failure marks the backup failed and raises a
+critical incident.
+
+- Default location: `BACKUP_DIR` (for example `/var/lib/monitoring/backups`).
+- Default schedule: `BACKUP_SCHEDULE_HOURS` (24 hours); retention `BACKUP_RETENTION_DAYS`.
+- Manual backups: **Settings → Backups → Create backup**, or `POST /api/v1/backups`.
+- At least the three newest verified backups are kept even when older than retention.
+
+Backups are stored locally only. Optional S3-compatible offsite storage is a documented enhancement
+and is not enabled in this version. If you add it, encrypt client-side and do not make it mandatory
+for restore.
+
+## Verify a backup
+
+```bash
+sha256sum /var/lib/monitoring/backups/<file>.sqlite
+sqlite3 /var/lib/monitoring/backups/<file>.sqlite 'PRAGMA integrity_check;'
+```
+
+The dashboard also shows checksum and verification status.
+
+## Restore after central server failure
+
+1. Stop the application and provisioning worker:
+   `sudo systemctl stop monitoring-provisioner monitoring`
+2. Preserve the current database and WAL for forensics:
+   `sudo cp -a /var/lib/monitoring/monitoring.sqlite* /var/lib/monitoring/failed-$(date +%s)/`
+3. Choose a verified backup. Copy it to `DATABASE_PATH` and ensure the service account owns it:
+
+   ```bash
+   sudo install -o monitoring -g monitoring -m 0600 backup.sqlite /var/lib/monitoring/monitoring.sqlite
+   sudo rm -f /var/lib/monitoring/monitoring.sqlite-wal /var/lib/monitoring/monitoring.sqlite-shm
+   ```
+4. Start only the central service, verify `/api/v1/ready`, sign in and inspect machines/history.
+5. Start the provisioner. Machines reconnect automatically and resume heartbeats; buffered agent
+   telemetry may arrive late and will be stored with observation timestamps. It cannot overwrite
+   newer live state.
+6. Confirm the backup scheduler and alert delivery work.
+
+Never start the old and new databases against the same data directory.
+
+## Restoring on a replacement VPS
+
+1. Provision the OS, users, directories and runtime as in [deployment.md](deployment.md).
+2. Restore the latest verified database before first start.
+3. Restore `/etc/monitoring/monitoring.env` from your secret store. The same `BETTER_AUTH_SECRET`
+   preserves user sessions; the same `MACHINE_TOKEN_PEPPER` preserves agent credential validation;
+   the same `ENCRYPTION_KEY` preserves notification secrets. If a secret was lost, expect to
+   re-enroll agents, sign in again or re-enter notification credentials.
+4. Install the same or a newer agent release manifest and signing public key.
+5. Set DNS/Tailscale to the new host, start the service and verify agent reconnections.
+6. Revoke and reissue SSH deployment keys if the host was compromised.
+
+Machines do **not** need to be re-enrolled if the database and pepper are restored. Their
+credentials remain valid and they retain their identity across the server replacement.
+
+## Database corruption
+
+If SQLite reports corruption:
+
+1. Stop the service immediately.
+2. Try a verified backup first. This is the reliable recovery path.
+3. Preserve the corrupt files. Do not run `VACUUM` or write to them before copying.
+4. As a last resort, open a copy and run `PRAGMA integrity_check`, `.recover` or `sqlite3 .dump`
+   depending on the failure, then rebuild a new database and validate migrations and foreign keys.
+5. Re-enroll machines whose credentials cannot be recovered. Historical data that cannot be
+   recovered is lost; never fabricate missing history.
+
+## Credential rotation
+
+- **Machine credential:** create a recovery enrollment token bound to the machine, rerun the agent
+  installer, then confirm the old credential is revoked.
+- **Dashboard sessions:** revoke sessions in Better Auth/admin tooling; rotate TOTP if compromise is
+  suspected.
+- **SSH keys:** replace files under `PROVISIONING_KEY_DIR`, update target `authorized_keys`, then
+  remove the old keys.
+- **Application secrets:** `BETTER_AUTH_SECRET` invalidates sessions; `MACHINE_TOKEN_PEPPER`
+  invalidates all machine credentials (plan a fleet re-enrollment); `ENCRYPTION_KEY` invalidates
+  stored notification credentials.
+
+## Monitoring the monitor
+
+The central service cannot reliably alert on its own outage. Maintain an independent external check,
+such as an existing Uptime Kuma instance, against the public/private health endpoint and dashboard.
+That external service is optional to the application runtime but required for credible
+self-monitoring.

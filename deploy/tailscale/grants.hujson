@@ -1,0 +1,39 @@
+{
+  // Example tailnet policy. Replace tags with the tags used in your tailnet.
+  // The monitoring server is tagged tag:monitoring-server; administrators and
+  // monitored machines have their own tags. Agents can reach only ingestion,
+  // and the provisioner can reach only SSH on explicitly tagged targets.
+  "tagOwners": {
+    "tag:monitoring-server": ["autogroup:admin"],
+    "tag:monitoring-admin": ["autogroup:admin"],
+    "tag:monitored": ["autogroup:admin"]
+  },
+  "grants": [
+    // Administrators may open the private dashboard.
+    {
+      "src": ["tag:monitoring-admin"],
+      "dst": ["tag:monitoring-server"],
+      "ip": ["tcp:443", "tcp:3000"]
+    },
+    // Agents may only reach the authenticated agent listener.
+    {
+      "src": ["tag:monitored"],
+      "dst": ["tag:monitoring-server"],
+      "ip": ["tcp:3001"]
+    },
+    // The restricted provisioner may reach SSH only on monitored targets.
+    {
+      "src": ["tag:monitoring-server"],
+      "dst": ["tag:monitored"],
+      "ip": ["tcp:22"]
+    }
+  ],
+  "ssh": [
+    {
+      "action": "check",
+      "src": ["tag:monitoring-server"],
+      "dst": ["tag:monitored"],
+      "users": ["monitoring-deploy"]
+    }
+  ]
+}

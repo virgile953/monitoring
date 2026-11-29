@@ -1,0 +1,6 @@
+process.env.NODE_ENV = 'test'
+process.env.BETTER_AUTH_SECRET = 'test-secret-value-at-least-32-characters-long'
+process.env.MACHINE_TOKEN_PEPPER = 'test-machine-token-pepper-value'
+process.env.ENCRYPTION_KEY = 'test-encryption-key-value-32-bytes!!'
+process.env.LOG_LEVEL = 'error'
+process.env.APP_URL = 'http://localhost:3000'

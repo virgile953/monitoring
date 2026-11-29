@@ -1,0 +1,148 @@
+import path from 'node:path'
+import {
+  ConfigError,
+  envBool,
+  envInt,
+  optionalEnv,
+  parseCommaList,
+} from '@monitoring/shared/env.ts'
+
+export type LogLevel = 'debug' | 'info' | 'warn' | 'error'
+
+export interface AppConfig {
+  env: 'development' | 'test' | 'production'
+  isProduction: boolean
+  appUrl: string
+  appPort: number
+  appHost: string
+  agentPort: number
+  agentHost: string
+  agentPublicUrl: string
+  databasePath: string
+  dataDir: string
+  backupsDir: string
+  artifactsDir: string
+  staticDir: string
+  authSecret: string
+  machineTokenPepper: string
+  encryptionKey: string
+  trustedOrigins: string[]
+  dashboardPublic: boolean
+  trustedProxies: string[]
+  provisioningEnabled: boolean
+  provisioningAllowedHosts: string[]
+  provisioningKeyDir: string
+  provisioningArtifactsDir: string
+  provisioningKnownHostsDir: string
+  simulatorEnabled: boolean
+  logLevel: LogLevel
+  rawRetentionHours: number
+  oneMinuteRetentionDays: number
+  fifteenMinuteRetentionDays: number
+  hourlyRetentionDays: number
+  availabilityRetentionDays: number
+  monitorCheckRetentionDays: number
+  backupRetentionDays: number
+  backupScheduleHours: number
+  adminEmail?: string
+  adminPassword?: string
+  agentSigningPublicKey?: string
+  agentLatestVersion: string
+  metrics: boolean
+}
+
+function repoRoot(): string {
+  return path.resolve(import.meta.dir, '..', '..', '..')
+}
+
+export function createConfig(overrides: Partial<AppConfig> = {}): AppConfig {
+  const env = (Bun.env.NODE_ENV as AppConfig['env']) ?? 'development'
+  const isProduction = env === 'production'
+  const appUrl = optionalEnv('APP_URL') ?? 'http://localhost:3000'
+  const authSecret = optionalEnv('BETTER_AUTH_SECRET') ?? 'dev-only-insecure-secret-change-me-000'
+
+  if (isProduction && (!optionalEnv('BETTER_AUTH_SECRET') || authSecret.length < 32)) {
+    throw new ConfigError('BETTER_AUTH_SECRET must be set to at least 32 characters in production')
+  }
+  if (isProduction && !appUrl.startsWith('https://') && !envBool('ALLOW_INSECURE_HTTP')) {
+    throw new ConfigError('APP_URL must use https in production (or set ALLOW_INSECURE_HTTP=true)')
+  }
+
+  const appPort = envInt('APP_PORT', 3000)
+  const agentPort = envInt('AGENT_PORT', 3001)
+  if (appPort === agentPort) throw new ConfigError('APP_PORT and AGENT_PORT must differ')
+
+  const dataDir = path.resolve(optionalEnv('DATA_DIR') ?? path.join(repoRoot(), 'data'))
+  const databasePath = path.resolve(
+    optionalEnv('DATABASE_PATH') ?? path.join(dataDir, 'monitoring.sqlite'),
+  )
+  const defaultAgentUrl = isProduction
+    ? `${appUrl.replace(/^http/, 'ws').replace(/:\d+$/, '')}:${agentPort}`
+    : `ws://127.0.0.1:${agentPort}`
+
+  const trustedOrigins = [
+    appUrl,
+    'http://localhost:5173',
+    'http://127.0.0.1:5173',
+    ...parseCommaList(optionalEnv('TRUSTED_ORIGINS')),
+  ]
+
+  const config: AppConfig = {
+    env,
+    isProduction,
+    appUrl,
+    appPort,
+    appHost: optionalEnv('APP_BIND_HOST') ?? '127.0.0.1',
+    agentPort,
+    agentHost: optionalEnv('AGENT_BIND_HOST') ?? '127.0.0.1',
+    agentPublicUrl: optionalEnv('AGENT_PUBLIC_URL') ?? defaultAgentUrl,
+    databasePath,
+    dataDir,
+    backupsDir: path.resolve(optionalEnv('BACKUP_DIR') ?? path.join(dataDir, 'backups')),
+    artifactsDir: path.resolve(
+      optionalEnv('AGENT_ARTIFACTS_DIR') ?? path.join(repoRoot(), 'artifacts', 'agent'),
+    ),
+    staticDir: path.resolve(
+      optionalEnv('STATIC_DIR') ?? path.join(repoRoot(), 'apps', 'web', 'dist'),
+    ),
+    authSecret,
+    machineTokenPepper: optionalEnv('MACHINE_TOKEN_PEPPER') ?? authSecret,
+    encryptionKey: optionalEnv('ENCRYPTION_KEY') ?? authSecret,
+    trustedOrigins: [...new Set(trustedOrigins)],
+    dashboardPublic: envBool('DASHBOARD_PUBLIC', false),
+    trustedProxies: parseCommaList(optionalEnv('TRUSTED_PROXIES') ?? '127.0.0.1,::1'),
+    provisioningEnabled: envBool('PROVISIONING_ENABLED', false),
+    provisioningAllowedHosts: parseCommaList(optionalEnv('PROVISIONING_ALLOWED_HOSTS')),
+    provisioningKeyDir: path.resolve(
+      optionalEnv('PROVISIONING_KEY_DIR') ?? '/etc/monitoring/ssh-keys',
+    ),
+    provisioningArtifactsDir: path.resolve(
+      optionalEnv('PROVISIONING_ARTIFACTS_DIR') ?? path.join(repoRoot(), 'artifacts', 'agent'),
+    ),
+    provisioningKnownHostsDir: path.resolve(
+      optionalEnv('PROVISIONING_KNOWN_HOSTS_DIR') ?? path.join(dataDir, 'known-hosts'),
+    ),
+    simulatorEnabled: envBool('SIMULATOR_ENABLED', false),
+    logLevel: (optionalEnv('LOG_LEVEL') as LogLevel) ?? 'info',
+    rawRetentionHours: envInt('RAW_RETENTION_HOURS', 24),
+    oneMinuteRetentionDays: envInt('ROLLUP_1M_RETENTION_DAYS', 30),
+    fifteenMinuteRetentionDays: envInt('ROLLUP_15M_RETENTION_DAYS', 90),
+    hourlyRetentionDays: envInt('ROLLUP_1H_RETENTION_DAYS', 365),
+    availabilityRetentionDays: envInt('AVAILABILITY_RETENTION_DAYS', 365),
+    monitorCheckRetentionDays: envInt('MONITOR_CHECK_RETENTION_DAYS', 90),
+    backupRetentionDays: envInt('BACKUP_RETENTION_DAYS', 14),
+    backupScheduleHours: envInt('BACKUP_SCHEDULE_HOURS', 24),
+    adminEmail: optionalEnv('ADMIN_EMAIL'),
+    adminPassword: optionalEnv('ADMIN_PASSWORD'),
+    agentSigningPublicKey: optionalEnv('AGENT_SIGNING_PUBLIC_KEY'),
+    agentLatestVersion: optionalEnv('AGENT_LATEST_VERSION') ?? '0.1.0',
+    metrics: envBool('METRICS_ENABLED', false),
+  }
+
+  if (config.simulatorEnabled && isProduction) {
+    // Allowed, but clearly flagged in the UI and logs. It must never be implicit.
+    console.warn('[config] SIMULATOR_ENABLED=true: simulated machines will be marked in the UI')
+  }
+
+  return { ...config, ...overrides }
+}

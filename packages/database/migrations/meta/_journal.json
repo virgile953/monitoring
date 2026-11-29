@@ -1,0 +1,27 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1795990183280,
+      "tag": "0000_steep_invaders",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1795990244121,
+      "tag": "0001_slimy_genesis",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1795991199820,
+      "tag": "0002_shallow_hiroim",
+      "breakpoints": true
+    }
+  ]
+}

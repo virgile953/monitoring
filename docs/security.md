@@ -1,0 +1,85 @@
+# Security architecture
+
+This application is a privileged infrastructure control plane. Compromise of the dashboard or the
+server host is serious. The following boundaries are intentional.
+
+## Dashboard authentication
+
+- Better Auth with secure, HTTP-only session cookies, origin/CSRF checks and rate limiting.
+- Public registration disabled. The first administrator is bootstrapped from environment variables.
+- TOTP two-factor authentication is supported. The UI exposes enrollment; recovery codes are shown
+  once and must be stored offline.
+- Administrator and read-only viewer roles. Sensitive operations also require a session created
+  within the last 15 minutes.
+- A private-network gate rejects dashboard/API requests from non-private addresses when
+  `DASHBOARD_PUBLIC=false`. Health, token-gated agent enrollment and downloads are exempt.
+
+Recommended: keep the dashboard on Tailscale, require 2FA for admins, and do not publish the agent
+hostname broadly.
+
+## Agent authentication
+
+- Each machine gets a unique high-entropy `mch_` credential; only its SHA-256+pepper hash is stored.
+- Credentials are scoped to one machine and cannot access `/api/v1` dashboard endpoints.
+- Revocation takes effect on the next connection or message.
+- Enrollment tokens are `enr_` values, single-use, short-lived (60 s–24 h), stored hashed, optional
+  auto-approval, and can be bound to one machine for recovery.
+- Unknown agents do not become trusted machines. Manual tokens without auto-approval create a
+  pending machine that an administrator must approve.
+- Agent local configuration is written mode 0600 and contains only its own credential and server URL.
+
+## Agent hardening
+
+The agent runs as `monitoring-agent`, never root. The systemd unit sets `NoNewPrivileges`,
+`ProtectSystem=strict`, `ProtectHome`, empty capabilities, a restricted address-family list, a
+memory limit and a single writable data directory. It opens no inbound socket.
+
+Expensive or privileged collectors are optional and fail independently. Docker metrics are disabled
+in provisioning defaults because read-only access to a Docker socket is not read-only in effect. If
+container monitoring is required, use a narrowly scoped socket proxy that exposes only container
+inspect/list/stats endpoints, grant the agent access to that proxy socket, and keep the rest of the
+agent hardened. Do not mount the host Docker socket into the central application.
+
+SMART details are currently reported as unavailable rather than obtained by granting broad root
+capabilities to the agent.
+
+## SSH provisioning
+
+- A separate process and Unix service account, no inbound listener.
+- Explicit `PROVISIONING_ALLOWED_HOSTS` allowlist (exact names or `*.suffix`).
+- Dedicated credential references resolve only to files below `PROVISIONING_KEY_DIR`; path traversal
+  is rejected.
+- Strict host-key checking is always enabled. A scanned fingerprint must be approved by an
+  administrator before jobs may use it. `UserKnownHostsFile` is a per-job file containing only the
+  approved key; global known hosts are disabled for the job.
+- Arguments are structured, commands are fixed by the worker, and user input is validated (no shell
+  interpolation or arbitrary command endpoint).
+- Jobs are time-bounded, leased, retryable, cancellable, audited and only succeed after authenticated
+  telemetry arrives.
+- The browser-facing app has no SSH keys and never executes the worker. In Docker the provisioner is
+  a separate profile mounting only its key directory and database.
+
+## Application hardening
+
+- Zod validation on every mutation and protocol message.
+- WebSocket origin and session validation; separate private agent ingress.
+- Message byte limits (512 KiB agent, 64 KiB dashboard), per-connection rate limits, bounded buffers
+  and slow-client disconnection.
+- Sensitive values (credentials, enrollment tokens, notification secrets, PEMs) are redacted from
+  logs and API DTOs. Notification config is encrypted at rest with AES-256-GCM.
+- Security headers and CSP in production; API responses are `no-store`.
+- Static file serving rejects path traversal.
+- SSRF protections for notifications and synthetic monitors: metadata endpoints are blocked,
+  redirects are revalidated hop by hop, and private targets require explicit monitor authorization.
+- Dependency auditing with `bun audit`; update dependencies deliberately and run the full test suite.
+
+Report a suspected compromise by rotating `BETTER_AUTH_SECRET`, `MACHINE_TOKEN_PEPPER` and
+`ENCRYPTION_KEY` only with a recovery plan: changing the pepper invalidates all machine credentials
+and the encryption key makes stored notification secrets unreadable. Revoke machine credentials,
+revoke sessions, rotate SSH keys and restore from a known-good backup where necessary.
+
+## Reverse proxy trust
+
+`TRUSTED_PROXIES` must list only loopback or the actual proxy addresses. Forwarded headers from
+untrusted clients are ignored by the client-IP logic. Never expose the Bun listeners directly to the
+public internet; bind them to loopback and let Caddy/Traefik terminate TLS.

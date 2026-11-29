@@ -1,0 +1,453 @@
+import type {
+  AlertKind,
+  AlertSeverity,
+  AvailabilityPolicy,
+  IncidentStatus,
+  MachineCategory,
+  MachineStatus,
+  MonitorType,
+  NotificationType,
+  Resolution,
+  UserRole,
+} from '@monitoring/shared'
+import type { HardwareInventory, Inventory, Service, TailscaleInfo } from './telemetry.ts'
+
+export interface MachineSummary {
+  id: string
+  displayName: string
+  hostname: string
+  status: MachineStatus
+  category: MachineCategory
+  availabilityPolicy: AvailabilityPolicy
+  provider: string | null
+  tags: string[]
+  incidentsMuted: boolean
+  architecture: string | null
+  os: string | null
+  osVersion: string | null
+  kernel: string | null
+  agentVersion: string | null
+  protocolVersion: number | null
+  bootId: string | null
+  sessionId: string | null
+  lastSeenAt: number | null
+  lastHeartbeatAt: number | null
+  lastObservationAt: number | null
+  firstSeenAt: number | null
+  uptimeSeconds: number | null
+  cpuPct: number | null
+  memoryPct: number | null
+  memoryUsedBytes: number | null
+  memoryTotalBytes: number | null
+  storagePct: number | null
+  storageUsedBytes: number | null
+  storageTotalBytes: number | null
+  netRxBps: number | null
+  netTxBps: number | null
+  ipAddresses: string[]
+  tailscaleDnsName: string | null
+  activeIncidents: number
+  collecting: boolean
+  maintenanceUntil: number | null
+  disabled: boolean
+  expectedOffline: boolean
+  createdAt: number
+  updatedAt: number
+}
+
+export interface MachineDetail extends MachineSummary {
+  notes: string | null
+  unreachableAfterSeconds: number
+  offlineAfterSeconds: number
+  incidentGraceSeconds: number
+  inventory: Inventory | null
+  tailscale: TailscaleInfo | null
+  interfaces: NetworkInterfaceDTO[]
+  services: ServiceDTO[]
+  containers: ContainerDTO[]
+  recentEvents: AvailabilityEventDTO[]
+  pendingUpdates: UpdatesDTO | null
+  agentUpdateAvailable: boolean
+}
+
+export interface NetworkInterfaceDTO {
+  id: number
+  machineId: string
+  name: string
+  classification: string
+  addresses: string[]
+  speedMbps: number | null
+  linkUp: boolean | null
+  monitored: boolean
+  accounting: boolean
+  lastSeenAt: number | null
+}
+
+export interface ServiceDTO extends Service {
+  machineId: string
+  monitored: boolean
+  ignored: boolean
+  updatedAt: number
+}
+
+export interface ContainerDTO {
+  id: string
+  machineId: string
+  name: string
+  image: string
+  state: string
+  status: string
+  health: string | null
+  restartCount: number
+  cpuPct: number | null
+  memoryBytes: number | null
+  memoryLimitBytes: number | null
+  networkRxBytes: number | null
+  networkTxBytes: number | null
+  blockReadBytes: number | null
+  blockWriteBytes: number | null
+  createdAt: number | null
+  startedAt: number | null
+  updatedAt: number
+}
+
+export interface UpdatesDTO {
+  pendingCount: number | null
+  securityCount: number | null
+  rebootRequired: boolean | null
+  checkedAt: number
+  detail: string | null
+}
+
+export interface AvailabilityEventDTO {
+  id: number
+  machineId: string
+  type: string
+  fromStatus: string | null
+  toStatus: string | null
+  at: number
+  details: Record<string, unknown> | null
+}
+
+export interface IncidentDTO {
+  id: string
+  ruleId: string | null
+  machineId: string | null
+  machineName: string | null
+  kind: AlertKind | 'synthetic'
+  severity: AlertSeverity
+  status: IncidentStatus
+  title: string
+  message: string
+  conditionKey: string
+  dedupeKey: string
+  startedAt: number
+  acknowledgedAt: number | null
+  acknowledgedBy: string | null
+  resolvedAt: number | null
+  lastNotifiedAt: number | null
+  context: Record<string, unknown> | null
+  events: IncidentEventDTO[]
+}
+
+export interface IncidentEventDTO {
+  id: number
+  incidentId: string
+  at: number
+  type: string
+  message: string
+  actor: string | null
+}
+
+export interface OverviewDTO {
+  serverTime: number
+  counts: {
+    total: number
+    online: number
+    degraded: number
+    unreachable: number
+    offline: number
+    maintenance: number
+    pending: number
+    disabled: number
+    expectedOffline: number
+    unexpectedOffline: number
+  }
+  incidents: { active: number; critical: number; warning: number }
+  capacity: {
+    onlineCpuCores: number
+    totalCpuCores: number
+    cpuUsagePct: number | null
+    onlineMemoryBytes: number
+    totalMemoryBytes: number
+    memoryUsedBytes: number | null
+    memoryUsagePct: number | null
+    storageTotalBytes: number
+    storageUsedBytes: number
+    storageUsagePct: number | null
+  }
+  network: {
+    rxBps: number
+    txBps: number
+    monthRxBytes: number
+    monthTxBytes: number
+    incompleteMachines: number
+  }
+  recentEvents: AvailabilityEventDTO[]
+  machines: MachineSummary[]
+  incidentsList: IncidentDTO[]
+}
+
+export interface ChartPoint {
+  t: number
+  min: number | null
+  max: number | null
+  avg: number | null
+  last: number | null
+  count: number
+}
+
+export interface TelemetryHistoryDTO {
+  machineId: string
+  resolution: Resolution
+  from: number
+  to: number
+  cpu: ChartPoint[]
+  memory: ChartPoint[]
+  storage: ChartPoint[]
+  diskRead: ChartPoint[]
+  diskWrite: ChartPoint[]
+  netRx: ChartPoint[]
+  netTx: ChartPoint[]
+  temperature: ChartPoint[]
+}
+
+export interface NetworkUsagePoint {
+  bucketStart: number
+  rxBytes: number
+  txBytes: number
+  coverageMs: number
+  complete: boolean
+  interfaces: Array<{ name: string; rxBytes: number; txBytes: number }>
+}
+
+export interface QuotaGroupDTO {
+  id: string
+  name: string
+  provider: string
+  monthlyOutboundLimitBytes: number | null
+  monthlyInboundLimitBytes: number | null
+  resetDay: number
+  softThresholdPct: number
+  notes: string | null
+  machineIds: string[]
+  machines: Array<{ id: string; displayName: string; txBytes: number; rxBytes: number }>
+  monthTxBytes: number
+  monthRxBytes: number
+  projectedTxBytes: number
+  utilizationPct: number | null
+  incomplete: boolean
+}
+
+export interface AlertRuleDTO {
+  id: string
+  name: string
+  kind: AlertKind
+  enabled: boolean
+  severity: AlertSeverity
+  threshold: number | null
+  comparator: string
+  durationSeconds: number
+  cooldownSeconds: number
+  recoveryThreshold: number | null
+  machineSelector: MachineSelector
+  maintenanceWindows: MaintenanceWindow[]
+  destinationIds: string[]
+  createdAt: number
+  updatedAt: number
+}
+
+export interface MachineSelector {
+  machineIds?: string[]
+  tags?: string[]
+  categories?: MachineCategory[]
+  providers?: string[]
+}
+
+export interface MaintenanceWindow {
+  days: number[]
+  startMinute: number
+  endMinute: number
+}
+
+export interface NotificationDestinationDTO {
+  id: string
+  name: string
+  type: NotificationType
+  enabled: boolean
+  config: Record<string, unknown>
+  createdAt: number
+  updatedAt: number
+}
+
+export interface SyntheticMonitorDTO {
+  id: string
+  name: string
+  type: MonitorType
+  target: string
+  machineId: string | null
+  intervalSeconds: number
+  timeoutMs: number
+  expectedStatus: number | null
+  expectedResult: string | null
+  failureThreshold: number
+  recoveryThreshold: number
+  maintenance: boolean
+  enabled: boolean
+  authorizedPrivate: boolean
+  status: 'unknown' | 'up' | 'down' | 'degraded'
+  lastCheckedAt: number | null
+  lastLatencyMs: number | null
+  lastError: string | null
+  tlsExpiresAt: number | null
+  consecutiveFailures: number
+  createdAt: number
+  updatedAt: number
+}
+
+export interface MonitorCheckDTO {
+  id: number
+  monitorId: string
+  checkedAt: number
+  success: boolean
+  latencyMs: number | null
+  statusCode: number | null
+  error: string | null
+  tlsExpiresAt: number | null
+}
+
+export interface AgentReleaseDTO {
+  id: string
+  version: string
+  arch: string
+  checksum: string
+  sizeBytes: number
+  protocolVersion: number
+  buildTimestamp: number
+  notes: string | null
+  channel: string
+  createdAt: number
+  installedMachines: number
+}
+
+export interface ProvisioningJobDTO {
+  id: string
+  machineId: string | null
+  machineName: string | null
+  type: string
+  status: string
+  steps: Array<{
+    key: string
+    label: string
+    status: string
+    detail: string | null
+    at: number | null
+  }>
+  host: string | null
+  port: number | null
+  username: string | null
+  credentialRef: string | null
+  hostKeyFingerprint: string | null
+  error: string | null
+  requestedBy: string | null
+  createdAt: number
+  startedAt: number | null
+  finishedAt: number | null
+  attempt: number
+  cancelRequested: boolean
+}
+
+export interface AuditEventDTO {
+  id: number
+  at: number
+  actorType: string
+  actorId: string | null
+  action: string
+  targetType: string | null
+  targetId: string | null
+  ip: string | null
+  details: Record<string, unknown> | null
+}
+
+export interface BackupDTO {
+  id: string
+  path: string
+  sizeBytes: number
+  checksum: string
+  status: string
+  createdAt: number
+  verifiedAt: number | null
+  error: string | null
+  trigger: string
+}
+
+export interface AppSettingsDTO {
+  general: {
+    instanceName: string
+    publicUrl: string
+    defaultTimezone: string
+    dashboardPublic: boolean
+  }
+  monitoring: {
+    unreachableAfterSeconds: number
+    offlineAfterSeconds: number
+    incidentGraceSeconds: number
+    agentOutdatedAfterDays: number
+    simulatorEnabled: boolean
+  }
+  retention: {
+    rawHours: number
+    oneMinuteDays: number
+    fifteenMinuteDays: number
+    hourlyDays: number
+    availabilityEventDays: number
+    monitorCheckDays: number
+  }
+  authentication: {
+    twoFactorRequiredForAdmins: boolean
+    sessionExpiryDays: number
+  }
+}
+
+export interface EnrollmentTokenDTO {
+  id: string
+  prefix: string
+  label: string
+  createdAt: number
+  expiresAt: number
+  usedAt: number | null
+  usedByMachineId: string | null
+  createdBy: string | null
+}
+
+export interface AuthUser {
+  id: string
+  name: string
+  email: string
+  role: UserRole
+  twoFactorEnabled: boolean
+}
+
+export interface AgentInstallInfo {
+  serverUrl: string
+  token: string
+  expiresAt: number
+  command: string
+  uninstallCommand: string
+}
+
+export interface InventoryDTO {
+  machineId: string
+  hardware: HardwareInventory | null
+  collectedAt: number | null
+}

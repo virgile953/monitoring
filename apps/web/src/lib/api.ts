@@ -1,0 +1,246 @@
+import type {
+  AuditEventDTO,
+  AuthUser,
+  AvailabilityEventDTO,
+  ContainerDTO,
+  EnrollmentTokenDTO,
+  MachineSummary,
+  NetworkInterfaceDTO,
+  NetworkUsagePoint,
+  QuotaGroupDTO,
+  ServiceDTO,
+  TelemetryHistoryDTO,
+} from '@monitoring/protocol'
+
+export interface ApiErrorBody {
+  error?: { code?: string; message?: string }
+}
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: string,
+  ) {
+    super(message)
+    this.name = 'ApiError'
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers)
+  if (init.body && !headers.has('content-type')) headers.set('content-type', 'application/json')
+  const url = path.startsWith('/api/') || path.startsWith('http') ? path : `/api/v1${path}`
+  const response = await fetch(url, { ...init, headers, credentials: 'same-origin' })
+  if (!response.ok) {
+    let body: ApiErrorBody = {}
+    try {
+      body = (await response.json()) as ApiErrorBody
+    } catch {
+      // Non-JSON error response.
+    }
+    throw new ApiError(
+      body.error?.message ?? `Request failed (${response.status})`,
+      response.status,
+      body.error?.code,
+    )
+  }
+  if (response.status === 204) return undefined as T
+  return (await response.json()) as T
+}
+
+export const api = {
+  get: <T>(path: string) => request<T>(path),
+  post: <T>(path: string, body?: unknown) =>
+    request<T>(path, {
+      method: 'POST',
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }),
+  patch: <T>(path: string, body: unknown) =>
+    request<T>(path, { method: 'PATCH', body: JSON.stringify(body) }),
+  delete: <T = void>(path: string) => request<T>(path, { method: 'DELETE' }),
+}
+
+export const queryKeys = {
+  session: ['session'] as const,
+  overview: ['overview'] as const,
+  machines: ['machines'] as const,
+  machine: (id: string) => ['machine', id] as const,
+  history: (id: string, range: string) => ['machine', id, 'history', range] as const,
+  latest: (id: string) => ['machine', id, 'latest'] as const,
+  networkUsage: (id: string, range: string) => ['machine', id, 'network-usage', range] as const,
+  interfaces: (id: string) => ['machine', id, 'interfaces'] as const,
+  incidents: (status?: string) => ['incidents', status ?? 'all'] as const,
+  incident: (id: string) => ['incident', id] as const,
+  alertRules: ['alert-rules'] as const,
+  services: ['services'] as const,
+  containers: ['containers'] as const,
+  network: ['network'] as const,
+  events: ['events'] as const,
+  audit: ['audit'] as const,
+  notifications: ['notifications'] as const,
+  quotas: ['quotas'] as const,
+  monitors: ['monitors'] as const,
+  releases: ['agent-releases'] as const,
+  tokens: ['enrollment-tokens'] as const,
+  hostKeys: ['host-keys'] as const,
+  provisioningJobs: ['provisioning-jobs'] as const,
+  settings: ['settings'] as const,
+  backups: ['backups'] as const,
+  storage: ['storage'] as const,
+  installInfo: ['install-info'] as const,
+}
+
+export interface SessionResponse {
+  user: AuthUser
+  session: { id: string; createdAt: string; expiresAt: string }
+}
+
+export async function fetchSession(): Promise<SessionResponse | null> {
+  try {
+    return await api.get<SessionResponse>('/api/v1/auth/me')
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) return null
+    throw error
+  }
+}
+
+export interface HistoryResponse extends Omit<TelemetryHistoryDTO, 'resolution'> {
+  from: number
+  to: number
+  resolution: string
+}
+
+export interface NetworkUsageResponse {
+  from: number
+  to: number
+  points: NetworkUsagePoint[]
+}
+
+export interface NetworkPageResponse {
+  usage: NetworkUsagePoint[]
+  quotas: QuotaGroupDTO[]
+  interfaces: NetworkInterfaceDTO[]
+}
+
+export interface ServiceWithMachine extends ServiceDTO {
+  machineName: string
+}
+
+export interface ContainerWithMachine extends ContainerDTO {
+  machineName: string
+}
+
+export interface EventWithMachine extends AvailabilityEventDTO {
+  machineName?: string
+}
+
+export interface MachineListResponse {
+  machines: MachineSummary[]
+}
+
+export interface HostKey {
+  host: string
+  port: number
+  keyType: string
+  fingerprint: string
+  status: 'pending' | 'approved'
+  approvedAt: number | null
+}
+
+export interface InstallInfo {
+  appUrl: string
+  agentUrl: string
+  protocols: number
+  arches: string[]
+  installCommand: string
+  uninstallCommand: string
+  rotateCommand: string
+}
+
+export interface EnrollmentTokenCreated extends EnrollmentTokenDTO {
+  token: string
+  installCommand?: string
+}
+
+export interface SettingSectionResponse {
+  section: string
+  value: Record<string, unknown>
+}
+
+export interface StorageStats {
+  databaseBytes: number
+  walBytes: number
+  backupsBytes?: number
+  tableRows?: number
+}
+
+export interface AuditResponse {
+  events: AuditEventDTO[]
+}
+
+export interface LatestSnapshot {
+  observedAt: number
+  receivedAt: number
+  cpuPct: number
+  cpuUserPct: number
+  cpuSystemPct: number
+  cpuIowaitPct: number
+  cpuStealPct: number
+  perCore: Array<number | null>
+  load1: number | null
+  load5: number | null
+  load15: number | null
+  memoryTotalBytes: number
+  memoryUsedBytes: number
+  memoryAvailableBytes: number
+  memoryCachedBytes: number | null
+  swapTotalBytes: number
+  swapUsedBytes: number
+  storageUsedBytes: number
+  storageTotalBytes: number
+  storagePct: number
+  temperatureMaxC: number | null
+  processCount: number
+  uptimeSeconds: number
+  netRxBps: number | null
+  netTxBps: number | null
+  diskReadBps: number | null
+  diskWriteBps: number | null
+}
+
+export interface LatestTelemetryResponse {
+  snapshot: LatestSnapshot | null
+  filesystems: Array<{
+    mount: string
+    fsType: string
+    device: string
+    totalBytes: number
+    usedBytes: number
+    availableBytes: number
+    readOnly: boolean
+  }>
+  disks: Array<{
+    device: string
+    readBytes: number
+    writeBytes: number
+    readOps: number
+    writeOps: number
+    utilizationPct: number | null
+    latencyMs: number | null
+  }>
+  network: Array<{
+    interface: string
+    rxBytes: number
+    txBytes: number
+    rxPackets: number
+    txPackets: number
+    rxErrors: number
+    txErrors: number
+    rxDropped: number
+    txDropped: number
+    rxBps: number | null
+    txBps: number | null
+    classification: string
+  }>
+}

@@ -1,0 +1,47 @@
+[Unit]
+Description=Infrastructure Monitoring restricted SSH provisioning worker
+Documentation=https://monitoring.vbarbera.com
+After=network-online.target monitoring.service
+Wants=network-online.target
+Requires=monitoring.service
+
+[Service]
+Type=simple
+User=monitoring-provisioner
+Group=monitoring-provisioner
+SupplementaryGroups=monitoring
+WorkingDirectory=/opt/monitoring
+EnvironmentFile=/etc/monitoring/provisioner.env
+ExecStart=/usr/bin/bun /opt/monitoring/apps/server/dist/provisioner.js
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=30s
+UMask=0077
+
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+ReadOnlyPaths=/etc/monitoring/ssh-keys
+ReadWritePaths=/var/lib/monitoring /run/monitoring-provisioner
+MemoryMax=384M
+TasksMax=128
+LimitNOFILE=16384
+
+[Install]
+WantedBy=multi-user.target

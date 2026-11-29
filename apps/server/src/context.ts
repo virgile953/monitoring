@@ -1,0 +1,101 @@
+import type { Database } from 'bun:sqlite'
+import type { AppDatabase } from '@monitoring/database'
+import type { AppConfig } from './config.ts'
+import { EventBus } from './events.ts'
+import type { Logger } from './logger.ts'
+import { AggregationService } from './services/aggregation.ts'
+import { AlertEngine } from './services/alerts.ts'
+import { AnalyticsService } from './services/analytics.ts'
+import { AuditService } from './services/audit.ts'
+import { AvailabilityService } from './services/availability.ts'
+import { BackupService } from './services/backups.ts'
+import { EnrollmentService } from './services/enrollment.ts'
+import { IncidentService } from './services/incidents.ts'
+import { MachineService } from './services/machines.ts'
+import { MonitorService } from './services/monitors.ts'
+import { NotificationService } from './services/notifications.ts'
+import { ProvisioningService } from './services/provisioning.ts'
+import { QuotaService } from './services/quotas.ts'
+import { AgentReleaseService } from './services/releases.ts'
+import { RetentionService } from './services/retention.ts'
+import { TelemetryService } from './services/telemetry.ts'
+
+export interface ServiceContainer {
+  config: AppConfig
+  db: AppDatabase
+  sqlite: Database
+  logger: Logger
+  bus: EventBus
+  audit: AuditService
+  machines: MachineService
+  enrollment: EnrollmentService
+  telemetry: TelemetryService
+  availability: AvailabilityService
+  aggregation: AggregationService
+  retention: RetentionService
+  quotas: QuotaService
+  notifications: NotificationService
+  incidents: IncidentService
+  alerts: AlertEngine
+  backups: BackupService
+  monitors: MonitorService
+  analytics: AnalyticsService
+  releases: AgentReleaseService
+  provisioning: ProvisioningService
+}
+
+export function createServices(input: {
+  config: AppConfig
+  db: AppDatabase
+  sqlite: Database
+  logger: Logger
+}): ServiceContainer {
+  const { config, db, sqlite, logger } = input
+  const bus = new EventBus(logger)
+  const audit = new AuditService(db)
+  const machines = new MachineService(db, bus, logger)
+  const enrollment = new EnrollmentService(db, config, bus, logger)
+  const telemetry = new TelemetryService(db, machines, bus, logger)
+  const notifications = new NotificationService(db, config, logger)
+  const incidents = new IncidentService(db, notifications, bus, logger)
+  const quotas = new QuotaService(db)
+  const availability = new AvailabilityService(db, machines, logger)
+  const aggregation = new AggregationService(db, config.rawRetentionHours, logger)
+  const retention = new RetentionService(db, sqlite, config, aggregation, enrollment, audit, logger)
+  const alerts = new AlertEngine(db, config, machines, incidents, quotas, logger)
+  const backups = new BackupService(db, sqlite, config, incidents, logger)
+  const monitors = new MonitorService(db, bus, logger)
+  const analytics = new AnalyticsService(db, machines, incidents)
+  const releases = new AgentReleaseService(
+    db,
+    config.artifactsDir,
+    bus,
+    logger,
+    config.agentSigningPublicKey,
+  )
+  const provisioning = new ProvisioningService(db, config, enrollment, bus, logger)
+
+  return {
+    config,
+    db,
+    sqlite,
+    logger,
+    bus,
+    audit,
+    machines,
+    enrollment,
+    telemetry,
+    availability,
+    aggregation,
+    retention,
+    quotas,
+    notifications,
+    incidents,
+    alerts,
+    backups,
+    monitors,
+    analytics,
+    releases,
+    provisioning,
+  }
+}

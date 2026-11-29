@@ -1,0 +1,46 @@
+# Public HTTPS deployment. Agents use a separate hostname served by the agent listener.
+# Replace the domain names and email. Do not proxy /ws/agent through the dashboard listener.
+{
+	email ops@vbarbera.com
+	servers {
+		protocols h1 h2
+	}
+}
+
+monitoring.vbarbera.com {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+	reverse_proxy 127.0.0.1:3000 {
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+	}
+}
+
+agents.vbarbera.com {
+	# Machine ingress. Restrict this hostname with the provider firewall or Tailscale ACLs.
+	reverse_proxy 127.0.0.1:3001 {
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+	}
+}
+
+# Private-only alternative: bind to the Tailscale address and use a private certificate.
+# Set the address with an environment variable or replace it literally.
+# monitoring.vbarbera.com {
+# 	bind 100.64.0.10
+# 	tls internal
+# 	reverse_proxy 127.0.0.1:3000
+# }
+#
+# agents.vbarbera.com {
+# 	bind 100.64.0.10
+# 	tls internal
+# 	reverse_proxy 127.0.0.1:3001
+# }
