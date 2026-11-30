@@ -29,8 +29,11 @@ import {
   type FilesystemSample,
   type GpuSample,
   type HardwareInventory,
+  type LatencyMeasurementReport,
+  type LatencyPlanTarget,
   type MemorySample,
   type NetworkInterfaceSample,
+  type ServerCommand,
   ServerToAgentMessageSchema,
   type Service,
   type SystemInventory,
@@ -91,6 +94,8 @@ export class AgentRuntime {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private announceTimer: ReturnType<typeof setTimeout> | null = null
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>()
+  private loopGeneration = 0
+  private ackTimer: ReturnType<typeof setTimeout> | null = null
   private seq = 0
   private outstandingSeq: number | null = null
   private readonly queue: TelemetryItem[] = []
@@ -114,6 +119,11 @@ export class AgentRuntime {
   private readonly collectors = new Map<string, CollectorState>()
   private readonly enabled = new Set<string>(ALL_COLLECTORS)
   private statusDirty = false
+  private latencyTargets: LatencyPlanTarget[] = []
+  private latencyRevision = ''
+  private readonly latencyDue = new Map<string, number>()
+  private readonly latencyReports: LatencyMeasurementReport[] = []
+  private readonly commandInFlight = new Set<string>()
 
   constructor(config: AgentConfig) {
     this.config = config
@@ -154,7 +164,7 @@ export class AgentRuntime {
       sessionId: this.sessionId,
       version: AGENT_VERSION,
     })
-    this.startLoops()
+    this.restartLoops()
     this.connect()
   }
 
@@ -164,6 +174,7 @@ export class AgentRuntime {
     this.stopLoops()
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer)
     if (this.announceTimer) clearTimeout(this.announceTimer)
+    if (this.ackTimer) clearTimeout(this.ackTimer)
     if (this.socket && this.connected) {
       try {
         this.socket.send(
@@ -185,18 +196,12 @@ export class AgentRuntime {
     log.info('agent stopped', { reason })
   }
 
-  private startLoops(): void {
-    this.restartLoops()
+  private restartLoops(): void {
+    for (const timer of this.timers.values()) clearTimeout(timer)
+    this.timers.clear()
+    this.loopGeneration += 1
     this.startLoop('heartbeat', heartbeatInterval(this.config), () => this.sendHeartbeat())
     this.startLoop('snapshot', this.snapshotInterval(), () => this.emitSnapshot())
-  }
-
-  private restartLoops(): void {
-    for (const [name, timer] of this.timers) {
-      if (name === 'heartbeat' || name === 'snapshot') continue
-      clearTimeout(timer)
-      this.timers.delete(name)
-    }
     if (this.enabled.has('cpu')) {
       this.startLoop('cpu', this.intervalFor('cpu'), () => this.collectCpuSample())
     }
@@ -242,6 +247,14 @@ export class AgentRuntime {
         false,
       )
     }
+    this.startLoop(
+      'latency',
+      5_000,
+      async () => {
+        await this.runDueLatencyProbes()
+      },
+      false,
+    )
   }
 
   private intervalFor(key: keyof typeof DEFAULT_COLLECTION_INTERVALS): number {
@@ -259,27 +272,23 @@ export class AgentRuntime {
     task: () => Promise<void> | void,
     immediate = true,
   ): void {
-    const cancelled = false
+    const generation = this.loopGeneration
     const tick = async () => {
-      if (cancelled || this.stopping) return
+      if (generation !== this.loopGeneration || this.stopping) return
       try {
         await task()
       } catch (error) {
         log.error('scheduled task failed', { task: name, error: (error as Error).message })
       }
-      if (!cancelled && !this.stopping) {
+      if (generation === this.loopGeneration && !this.stopping) {
         this.timers.set(name, setTimeout(tick, intervalMs))
       }
     }
-    if (immediate) {
-      this.timers.set(name, setTimeout(tick, 0))
-    } else {
-      this.timers.set(name, setTimeout(tick, intervalMs))
-    }
-    // Keep a reference for loops that need to be cancelled even before the first tick.
+    this.timers.set(name, setTimeout(tick, immediate ? 0 : intervalMs))
   }
 
   private stopLoops(): void {
+    this.loopGeneration += 1
     for (const timer of this.timers.values()) clearTimeout(timer)
     this.timers.clear()
   }
@@ -514,10 +523,35 @@ export class AgentRuntime {
   private flushQueue(): void {
     if (!this.connected || !this.announced || this.outstandingSeq !== null) return
     if (this.queue.length === 0) return
-    const batch = this.queue.slice(0, 120)
+    const batch: TelemetryItem[] = []
+    for (const item of this.queue.slice(0, 120)) {
+      const candidate = [...batch, item]
+      const size = JSON.stringify({
+        type: 'telemetry_batch',
+        bootId: this.bootId,
+        sessionId: this.sessionId,
+        items: candidate.map((entry) => ({
+          seq: entry.seq,
+          observedAt: entry.observedAt,
+          snapshot: entry.snapshot,
+        })),
+      }).length
+      if (size > AGENT_MESSAGE_MAX_BYTES * 0.8 && batch.length > 0) break
+      batch.push(item)
+    }
     const last = batch[batch.length - 1]
     if (!last) return
     this.outstandingSeq = last.seq
+    if (this.ackTimer) clearTimeout(this.ackTimer)
+    this.ackTimer = setTimeout(() => {
+      if (this.outstandingSeq !== null && this.socket) {
+        log.warn('telemetry acknowledgement timed out; reconnecting', { seq: this.outstandingSeq })
+        this.outstandingSeq = null
+        try {
+          this.socket.close(4002, 'ack timeout')
+        } catch {}
+      }
+    }, 15_000)
     this.sendMessage({
       type: 'telemetry_batch',
       bootId: this.bootId,
@@ -537,6 +571,8 @@ export class AgentRuntime {
   private handleAck(ackSeq: number): void {
     if (this.outstandingSeq !== null && ackSeq >= this.outstandingSeq) {
       this.outstandingSeq = null
+      if (this.ackTimer) clearTimeout(this.ackTimer)
+      this.ackTimer = null
     }
     while (this.queue.length && (this.queue[0]?.seq ?? 0) <= ackSeq) this.queue.shift()
     this.flushQueue()
@@ -627,6 +663,7 @@ export class AgentRuntime {
         linkUp: sample.linkUp,
       })),
       tailscale: this.tailscale,
+      capabilities: ['commands', 'latency', 'wol-relay'],
     }
     this.sendMessage(announcement)
     if (this.announceTimer) clearTimeout(this.announceTimer)
@@ -699,6 +736,7 @@ export class AgentRuntime {
           })
         }
         this.flushQueue()
+        this.flushLatencyReports()
         break
       }
       case 'ack':
@@ -706,6 +744,12 @@ export class AgentRuntime {
         break
       case 'config':
         this.applyServerConfig(message.config)
+        break
+      case 'command':
+        void this.handleCommand(message)
+        break
+      case 'latency_plan':
+        this.applyLatencyPlan(message.targets, message.revision)
         break
       case 'error':
         log.error('server reported error', { code: message.code, message: message.message })
@@ -716,6 +760,340 @@ export class AgentRuntime {
         void this.stop('manual')
         break
     }
+  }
+
+  private async handleCommand(message: ServerCommand): Promise<void> {
+    if (this.commandInFlight.has(message.requestId)) return
+    if (message.deadline < Date.now()) {
+      this.sendCommandResult(message.requestId, false, null, 'Command deadline expired')
+      return
+    }
+    if (this.commandInFlight.size >= 4) {
+      this.sendCommandResult(
+        message.requestId,
+        false,
+        null,
+        'Agent command concurrency limit reached',
+      )
+      return
+    }
+    this.commandInFlight.add(message.requestId)
+    let ok = true
+    let error: string | null = null
+    let result: Record<string, unknown> | null = null
+    try {
+      switch (message.command) {
+        case 'refresh_inventory':
+          await this.refreshInventory()
+          this.sendInventory()
+          result = { refreshed: true }
+          break
+        case 'refresh_collectors':
+          this.sendCollectorStatus()
+          result = { collectors: this.collectors.size }
+          break
+        case 'refresh_services':
+          await this.collectServiceSample()
+          this.sendServices()
+          result = { services: this.services.length }
+          break
+        case 'refresh_containers':
+          await this.collectContainerSample()
+          this.sendContainers()
+          result = { containers: this.containers.length, dockerEnabled: this.config.dockerEnabled }
+          break
+        case 'refresh_updates':
+          await this.collectUpdateSample()
+          result = { updates: this.updates }
+          break
+        case 'latency_refresh': {
+          const count = await this.runDueLatencyProbes(true)
+          result = { targets: count }
+          break
+        }
+      }
+    } catch (commandError) {
+      ok = false
+      error = String((commandError as Error)?.message ?? commandError).slice(0, 500)
+    } finally {
+      this.commandInFlight.delete(message.requestId)
+      this.sendCommandResult(message.requestId, ok, result, error)
+    }
+  }
+
+  private sendCommandResult(
+    requestId: string,
+    ok: boolean,
+    result: Record<string, unknown> | null,
+    error: string | null,
+  ): void {
+    if (!this.connected || !this.announced) return
+    this.sendMessage({
+      type: 'command_result',
+      bootId: this.bootId,
+      sessionId: this.sessionId,
+      requestId,
+      ok,
+      completedAt: Date.now(),
+      error,
+      result,
+    })
+  }
+
+  private sendServices(): void {
+    if (!this.connected || !this.announced) return
+    this.sendMessage({
+      type: 'services',
+      seq: this.nextSeq(),
+      bootId: this.bootId,
+      sessionId: this.sessionId,
+      observedAt: Date.now(),
+      services: this.services,
+    })
+  }
+
+  private sendContainers(): void {
+    if (!this.connected || !this.announced) return
+    this.sendMessage({
+      type: 'containers',
+      seq: this.nextSeq(),
+      bootId: this.bootId,
+      sessionId: this.sessionId,
+      observedAt: Date.now(),
+      containers: this.containers,
+    })
+  }
+
+  private applyLatencyPlan(targets: LatencyPlanTarget[], revision: string): void {
+    if (revision === this.latencyRevision) return
+    this.latencyRevision = revision
+    const now = Date.now()
+    const keys = new Set<string>()
+    this.latencyTargets = targets.slice(0, 64)
+    for (const target of this.latencyTargets) {
+      const key = `${target.targetMachineId}:${target.method}:${target.address}:${target.port ?? ''}`
+      keys.add(key)
+      if (!this.latencyDue.has(key)) {
+        const offset = target.offsetSeconds % Math.max(30, target.intervalSeconds)
+        this.latencyDue.set(key, now + offset * 1000)
+      }
+    }
+    for (const key of this.latencyDue.keys()) {
+      if (!keys.has(key)) this.latencyDue.delete(key)
+    }
+    log.info('latency plan applied', { revision, targets: this.latencyTargets.length })
+  }
+
+  private nextLatencyKey(target: LatencyPlanTarget): string {
+    return `${target.targetMachineId}:${target.method}:${target.address}:${target.port ?? ''}`
+  }
+
+  private async runDueLatencyProbes(force = false): Promise<number> {
+    const now = Date.now()
+    const due = this.latencyTargets
+      .filter((target) => {
+        const key = this.nextLatencyKey(target)
+        return force || (this.latencyDue.get(key) ?? 0) <= now
+      })
+      .slice(0, force ? 16 : 3)
+    if (!due.length) return 0
+    for (const target of due) {
+      this.latencyDue.set(
+        this.nextLatencyKey(target),
+        now + Math.max(30, target.intervalSeconds) * 1000,
+      )
+    }
+    const measurements = await Promise.all(due.map((target) => this.probeLatency(target)))
+    const report: LatencyMeasurementReport = {
+      targetMachineId: '',
+      transport: 'tailscale',
+      method: 'tcp',
+      address: '',
+      observedAt: 0,
+      minRttMs: null,
+      avgRttMs: null,
+      maxRttMs: null,
+      jitterMs: null,
+      packetLossPct: null,
+      probeCount: 0,
+      successCount: 0,
+      reachable: false,
+      directConnection: null,
+      relayed: null,
+      error: null,
+      ...measurements[0],
+    }
+    void report
+    this.latencyReports.push(...measurements)
+    if (this.latencyReports.length > 64) {
+      this.latencyReports.splice(0, this.latencyReports.length - 64)
+    }
+    this.flushLatencyReports()
+    return measurements.length
+  }
+
+  private flushLatencyReports(): void {
+    if (!this.connected || !this.announced || !this.latencyReports.length) return
+    const measurements = this.latencyReports.splice(0, 64)
+    this.sendMessage({
+      type: 'latency_report',
+      bootId: this.bootId,
+      sessionId: this.sessionId,
+      batchId: randomUUID(),
+      observedAt: Date.now(),
+      measurements,
+    })
+  }
+
+  private async probeLatency(target: LatencyPlanTarget): Promise<LatencyMeasurementReport> {
+    const base = {
+      targetMachineId: target.targetMachineId,
+      transport: target.transport,
+      method: target.method,
+      address: target.address,
+      observedAt: Date.now(),
+      minRttMs: null as number | null,
+      avgRttMs: null as number | null,
+      maxRttMs: null as number | null,
+      jitterMs: null as number | null,
+      packetLossPct: null as number | null,
+      probeCount: 3,
+      successCount: 0,
+      reachable: false,
+      directConnection: null as boolean | null,
+      relayed: null as boolean | null,
+      error: null as string | null,
+    }
+    try {
+      if (target.method === 'tcp') {
+        if (!target.port) return { ...base, error: 'unsupported: TCP port is not configured' }
+        const samples: number[] = []
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          const value = await this.tcpProbe(target.address, target.port)
+          if (value !== null) samples.push(value)
+        }
+        return {
+          ...base,
+          observedAt: Date.now(),
+          minRttMs: samples.length ? Math.min(...samples) : null,
+          avgRttMs: samples.length
+            ? samples.reduce((sum, value) => sum + value, 0) / samples.length
+            : null,
+          maxRttMs: samples.length ? Math.max(...samples) : null,
+          jitterMs: jitterOf(samples),
+          packetLossPct: ((3 - samples.length) / 3) * 100,
+          successCount: samples.length,
+          reachable: samples.length > 0,
+          error: samples.length ? null : 'TCP connection failed',
+        }
+      }
+      if (target.method === 'icmp') {
+        const ping = Bun.which('ping')
+        if (!ping) {
+          return {
+            ...base,
+            packetLossPct: null,
+            error: 'unsupported: ping executable is unavailable',
+          }
+        }
+        const result = await runProbeCommand(
+          [ping, '-n', '-c', '3', '-W', '1', target.address],
+          8_000,
+        )
+        const samples = [...result.output.matchAll(/\btime[=<]([\d.]+)\s*ms/gi)].map((match) =>
+          Number(match[1]),
+        )
+        const loss = Number(
+          result.output.match(/([\d.]+)%\s*packet loss/i)?.[1] ?? (samples.length ? 0 : 100),
+        )
+        return {
+          ...base,
+          observedAt: Date.now(),
+          minRttMs: samples.length ? Math.min(...samples) : null,
+          avgRttMs: samples.length
+            ? samples.reduce((sum, value) => sum + value, 0) / samples.length
+            : null,
+          maxRttMs: samples.length ? Math.max(...samples) : null,
+          jitterMs: jitterOf(samples),
+          packetLossPct: Number.isFinite(loss) ? loss : null,
+          successCount: samples.length,
+          reachable: samples.length > 0,
+          error: samples.length ? null : result.output.trim().slice(0, 200) || 'ICMP probe failed',
+        }
+      }
+      const tailscale = Bun.which('tailscale')
+      if (!tailscale) {
+        return { ...base, error: 'unsupported: tailscale CLI is unavailable' }
+      }
+      const result = await runProbeCommand([tailscale, 'ping', '--c', '3', target.address], 10_000)
+      const samples = [...result.output.matchAll(/\bin\s+([\d.]+)\s*ms/gi)].map((match) =>
+        Number(match[1]),
+      )
+      const relayed = /\bvia\s+DERP\b/i.test(result.output)
+      const direct = samples.length > 0 && /\bvia\s+(?!DERP)[^\s]+/i.test(result.output)
+      return {
+        ...base,
+        observedAt: Date.now(),
+        minRttMs: samples.length ? Math.min(...samples) : null,
+        avgRttMs: samples.length
+          ? samples.reduce((sum, value) => sum + value, 0) / samples.length
+          : null,
+        maxRttMs: samples.length ? Math.max(...samples) : null,
+        jitterMs: jitterOf(samples),
+        packetLossPct: ((3 - samples.length) / 3) * 100,
+        successCount: samples.length,
+        reachable: samples.length > 0,
+        directConnection: samples.length ? direct : null,
+        relayed: samples.length ? relayed : null,
+        error: samples.length
+          ? null
+          : result.output.trim().slice(0, 200) || 'Tailscale probe failed',
+      }
+    } catch (error) {
+      return { ...base, observedAt: Date.now(), error: (error as Error).message.slice(0, 200) }
+    }
+  }
+
+  private async tcpProbe(host: string, port: number): Promise<number | null> {
+    const start = performance.now()
+    return await new Promise<number | null>((resolve) => {
+      let finished = false
+      const finish = (value: number | null) => {
+        if (finished) return
+        finished = true
+        resolve(value)
+      }
+      const timeout = setTimeout(() => finish(null), 2_000)
+      Bun.connect({
+        hostname: host,
+        port,
+        socket: {
+          open(socket) {
+            clearTimeout(timeout)
+            finish(performance.now() - start)
+            try {
+              socket.end()
+            } catch {}
+          },
+          error() {
+            clearTimeout(timeout)
+            finish(null)
+          },
+          close() {
+            clearTimeout(timeout)
+            finish(null)
+          },
+          timeout() {
+            clearTimeout(timeout)
+            finish(null)
+          },
+          data() {},
+        },
+      }).catch(() => {
+        clearTimeout(timeout)
+        finish(null)
+      })
+    })
   }
 
   private applyServerConfig(config: CollectorConfig): void {
@@ -761,6 +1139,8 @@ export class AgentRuntime {
     this.connected = false
     this.announced = false
     this.outstandingSeq = null
+    if (this.ackTimer) clearTimeout(this.ackTimer)
+    this.ackTimer = null
     if (this.announceTimer) clearTimeout(this.announceTimer)
     if (this.stopping) return
     if (code === 4003) {
@@ -787,4 +1167,26 @@ export class AgentRuntime {
       this.connect()
     }, delay)
   }
+}
+
+function jitterOf(samples: number[]): number | null {
+  if (samples.length < 2) return null
+  let total = 0
+  for (let index = 1; index < samples.length; index += 1) {
+    total += Math.abs((samples[index] as number) - (samples[index - 1] as number))
+  }
+  return total / (samples.length - 1)
+}
+
+async function runProbeCommand(
+  command: string[],
+  timeoutMs: number,
+): Promise<{ code: number; output: string }> {
+  const child = Bun.spawn(command, { stdout: 'pipe', stderr: 'pipe' })
+  const timer = setTimeout(() => child.kill(), timeoutMs)
+  const output = await new Response(child.stdout).text()
+  const stderr = await new Response(child.stderr).text()
+  const code = await child.exited
+  clearTimeout(timer)
+  return { code, output: `${output}\n${stderr}`.slice(0, 4_000) }
 }
