@@ -12,6 +12,14 @@ import type {
 } from '@monitoring/shared'
 import type { HardwareInventory, Inventory, Service, TailscaleInfo } from './telemetry.ts'
 
+export interface MachineSparklinePoint {
+  t: number
+  cpu: number | null
+  memory: number | null
+  netRx: number | null
+  netTx: number | null
+}
+
 export interface MachineSummary {
   id: string
   displayName: string
@@ -48,6 +56,8 @@ export interface MachineSummary {
   tailscaleDnsName: string | null
   activeIncidents: number
   collecting: boolean
+  /** Persisted recent samples, oldest first. Populated by the inventory endpoints. */
+  sparkline?: MachineSparklinePoint[]
   maintenanceUntil: number | null
   disabled: boolean
   expectedOffline: boolean

@@ -285,21 +285,20 @@ export function createApp(input: {
     const provider = c.req.query('provider')
     const tag = c.req.query('tag')
     const search = c.req.query('search')?.toLowerCase()
-    return c.json({
-      machines: rows.filter((row) => {
-        if (status && row.status !== status) return false
-        if (category && row.category !== category) return false
-        if (provider && row.provider !== provider) return false
-        if (tag && !row.tags.includes(tag)) return false
-        if (
-          search &&
-          !`${row.displayName} ${row.hostname} ${row.provider ?? ''}`.toLowerCase().includes(search)
-        ) {
-          return false
-        }
-        return true
-      }),
+    const filtered = rows.filter((row) => {
+      if (status && row.status !== status) return false
+      if (category && row.category !== category) return false
+      if (provider && row.provider !== provider) return false
+      if (tag && !row.tags.includes(tag)) return false
+      if (
+        search &&
+        !`${row.displayName} ${row.hostname} ${row.provider ?? ''}`.toLowerCase().includes(search)
+      ) {
+        return false
+      }
+      return true
     })
+    return c.json({ machines: services.analytics.withSparklines(filtered) })
   })
 
   app.get('/api/v1/machines/:id', (c) => {

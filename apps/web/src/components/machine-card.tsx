@@ -9,7 +9,7 @@ import {
   HardDriveIcon,
   MemoryStickIcon,
 } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { type ReactNode, useMemo } from 'react'
 import { Sparkline } from '@/components/charts/metric-chart'
 import { MachineStatusBadge, StatusDot } from '@/components/status'
 import { Badge } from '@/components/ui/badge'
@@ -19,10 +19,35 @@ import { cn } from '@/lib/utils'
 
 export function MachineCard({ machine }: { machine: MachineSummary }) {
   const live = useLiveTelemetry(machine.id, 40)
-  const cpuData = live.map((point) => ({ t: point.t, value: point.cpu }))
-  const netData = live.map((point) => ({
+  // Start from persisted samples so a reload shows history immediately, then overlay live points.
+  const points = useMemo(() => {
+    const byTime = new Map<
+      number,
+      {
+        t: number
+        cpu: number | null
+        memory: number | null
+        netRx: number | null
+        netTx: number | null
+      }
+    >()
+    for (const point of machine.sparkline ?? []) byTime.set(point.t, point)
+    for (const point of live) {
+      byTime.set(point.t, {
+        t: point.t,
+        cpu: point.cpu,
+        memory: point.memory,
+        netRx: point.netRx,
+        netTx: point.netTx,
+      })
+    }
+    return [...byTime.values()].sort((a, b) => a.t - b.t).slice(-60)
+  }, [machine.sparkline, live])
+  const cpuData = points.map((point) => ({ t: point.t, value: point.cpu }))
+  const netData = points.map((point) => ({
     t: point.t,
-    value: (point.netRx ?? 0) + (point.netTx ?? 0),
+    value:
+      point.netRx === null && point.netTx === null ? null : (point.netRx ?? 0) + (point.netTx ?? 0),
   }))
   const netMax = Math.max(1, ...netData.map((point) => point.value ?? 0))
   const liveNet = live.length ? live[live.length - 1] : null
@@ -81,7 +106,7 @@ export function MachineCard({ machine }: { machine: MachineSummary }) {
           <div className="mt-3 grid grid-cols-2 gap-3">
             <div>
               <div className="mb-0.5 text-[9px] uppercase tracking-wider text-muted-foreground">
-                CPU history
+                CPU history · recent
               </div>
               {cpuData.length ? (
                 <Sparkline data={cpuData} color="var(--chart-1)" label="CPU" />
@@ -91,7 +116,7 @@ export function MachineCard({ machine }: { machine: MachineSummary }) {
             </div>
             <div>
               <div className="mb-0.5 text-[9px] uppercase tracking-wider text-muted-foreground">
-                Network history
+                Network history · recent
               </div>
               {netData.length ? (
                 <Sparkline data={netData} color="var(--chart-2)" label="Network" max={netMax} />
@@ -178,7 +203,7 @@ function Gauge({
 function NoSamples() {
   return (
     <div className="flex h-9 items-center justify-center rounded border border-dashed text-[9px] text-muted-foreground">
-      awaiting live sample
+      no recent samples
     </div>
   )
 }

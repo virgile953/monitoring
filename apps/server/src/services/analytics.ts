@@ -9,6 +9,8 @@ import {
 } from '@monitoring/database'
 import type {
   ChartPoint,
+  MachineSparklinePoint,
+  MachineSummary,
   NetworkUsagePoint,
   OverviewDTO,
   TelemetryHistoryDTO,
@@ -25,8 +27,54 @@ export class AnalyticsService {
     private readonly incidents: IncidentService,
   ) {}
 
+  /**
+   * Latest persisted samples per machine. These make card sparklines useful immediately after a
+   * page load, without waiting for the live WebSocket buffer to fill.
+   */
+  recentSparklines(machineIds: string[], limit = 60): Map<string, MachineSparklinePoint[]> {
+    const output = new Map<string, MachineSparklinePoint[]>()
+    for (const machineId of machineIds) {
+      const rows = this.db
+        .select({
+          observedAt: telemetrySnapshots.observedAt,
+          cpuPct: telemetrySnapshots.cpuPct,
+          memoryUsedBytes: telemetrySnapshots.memoryUsedBytes,
+          memoryTotalBytes: telemetrySnapshots.memoryTotalBytes,
+          netRxBps: telemetrySnapshots.netRxBps,
+          netTxBps: telemetrySnapshots.netTxBps,
+        })
+        .from(telemetrySnapshots)
+        .where(eq(telemetrySnapshots.machineId, machineId))
+        .orderBy(desc(telemetrySnapshots.observedAt))
+        .limit(limit)
+        .all()
+        .reverse()
+      output.set(
+        machineId,
+        rows.map((row) => ({
+          t: row.observedAt,
+          cpu: row.cpuPct,
+          memory:
+            row.memoryTotalBytes > 0 ? (row.memoryUsedBytes / row.memoryTotalBytes) * 100 : null,
+          netRx: row.netRxBps,
+          netTx: row.netTxBps,
+        })),
+      )
+    }
+    return output
+  }
+
+  withSparklines(summaries: MachineSummary[]): MachineSummary[] {
+    if (summaries.length === 0) return summaries
+    const sparklines = this.recentSparklines(summaries.map((machine) => machine.id))
+    return summaries.map((machine) => ({
+      ...machine,
+      sparkline: sparklines.get(machine.id) ?? [],
+    }))
+  }
+
   overview(): OverviewDTO {
-    const summaries = this.machines.listSummaries()
+    const summaries = this.withSparklines(this.machines.listSummaries())
     const rows = this.machines.listRows()
     const rowById = new Map(rows.map((row) => [row.id, row]))
     const count = (status: string) =>
