@@ -249,7 +249,8 @@ export function createApp(input: {
     const token = c.req.query('token')
     await tokenForDownload(token)
     const base = config.appUrl.replace(/\/$/, '')
-    const script = installScript(base, token ?? '')
+    const agentServer = (config.agentPublicUrl || base).replace(/\/$/, '')
+    const script = installScript(base, agentServer, token ?? '')
     return new Response(script, {
       headers: { 'content-type': 'text/x-shellscript; charset=utf-8', 'cache-control': 'no-store' },
     })
@@ -1148,7 +1149,7 @@ export async function getDashboardSession(auth: Auth, request: Request) {
   }
 }
 
-export function installScript(base: string, token: string): string {
+export function installScript(base: string, agentServer: string, token: string): string {
   const quotedBase = shellQuote(base)
   const quotedToken = shellQuote(token)
   const service = `[Unit]
@@ -1176,7 +1177,7 @@ LockPersonality=true
 ReadWritePaths=/var/lib/monitoring-agent /etc/monitoring-agent
 CapabilityBoundingSet=
 AmbientCapabilities=
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 MemoryMax=256M
 TasksMax=64
 TimeoutStopSec=20s
@@ -1220,7 +1221,7 @@ install -m 0755 "$TMP" /usr/local/bin/monitoring-agent
 cat > /etc/monitoring-agent/agent.json <<'AGENT_CONFIG'
 ${JSON.stringify(
   {
-    serverUrl: base,
+    serverUrl: agentServer,
     enrollmentToken: token,
     dataDir: '/var/lib/monitoring-agent',
     dockerEnabled: false,

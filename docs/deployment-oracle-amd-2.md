@@ -57,6 +57,10 @@ The central host monitors itself with the signed x64 agent:
 
 ## Operations notes
 
+- The dashboard and agent ingress use different hostnames. The generated installer is downloaded from
+  the dashboard host but writes `AGENT_PUBLIC_URL` into the agent configuration, so agents connect to
+  `agents.vbarbera.com` rather than the dashboard listener.
+
 - The VCN resolver (`169.254.169.254`) lagged the public DNS change; verify public records from an
   external resolver. Do not change the self-agent to the public hostname until it resolves on-host.
 - Certificates are valid until 2027-02-27 and renew through the existing HTTP challenge path.
