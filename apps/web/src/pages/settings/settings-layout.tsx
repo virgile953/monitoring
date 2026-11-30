@@ -9,7 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
-import { api, queryKeys } from '@/lib/api'
+import { ApiError, api, queryKeys } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
 export type SettingsSection = keyof AppSettingsDTO
@@ -272,8 +272,134 @@ export function GenericSettingsPage({ section }: { section: SettingsSection }) {
   const copy = sectionCopy[section]
   return (
     <SettingsFormPage section={section} title={copy.title} description={copy.description}>
-      {section === 'authentication' ? <TwoFactorCard /> : null}
+      {section === 'authentication' ? (
+        <>
+          <ChangePasswordCard />
+          <TwoFactorCard />
+        </>
+      ) : null}
     </SettingsFormPage>
+  )
+}
+
+function ChangePasswordCard() {
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmation, setConfirmation] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const mutation = useMutation({
+    mutationFn: () =>
+      api.post('/api/auth/change-password', {
+        currentPassword,
+        newPassword,
+        revokeOtherSessions: true,
+      }),
+    onSuccess: () => {
+      setCurrentPassword('')
+      setNewPassword('')
+      setConfirmation('')
+      setError(null)
+      toast.success('Password changed. Other sessions have been signed out.')
+    },
+    onError: (cause) => {
+      if (cause instanceof ApiError && (cause.status === 400 || cause.status === 401)) {
+        setError(
+          'Current password is incorrect, or your session has expired. Sign out and sign in again if it persists.',
+        )
+        return
+      }
+      setError(cause instanceof Error ? cause.message : 'Unable to change password')
+    },
+  })
+  const mismatch = confirmation.length > 0 && newPassword !== confirmation
+  const valid = newPassword.length >= 12 && !mismatch && confirmation.length > 0
+
+  return (
+    <Card className="mt-4">
+      <CardHeader>
+        <CardTitle className="text-sm">Password</CardTitle>
+        <CardDescription>
+          Choose a long, unique passphrase you can remember. Changing it signs out other sessions.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <form
+          className="grid max-w-lg gap-3"
+          onSubmit={(event) => {
+            event.preventDefault()
+            if (!valid || mutation.isPending) return
+            setError(null)
+            mutation.mutate()
+          }}
+        >
+          <div className="space-y-1">
+            <Label htmlFor="current-password">Current password</Label>
+            <Input
+              id="current-password"
+              type="password"
+              autoComplete="current-password"
+              value={currentPassword}
+              onChange={(event) => setCurrentPassword(event.target.value)}
+            />
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <Label htmlFor="new-password">New password</Label>
+              <Input
+                id="new-password"
+                type="password"
+                autoComplete="new-password"
+                minLength={12}
+                value={newPassword}
+                onChange={(event) => setNewPassword(event.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="confirm-password">Confirm new password</Label>
+              <Input
+                id="confirm-password"
+                type="password"
+                autoComplete="new-password"
+                minLength={12}
+                value={confirmation}
+                onChange={(event) => setConfirmation(event.target.value)}
+              />
+            </div>
+          </div>
+          <p className="text-[11px] text-muted-foreground">
+            At least 12 characters. A memorable multi-word passphrase is fine, but do not reuse a
+            password from another service.
+          </p>
+          {mismatch ? (
+            <p role="alert" className="text-[11px] text-destructive">
+              The new passwords do not match.
+            </p>
+          ) : null}
+          {error ? (
+            <p
+              role="alert"
+              className="rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1.5 text-xs text-destructive"
+            >
+              {error}
+            </p>
+          ) : null}
+          <div>
+            <Button
+              type="submit"
+              size="sm"
+              disabled={
+                !valid ||
+                mutation.isPending ||
+                currentPassword.length === 0 ||
+                newPassword === currentPassword
+              }
+            >
+              {mutation.isPending ? 'Changing…' : 'Change password'}
+            </Button>
+          </div>
+        </form>
+      </CardContent>
+    </Card>
   )
 }
 
