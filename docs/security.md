@@ -17,6 +17,11 @@ server host is serious. The following boundaries are intentional.
 Recommended: keep the dashboard on Tailscale, require 2FA for admins, and do not publish the agent
 hostname broadly.
 
+Administrators can change their own password from **Settings → Authentication**.
+The Better Auth endpoint requires the current password, enforces the configured minimum length and
+revokes other sessions after a successful change. The UI does not store the password or write it to
+logs. Use a unique passphrase rather than reusing a password from another service.
+
 ## Agent authentication
 
 - Each machine gets a unique high-entropy `mch_` credential; only its SHA-256+pepper hash is stored.
@@ -88,3 +93,19 @@ revoke sessions, rotate SSH keys and restore from a known-good backup where nece
 `TRUSTED_PROXIES` must list only loopback or the actual proxy addresses. Forwarded headers from
 untrusted clients are ignored by the client-IP logic. Never expose the Bun listeners directly to the
 public internet; bind them to loopback and let Caddy/Traefik terminate TLS.
+
+## Remote actions
+
+- The dashboard process has no SSH client path and receives no private keys. Only the isolated
+  provisioning worker opens SSH connections, using a dedicated credential directory and strict host
+  key checking with an ephemeral known-hosts file pinned to the approved fingerprint.
+- Every target must be in `PROVISIONING_ALLOWED_HOSTS`; every operation must exist in the typed
+  action registry; service/container/backup targets require a second exact authorization record.
+- Commands are fixed templates with validated arguments (unit names, immutable container ids,
+  UUIDs). There is no arbitrary command, shell, SCP path or interactive terminal endpoint.
+- Reboot/shutdown/stop actions require typed confirmation and create maintenance suppression.
+- Management host changes clear fingerprint approval, sudo state and capability history.
+- Agent commands travel over the authenticated agent socket and are scoped to one machine and a
+  short expiry. They cannot be used to run arbitrary commands.
+- Agent releases must carry a valid Ed25519 manifest signature, checksum and protocol/architecture
+  compatibility. Updates verify a new session and telemetry and retain a rollback path.

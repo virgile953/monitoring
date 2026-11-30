@@ -21,9 +21,9 @@ enabled or presented as complete.
   are flagged, never silently filled.
 - **No per-service traffic attribution** (for example Jellyfin) is attempted without service-level
   measurements.
-- **Agent release manifest signing is enforced by the server, but no automatic fleet update UI is
-  provided.** Updates are initiated per machine through the API/admin action and use the restricted
-  SSH worker; machines without SSH require manual reinstall. Only one update at a time is supported.
+- **Agent updates and rollouts require SSH management.** Signed releases, per-machine update/
+  reinstall/rollback and canary-first sequential rollouts are available in the UI. Machines without
+  SSH require a manual reinstall, and only one operation per machine runs at a time.
 - **S3-compatible offsite backups are not implemented.** Local verified backups meet the core
   requirement; offsite storage is an enhancement.
 - **Docker Compose provisioning worker** is an optional profile. It needs a bind-mounted dedicated key
@@ -33,21 +33,37 @@ enabled or presented as complete.
 - **Read-only viewer role exists in the API/auth model**, but the UI does not hide every admin control
   for viewers; the server still enforces authorization. Improving UI affordances is on the backlog.
 - **No multi-node central clustering or HA.** SQLite and one central process are deliberate.
-- **No arbitrary remote execution, interactive terminal, container restart or package installation
-  from the UI.** This restriction is intentional.
+- **No arbitrary remote execution or interactive terminal.** Service/container restart, package
+  upgrade, reboot, backup and Wake-on-LAN actions exist only through the typed registry and exact
+  per-machine allowlists. There is no free-form command field.
 - **The tests cover critical domain behavior, not every UI path.** Playwright covers login, overview,
-  machine detail, navigation, settings and mobile; destructive provisioning against real remote hosts
-  is not part of CI.
+  machine detail, lifecycle actions/SSH tabs, fleet/latency surfaces, navigation, settings and mobile;
+  destructive provisioning against real remote hosts is not part of CI.
 
 ## Post-MVP backlog
 
 1. Docker socket proxy packaging and least-privilege SMART helper.
 2. Hot-reload snapshot and heartbeat intervals on agent config updates, with acknowledgement.
-3. Agent update UI with per-machine release selection and rollback status timeline.
-4. Encrypted S3-compatible backup destination and restore verification job.
-5. Viewer-specific UI (hide admin-only actions) and finer-grained RBAC.
-6. Service restart actions with explicit allowlist, approval and audit.
-7. More distribution collectors (RPM/dnf, apk) and virtualization-specific inventory.
-8. Per-interface accounting preview and a guided quota-group onboarding flow.
-9. More comprehensive protocol fuzz/property tests and remote provisioning integration tests.
-10. Optional multi-node ingestion/HA design if scale genuinely requires it; do not add it preemptively.
+3. Encrypted S3-compatible backup destination and restore verification job.
+4. Viewer-specific UI (hide admin-only actions) and finer-grained RBAC.
+5. Scheduled maintenance windows and approval workflows for fleet actions.
+6. More distribution collectors (RPM/dnf, apk) and virtualization-specific inventory.
+7. Per-interface accounting preview and a guided quota-group onboarding flow.
+8. More comprehensive protocol fuzz/property tests and remote provisioning integration tests.
+9. Optional multi-node ingestion/HA design if scale genuinely requires it; do not add it preemptively.
+
+## Lifecycle and latency extension limitations
+
+- The action registry is curated rather than a general remote-execution API. Adding an action requires
+  a code change and review.
+- Service/container discovery does not automatically authorize actions; an administrator must add an
+  exact allowlist entry per machine.
+- Wake-on-LAN needs an approved relay with `wol` capability and a reachable broadcast domain; the UI
+  reports packet transmission separately from confirmed boot.
+- Fleet rollouts are sequential and canary-first by design. There is no parallel wave scheduler.
+  `deferredUntil` applies to SSH operations; deferred agent commands are rejected rather than
+  silently ignored.
+- Latency ICMP/Tailscale probing depends on the host tools/capabilities and Tailscale state. TCP probes
+  measure connection establishment, not application latency. Public-target probing should only be used
+  against infrastructure you control.
+- Latency alerts and packet-loss alerts have no default thresholds enabled; tune them per environment.

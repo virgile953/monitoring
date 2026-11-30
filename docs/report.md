@@ -12,13 +12,14 @@ Verified state at hand-off:
 
 - All eight TypeScript workspaces typecheck under strict settings.
 - Biome lint/format is clean.
-- 17 unit/integration tests pass (`bun run test`).
-- 8 Playwright browser tests pass.
+- 25 unit/integration tests pass (`bun run test`).
+- 10 Playwright browser tests pass.
 - The production frontend and bundled server build successfully; a bundled server was smoke-tested
   with real SQLite migrations and health/readiness.
 - A compiled x64 agent enrolled against a real server, connected, reported live CPU/memory/disk/
   network/filesystem/hardware/Tailscale telemetry, persisted history across queries, and reconnected
-  as an auto-approved machine. x64 and ARM64 artifacts are built and signed.
+  as an auto-approved machine. The 0.2.0 x64/ARM64 artifacts are built and signed; the 0.2.0 agent was
+  additionally exercised for remote agent commands and latency-plan execution.
 
 ## Architectural decisions
 
@@ -36,10 +37,26 @@ Verified state at hand-off:
 - **One protocol package.** Versioned Zod discriminated unions are shared by agent, server and browser
   DTOs. Protocol version 1 is enforced on announcement.
 
+## Lifecycle and latency extension
+
+- Persisted per-machine SSH management configuration with separate host-key approval, capability
+  probes, passwordless-sudo state and exact service/container/backup authorizations.
+- A typed action registry for agent refresh/restart, package planning/updates, service and container
+  start/stop/restart, backup units, reboot/shutdown and Wake-on-LAN. The browser never handles SSH
+  credentials; only the isolated worker runs fixed, validated commands.
+- Signed agent updates with architecture/protocol checks, checksum and manifest verification, atomic
+  replacement, new-session plus fresh-telemetry verification, automatic binary rollback, explicit
+  signed-release rollback, and canary-first persistent fleet rollouts.
+- Maintenance suppression around disruptive/high-risk operations and explicit polling of reboot and
+  shutdown outcomes without inventing success.
+- Approved directional latency pairs over Tailscale, LAN/private or public addresses using ICMP, TCP or
+  Tailscale ping; raw/5m/1h/1d storage; RTT, jitter, loss and direct/relayed path; a matrix with explicit
+  stale/unsupported/unconfigured states and rate-limited alert evaluation.
+
 ## Implemented functionality
 
-- Better Auth sessions, disabled public registration, admin bootstrap, roles, TOTP 2FA, session
-  revocation and recent-auth checks for sensitive operations.
+- Better Auth sessions, disabled public registration, admin bootstrap, roles, TOTP 2FA, self-service
+  password changes, session revocation and recent-auth checks for sensitive operations.
 - Persistent machine identity, single-use enrollment tokens, pending approval, duplicate-identity
   rejection, credential rotation/recovery and revocation.
 - Agent daemon: boot/session IDs, outbound WSS, heartbeats, sequence dedupe, bounded buffering,
@@ -98,7 +115,8 @@ static serving.
   out-of-order telemetry, session mismatch, network counter reset accounting, availability transitions,
   expected-offline suppression, alert deduplication and verified database backup/restore.
 - Browser: login failure, authenticated dashboard, live simulated machines, machine detail tabs,
-  Network/Services/Alerts navigation, sign out, settings persistence, mobile navigation.
+  Network/Services/Alerts navigation, sign out, settings persistence, mobile navigation, lifecycle
+  action/management tabs, fleet rollout preview and latency matrix.
 - Measured on one x86-64 development host: 962 snapshots/s ingestion, ~981 bytes/snapshot, 3.58 ms
   overview, 2–3 ms history queries, ~99 MB central RSS, ~73 MB agent RSS, ~0.1–0.3% CPU. See
   [benchmarks.md](benchmarks.md) for the full table and caveats.
@@ -115,11 +133,11 @@ multi-arch image and Compose, with an optional isolated provisioner profile. Ful
 
 See [limitations.md](limitations.md). Notably: Docker/SMART collectors require an external restricted
 helper/proxy and are not enabled by default; some interval changes require an agent restart; package
-updates are apt-only; local counters are not cloud billing; S3 offsite backups and a full agent-update
-UI are not implemented; no HA or arbitrary remote execution.
+updates are apt-only; local counters are not cloud billing; S3 offsite backups are not implemented; no HA or arbitrary
+remote execution.
 
 ## Remaining backlog
 
 The prioritized list is in [limitations.md](limitations.md). The highest-value next items are a
-packaged Docker socket proxy plus SMART helper, live interval acknowledgement, per-machine update UI
-and encrypted S3 backups.
+packaged Docker socket proxy plus SMART helper, live interval acknowledgement and encrypted S3
+backups.

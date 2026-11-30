@@ -116,6 +116,10 @@ Start with [docs/deployment.md](docs/deployment.md).
 
 Private personal infrastructure project. No license is granted for redistribution.
 
+- Controlled SSH machine actions with exact allowlists and typed confirmation.
+- Signed agent updates, explicit rollback and canary fleet rollouts.
+- Distributed agent-to-agent latency matrix.
+
 ## Documentation
 
 - [Implementation report](docs/report.md)

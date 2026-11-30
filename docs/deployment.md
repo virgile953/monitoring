@@ -18,11 +18,14 @@ Create service accounts and directories:
 
 ```bash
 sudo useradd --system --home /var/lib/monitoring --shell /usr/sbin/nologin monitoring
-sudo useradd --system --home /var/lib/monitoring --shell /usr/sbin/nologin monitoring-provisioner
-sudo install -d -o monitoring -g monitoring -m 0750 /var/lib/monitoring
+sudo useradd --system --user-group --create-home --home /var/lib/monitoring-provisioner \
+  --shell /usr/sbin/nologin monitoring-provisioner
+sudo install -d -o monitoring -g monitoring -m 2770 /var/lib/monitoring
+sudo install -d -o monitoring -g monitoring -m 0700 /var/lib/monitoring/backups
 sudo install -d -o root -g monitoring -m 0750 /etc/monitoring
-sudo install -d -o monitoring-provisioner -g monitoring-provisioner -m 0700 /etc/monitoring/ssh-keys
-sudo install -d -o monitoring-provisioner -g monitoring-provisioner -m 0700 /run/monitoring-provisioner
+sudo install -d -o root -g monitoring-provisioner -m 0750 /etc/monitoring/ssh-keys
+sudo install -d -o monitoring-provisioner -g monitoring-provisioner -m 0700 \
+  /var/lib/monitoring-provisioner/known-hosts
 ```
 
 Install the release under `/opt/monitoring` (tarball from `bun run package:deploy` or a git
@@ -70,6 +73,10 @@ Set ownership and install the units:
 sudo chown root:monitoring /etc/monitoring/monitoring.env
 sudo chmod 0640 /etc/monitoring/monitoring.env
 sudo cp deploy/systemd/monitoring.service /etc/systemd/system/
+# Needed only when the provisioner shares the SQLite WAL:
+sudo install -d /etc/systemd/system/monitoring.service.d
+sudo cp deploy/systemd/monitoring-db-sharing.conf \
+  /etc/systemd/system/monitoring.service.d/provisioning-db.conf
 sudo systemctl daemon-reload
 sudo systemctl enable --now monitoring
 curl -fsS http://127.0.0.1:3000/api/v1/ready
@@ -95,33 +102,51 @@ it is only needed when publishing a release.
 
 ## 3. Restricted SSH provisioning worker (optional)
 
-Provisioning is deliberately a separate process and service account. Enable it only on hosts that
+Provisioning is deliberately a separate process and service account. If the dashboard reports
+**SSH provisioning is disabled on this server**, that is expected until all of the following are true:
+
+1. `PROVISIONING_ENABLED=true` in the central environment.
+2. The isolated `monitoring-provisioner` worker is installed, running and using the same database.
+3. A dedicated SSH private key exists under `PROVISIONING_KEY_DIR` and its public key is authorized on
+   the target for a deployment account with narrowly scoped sudo rights.
+4. The target hostname is present in `PROVISIONING_ALLOWED_HOSTS`, and its observed host key has been
+   explicitly approved in the UI.
+
+Do not enable provisioning by copying a personal SSH key or by using a password login. Generate a
+deployment-only key, authorize it on the target, then enable the worker. Enable it only on hosts that
 need automatic installation:
 
-`/etc/monitoring/provisioner.env`:
+Add the provisioning settings to the **central** `/etc/monitoring/monitoring.env` (both processes
+read it). The worker unit also reads `/etc/monitoring/provisioner.env` for values unique to the
+worker:
 
 ```dotenv
-NODE_ENV=production
-DATABASE_PATH=/var/lib/monitoring/monitoring.sqlite
-DATA_DIR=/var/lib/monitoring
-BACKUP_DIR=/var/lib/monitoring/backups
-AGENT_ARTIFACTS_DIR=/opt/monitoring/artifacts/agent
-STATIC_DIR=/opt/monitoring/apps/web/dist
-BETTER_AUTH_SECRET=<same as central>
-MACHINE_TOKEN_PEPPER=<same as central>
-ENCRYPTION_KEY=<same as central>
 PROVISIONING_ENABLED=true
 PROVISIONING_ALLOWED_HOSTS=server1.example.com,*.internal.example.com
 PROVISIONING_KEY_DIR=/etc/monitoring/ssh-keys
-PROVISIONING_KNOWN_HOSTS_DIR=/run/monitoring-provisioner
+PROVISIONING_ARTIFACTS_DIR=/opt/monitoring/artifacts/agent
+PROVISIONING_KNOWN_HOSTS_DIR=/var/lib/monitoring-provisioner/known-hosts
 ```
 
+`/etc/monitoring/provisioner.env` only needs the worker-specific path when it differs from the
+central value:
+
+```dotenv
+PROVISIONING_KNOWN_HOSTS_DIR=/var/lib/monitoring-provisioner/known-hosts
+```
+
+The two processes share SQLite. The provisioner runs as `monitoring-provisioner` with supplementary
+group `monitoring`; the main unit uses the `monitoring-db-sharing.conf` drop-in (`UMask=0007`). Set
+the data directory to mode `2770` and existing database/WAL/SHM files to `0660`. The backups
+directory stays mode `0700` owned by `monitoring`. Do not weaken the database to world-readable.
+
 Place dedicated deployment keys in `/etc/monitoring/ssh-keys/` (one file per credential reference,
-owned by `monitoring-provisioner`, mode 0600). Add the corresponding public keys to
-`monitoring-deploy` on target machines with only the sudo rights required for installation. The
-worker refuses hosts outside the allowlist, never disables host-key verification, and requires an
-administrator-approved SSH fingerprint before a job can start. The main web process never executes
-SSH.
+owned by `monitoring-provisioner`, mode 0600, directory `root:monitoring-provisioner` mode 0750).
+OpenSSH rejects group-readable private keys even when the group is correct. Add the corresponding
+public keys to the deployment account on target machines with only the sudo rights required for
+installation. The worker refuses hosts outside the allowlist, never disables host-key verification,
+and requires an administrator-approved SSH fingerprint before a job can start. The main web process
+never executes SSH and cannot read the private key.
 
 Start it:
 
@@ -129,6 +154,7 @@ Start it:
 sudo cp deploy/systemd/monitoring-provisioner.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now monitoring-provisioner
+sudo systemctl is-active monitoring monitoring-provisioner
 ```
 
 If provisioning is disabled, do not start the worker and leave `PROVISIONING_ENABLED=false`.
@@ -166,7 +192,7 @@ a deliberate choice.
 The image is defined in `deploy/docker/Dockerfile`. Build a multi-architecture image with Buildx:
 
 ```bash
-docker buildx build --platform linux/amd64,linux/arm64 -f deploy/docker/Dockerfile -t registry.example.com/monitoring:0.1.0 --push .
+docker buildx build --platform linux/amd64,linux/arm64 -f deploy/docker/Dockerfile -t registry.example.com/monitoring:0.2.0 --push .
 ```
 
 For local Compose, `cd deploy/docker && cp ../../.env.example ../../.env`, edit it, then:

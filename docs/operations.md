@@ -66,6 +66,27 @@ snapshot interval and heartbeat interval changes require an agent restart (known
 For a machine without SSH, use a manual enrollment token and the generated install command. The token
 is short-lived and single-use; it is removed from the agent config after successful enrollment.
 
+## Controlled actions and fleet updates
+
+- Configure remote management only with a dedicated deployment identity and a host fingerprint
+  compared against an independent source. Enabling management does not grant any action by itself.
+- Services, containers and backups must be explicitly authorized per machine. Container targets are
+  immutable ids, not names.
+- A reboot, shutdown, stop or package update requires confirmation; high-risk actions require typing
+  the action id. The machine is temporarily suppressed from availability alerts while the action runs.
+- To roll out an agent, open **Agent versions → Fleet**, select a signed release, preview eligibility
+  and start a canary-first rollout. Offline machines are deferred by default; failed canaries pause
+  the rollout. Use **Retry failed** only after correcting the cause.
+- Explicit rollback requires `agentPreviousVersion` and a matching retained signed release. If it is
+  absent, update the machine normally instead.
+
+## Latency matrix
+
+Add approved pairs under **Network → Connectivity** (or the API). A target address must already be
+present in the target machine's inventory, and Tailscale transport requires a tailnet address. ICMP
+may be unavailable in restricted containers; use TCP or Tailscale ping. Stale, unsupported and
+unconfigured pairs are rendered distinctly. Latency and packet-loss alert rules ship disabled.
+
 ## Database maintenance and growth
 
 - WAL is checkpointed on shutdown and bounded by autocheckpoint. Monitor

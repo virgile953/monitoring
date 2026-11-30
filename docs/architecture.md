@@ -110,3 +110,29 @@ zeroes.
 
 No PostgreSQL, Redis, Kubernetes, Next.js, Cloudflare-specific services, microservices, container
 execution, interactive shells or arbitrary remote command API are used.
+
+## Management actions and fleet updates
+
+The browser never holds SSH credentials and the HTTP process never executes SSH. An administrator
+configures a management target (host, port, account, credential reference, network) and separately
+approves its host fingerprint. A typed action registry defines the only commands the isolated
+provisioning worker may run. Service and container targets must also exist in the machine-specific
+authorization table; backups must reference an allowlisted root-owned systemd unit/timer. Risky
+actions create a short-lived maintenance suppression so their own restart/disconnect does not raise
+an availability incident.
+
+Agent updates require a signed, checksum-verified release compatible with the machine architecture and
+protocol. The worker preserves a previous binary, installs atomically, verifies a new authenticated
+session and telemetry, and fall back to the previous binary if verification fails. Explicit rollback
+uses a retained signed release plus the same verification path. Fleet rollouts are sequential,
+canary-first, defer offline machines, stop on failure and persist job/rollout state.
+
+## Distributed latency
+
+Agents may receive an approved latency plan containing directional source/target pairs. Each target
+is a literal address that belongs to the target machine inventory, with an allowed transport
+(tailscale, LAN, private, public) and method (ICMP, TCP or Tailscale ping). The source probes on a
+configurable interval with bounded offset/jitter, reports RTT min/avg/max, jitter, loss and
+path information, and never receives credentials for another agent. The server deduplicates raw
+observations, keeps the newest current cell, rolls data up to 5m/1h/1d, and renders a directional
+matrix. Missing/stale pairs are shown as such rather than fabricated as healthy.
