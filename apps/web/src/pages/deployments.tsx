@@ -1,4 +1,9 @@
-import type { EnrollmentTokenDTO, MachineSummary, ProvisioningJobDTO } from '@monitoring/protocol'
+import type {
+  EnrollmentTokenDTO,
+  MachineSummary,
+  ProvisioningJobDTO,
+  ProvisioningOptionsDTO,
+} from '@monitoring/protocol'
 import {
   AVAILABILITY_POLICIES,
   CATEGORY_LABELS,
@@ -19,8 +24,9 @@ import {
   TerminalIcon,
   XCircleIcon,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
+import { HostKeyList } from '@/components/host-key-list'
 import { EmptyState, ErrorState, LoadingState, PageHeader } from '@/components/page'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -51,6 +57,7 @@ import {
   type InstallInfo,
   type MachineListResponse,
   queryKeys,
+  type ScannedHostKey,
 } from '@/lib/api'
 import { copyText } from '@/lib/utils'
 import { rootRoute } from '@/routes/root'
@@ -366,6 +373,8 @@ function ManualInstall() {
   )
 }
 
+const CUSTOM_PROVISION_HOST = '__custom_provision_host__'
+
 const initialForm = {
   displayName: '',
   host: '',
@@ -382,19 +391,64 @@ const initialForm = {
 function SshProvisioning() {
   const queryClient = useQueryClient()
   const [form, setForm] = useState(initialForm)
+  const [customHost, setCustomHost] = useState(false)
   const [hostKeys, setHostKeys] = useState<HostKey[]>([])
   const [selected, setSelected] = useState<HostKey | null>(null)
   const [dialog, setDialog] = useState(false)
   const [jobId, setJobId] = useState<string | null>(null)
+  const options = useQuery({
+    queryKey: queryKeys.provisioningOptions,
+    queryFn: () => api.get<ProvisioningOptionsDTO>('/provisioning/options'),
+  })
+  const configuredHosts = options.data?.hosts ?? []
+  const hostOptions =
+    form.host && !configuredHosts.some((item) => item.value === form.host)
+      ? [
+          {
+            value: form.host,
+            label: `${form.host} (current value, not in allowlist)`,
+            kind: 'hostname' as const,
+          },
+          ...configuredHosts,
+        ]
+      : configuredHosts
+  const credentials = options.data?.credentials ?? []
+  const credentialOptions =
+    form.credentialRef && !credentials.includes(form.credentialRef)
+      ? [form.credentialRef, ...credentials]
+      : credentials
+  const existingKeys = useQuery({
+    queryKey: queryKeys.hostKeys,
+    queryFn: () => api.get<HostKey[]>('/provisioning/host-keys'),
+  })
+
+  useEffect(() => {
+    if (!form.credentialRef && credentials.length === 1) {
+      setForm((current) => ({ ...current, credentialRef: credentials[0] ?? '' }))
+    }
+  }, [form.credentialRef, credentials])
 
   const scan = useMutation({
-    mutationFn: () =>
-      api.post<HostKey[]>('/provisioning/host-keys/scan', {
-        host: form.host.trim(),
-        port: Number(form.port),
-      }),
-    onSuccess: (keys) => {
-      setHostKeys(keys)
+    mutationFn: async () => {
+      const host = form.host.trim()
+      const port = Number(form.port)
+      const keys = await api.post<ScannedHostKey[]>('/provisioning/host-keys/scan', { host, port })
+      return { host, port, keys }
+    },
+    onSuccess: ({ host, port, keys }) => {
+      setHostKeys(
+        keys.map((key) => ({
+          ...key,
+          host,
+          port,
+          status:
+            existingKeys.data?.find(
+              (item) => item.host === host && item.port === port && item.keyType === key.keyType,
+            )?.status ?? 'pending',
+          approvedAt: null,
+        })),
+      )
+      setSelected(null)
       queryClient.invalidateQueries({ queryKey: queryKeys.hostKeys })
       toast.success(`${keys.length} host key(s) found — verify the fingerprint before approving.`)
     },
@@ -409,13 +463,17 @@ function SshProvisioning() {
       }),
     onSuccess: (_, key) => {
       setHostKeys((keys) =>
-        keys.map((item) => (item.keyType === key.keyType ? { ...item, status: 'approved' } : item)),
+        keys.map((item) =>
+          item.keyType === key.keyType ? { ...item, status: 'approved' as const } : item,
+        ),
       )
       setSelected((current) =>
-        current?.keyType === key.keyType ? { ...current, status: 'approved' } : current,
+        current?.keyType === key.keyType ? { ...current, status: 'approved' as const } : current,
       )
+      queryClient.invalidateQueries({ queryKey: queryKeys.hostKeys })
       toast.success('Host key approved')
     },
+    onError: (error) => toast.error(error instanceof Error ? error.message : 'Approval failed'),
   })
   const create = useMutation({
     mutationFn: () =>
@@ -476,11 +534,55 @@ function SshProvisioning() {
                 </div>
                 <div className="grid gap-1">
                   <Label>SSH host</Label>
-                  <Input
-                    value={form.host}
-                    onChange={(event) => field('host', event.target.value)}
-                    placeholder="100.x.y.z or host.tailnet.ts.net"
-                  />
+                  <Select
+                    value={customHost ? CUSTOM_PROVISION_HOST : form.host}
+                    onValueChange={(value) => {
+                      setHostKeys([])
+                      setSelected(null)
+                      if (value === CUSTOM_PROVISION_HOST) {
+                        setCustomHost(true)
+                        field('host', '')
+                        return
+                      }
+                      setCustomHost(false)
+                      field('host', value)
+                    }}
+                  >
+                    <SelectTrigger>
+                      <SelectValue placeholder="Select an allowlisted target" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {hostOptions.map((option) => (
+                        <SelectItem key={option.value} value={option.value}>
+                          {option.label}
+                        </SelectItem>
+                      ))}
+                      <SelectItem value={CUSTOM_PROVISION_HOST}>Other hostname or IP…</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  {customHost ? (
+                    <Input
+                      value={form.host}
+                      onChange={(event) => {
+                        field('host', event.target.value)
+                        setHostKeys([])
+                        setSelected(null)
+                      }}
+                      placeholder="new-machine.tail5fdf84.ts.net"
+                      aria-label="Custom SSH host"
+                    />
+                  ) : null}
+                  {options.data?.wildcards.length ? (
+                    <p className="text-[10px] text-muted-foreground">
+                      Custom hosts must match an allowed pattern:{' '}
+                      <span className="font-mono">{options.data.wildcards.join(', ')}</span>
+                    </p>
+                  ) : null}
+                  {options.data && !hostOptions.length ? (
+                    <p className="text-[10px] text-destructive">
+                      No SSH targets are allowlisted on the server.
+                    </p>
+                  ) : null}
                 </div>
                 <div className="grid gap-1">
                   <Label>Port</Label>
@@ -498,12 +600,31 @@ function SshProvisioning() {
                   />
                 </div>
                 <div className="grid gap-1">
-                  <Label>Credential reference</Label>
-                  <Input
+                  <Label>Private key file</Label>
+                  <Select
                     value={form.credentialRef}
-                    onChange={(event) => field('credentialRef', event.target.value)}
-                    placeholder="ovh-deploy"
-                  />
+                    onValueChange={(value) => field('credentialRef', value)}
+                    disabled={!credentialOptions.length}
+                  >
+                    <SelectTrigger>
+                      <SelectValue placeholder="No provisioning keys installed" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {credentialOptions.map((ref) => (
+                        <SelectItem key={ref} value={ref}>
+                          {ref}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-[10px] text-muted-foreground">
+                    Private key filename, not a key type.
+                  </p>
+                  {options.data && !credentialOptions.length ? (
+                    <p className="text-[10px] text-destructive">
+                      No key files found in the provisioning key directory.
+                    </p>
+                  ) : null}
                 </div>
                 <div className="grid gap-1">
                   <Label>Provider</Label>
@@ -557,48 +678,20 @@ function SshProvisioning() {
               </div>
               <Button
                 variant="outline"
-                disabled={!form.host || scan.isPending}
+                disabled={!form.host || !form.credentialRef || scan.isPending}
                 onClick={() => scan.mutate()}
               >
                 {scan.isPending ? <Loader2Icon className="animate-spin" /> : <ScanLineIcon />} Scan
                 host key
               </Button>
               {hostKeys.length ? (
-                <div className="space-y-2">
-                  <div className="text-[11px] text-muted-foreground">
-                    Verify these fingerprints against the machine console before approving.
-                  </div>
-                  {hostKeys.map((key) => (
-                    <div
-                      key={`${key.host}:${key.port}:${key.keyType}`}
-                      className="rounded-md border p-2 text-[11px]"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-medium">{key.keyType}</span>
-                        <Badge variant={key.status === 'approved' ? 'success' : 'warning'}>
-                          {key.status}
-                        </Badge>
-                      </div>
-                      <code className="mt-1 block break-all text-[10px] text-muted-foreground">
-                        {key.fingerprint}
-                      </code>
-                      <div className="mt-2 flex gap-2">
-                        {key.status !== 'approved' ? (
-                          <Button size="sm" variant="outline" onClick={() => approve.mutate(key)}>
-                            Approve
-                          </Button>
-                        ) : null}
-                        <Button
-                          size="sm"
-                          variant={selected?.keyType === key.keyType ? 'default' : 'ghost'}
-                          onClick={() => setSelected(key)}
-                        >
-                          Use for job
-                        </Button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                <HostKeyList
+                  keys={hostKeys}
+                  selectedKeyType={selected?.keyType}
+                  approving={approve.isPending}
+                  onApprove={(key) => approve.mutate(key as HostKey)}
+                  onSelect={(key) => setSelected(key as HostKey)}
+                />
               ) : null}
               {selected ? (
                 <div className="rounded-md border border-emerald-500/30 p-2 text-[11px]">

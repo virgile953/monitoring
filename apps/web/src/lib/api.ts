@@ -7,6 +7,7 @@ import type {
   MachineSummary,
   NetworkInterfaceDTO,
   NetworkUsagePoint,
+  ProvisioningOptionsDTO,
   QuotaGroupDTO,
   ServiceDTO,
   TelemetryHistoryDTO,
@@ -14,6 +15,8 @@ import type {
 
 export interface ApiErrorBody {
   error?: { code?: string; message?: string }
+  message?: string
+  code?: string
 }
 
 export class ApiError extends Error {
@@ -40,9 +43,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       // Non-JSON error response.
     }
     throw new ApiError(
-      body.error?.message ?? `Request failed (${response.status})`,
+      body.error?.message ?? body.message ?? `Request failed (${response.status})`,
       response.status,
-      body.error?.code,
+      body.error?.code ?? body.code,
     )
   }
   if (response.status === 204) return undefined as T
@@ -58,6 +61,8 @@ export const api = {
     }),
   patch: <T>(path: string, body: unknown) =>
     request<T>(path, { method: 'PATCH', body: JSON.stringify(body) }),
+  put: <T>(path: string, body: unknown) =>
+    request<T>(path, { method: 'PUT', body: JSON.stringify(body) }),
   delete: <T = void>(path: string) => request<T>(path, { method: 'DELETE' }),
 }
 
@@ -84,11 +89,17 @@ export const queryKeys = {
   releases: ['agent-releases'] as const,
   tokens: ['enrollment-tokens'] as const,
   hostKeys: ['host-keys'] as const,
+  provisioningOptions: ['provisioning-options'] as const,
   provisioningJobs: ['provisioning-jobs'] as const,
   settings: ['settings'] as const,
   backups: ['backups'] as const,
   storage: ['storage'] as const,
   installInfo: ['install-info'] as const,
+  operations: (machineId?: string) => ['operations', machineId ?? 'all'] as const,
+  fleet: ['agent-releases', 'fleet'] as const,
+  rollouts: ['rollouts'] as const,
+  latencyMatrix: (transport: string) => ['latency', 'matrix', transport] as const,
+  latencyTargets: ['latency', 'targets'] as const,
 }
 
 export interface SessionResponse {
@@ -139,14 +150,20 @@ export interface MachineListResponse {
   machines: MachineSummary[]
 }
 
-export interface HostKey {
-  host: string
-  port: number
+export interface ScannedHostKey {
   keyType: string
   fingerprint: string
+  publicKey?: string
+}
+
+export interface HostKey extends ScannedHostKey {
+  host: string
+  port: number
   status: 'pending' | 'approved'
   approvedAt: number | null
 }
+
+export type { ProvisioningOptionsDTO }
 
 export interface InstallInfo {
   appUrl: string

@@ -24,6 +24,7 @@ import {
   WifiOffIcon,
 } from 'lucide-react'
 import { useState } from 'react'
+import { LatencyMatrix } from '@/components/latency-matrix'
 import { MachineCard } from '@/components/machine-card'
 import { ErrorState, LoadingState, PageHeader, StatCard } from '@/components/page'
 import { MachineStatusBadge, SeverityBadge } from '@/components/status'
@@ -56,6 +57,11 @@ function OverviewPage() {
     queryKey: queryKeys.overview,
     queryFn: () => api.get<OverviewDTO>('/overview'),
     refetchInterval: 15_000,
+  })
+  const latency = useQuery({
+    queryKey: queryKeys.latencyMatrix('tailscale'),
+    queryFn: () => api.get<import('@monitoring/protocol').LatencyMatrixDTO>('/latency/matrix'),
+    refetchInterval: 30_000,
   })
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState('all')
@@ -145,6 +151,12 @@ function OverviewPage() {
           icon={<ActivityIcon className="size-4" />}
         />
       </div>
+
+      {latency.data && latency.data.machines.length > 1 ? (
+        <div className="mt-2">
+          <LatencyMatrix matrix={latency.data} />
+        </div>
+      ) : null}
 
       <div className="mt-2 grid grid-cols-1 gap-2 lg:grid-cols-3">
         <Card>

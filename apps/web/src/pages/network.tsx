@@ -4,6 +4,7 @@ import { createRoute } from '@tanstack/react-router'
 import { GaugeIcon, NetworkIcon, TriangleAlertIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { MetricChart } from '@/components/charts/metric-chart'
+import { LatencyPanel } from '@/components/latency-config'
 import { EmptyState, ErrorState, LoadingState, PageHeader, StatCard } from '@/components/page'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -24,6 +25,11 @@ function NetworkPage() {
     const end = Date.now()
     return { from: end - days * 86_400_000, to: end }
   }, [days])
+  const latency = useQuery({
+    queryKey: queryKeys.latencyMatrix('tailscale'),
+    queryFn: () => api.get<import('@monitoring/protocol').LatencyMatrixDTO>('/latency/matrix'),
+    refetchInterval: 30_000,
+  })
   const query = useQuery({
     queryKey: [...queryKeys.network, from, to],
     queryFn: () => api.get<NetworkPageResponse>(`/network?from=${from}&to=${to}`),
@@ -222,6 +228,7 @@ function NetworkPage() {
           )}
         </section>
       </div>
+      {latency.data ? <LatencyPanel matrix={latency.data} /> : null}
     </div>
   )
 }
