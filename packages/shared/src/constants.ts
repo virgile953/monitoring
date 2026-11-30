@@ -118,6 +118,10 @@ export const ALERT_KINDS = [
   'certificate-expiring',
   'agent-outdated',
   'backup-failed',
+  'latency-high',
+  'packet-loss-high',
+  'connectivity-down',
+  'tailscale-relayed',
 ] as const
 export type AlertKind = (typeof ALERT_KINDS)[number]
 

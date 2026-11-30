@@ -1,5 +1,11 @@
 import { z } from 'zod'
 import {
+  AgentCommandResultMessageSchema,
+  LatencyReportMessageSchema,
+  ServerCommandSchema,
+  ServerLatencyPlanSchema,
+} from './latency.ts'
+import {
   AnnouncementSchema,
   CollectorStateSchema,
   ContainerSchema,
@@ -129,6 +135,8 @@ export const AgentMessageSchema = z.discriminatedUnion('type', [
   UpdatesMessageSchema,
   CollectorStatusMessageSchema,
   ShutdownMessageSchema,
+  AgentCommandResultMessageSchema,
+  LatencyReportMessageSchema,
 ])
 export type AgentMessage = z.infer<typeof AgentMessageSchema>
 
@@ -181,6 +189,8 @@ export const ServerToAgentMessageSchema = z.discriminatedUnion('type', [
   ServerConfigMessageSchema,
   ServerErrorSchema,
   ServerRevokedSchema,
+  ServerCommandSchema,
+  ServerLatencyPlanSchema,
 ])
 export type ServerToAgentMessage = z.infer<typeof ServerToAgentMessageSchema>
 

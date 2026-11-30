@@ -61,6 +61,16 @@ export interface MachineSummary {
   maintenanceUntil: number | null
   disabled: boolean
   expectedOffline: boolean
+  managementEnabled: boolean
+  sshHost: string | null
+  sshPort: number | null
+  passwordlessSudo: boolean | null
+  sshLastCheckedAt: number | null
+  sshLastSuccessAt: number | null
+  agentPreviousVersion: string | null
+  pendingUpdateCount: number | null
+  rebootRequired: boolean | null
+  activeOperation: string | null
   createdAt: number
   updatedAt: number
 }
@@ -78,6 +88,13 @@ export interface MachineDetail extends MachineSummary {
   recentEvents: AvailabilityEventDTO[]
   pendingUpdates: UpdatesDTO | null
   agentUpdateAvailable: boolean
+  management: MachineManagementDTO
+  actions: MachineActionDTO[]
+  authorizations: MachineAuthorizationDTO[]
+  wol: WolTargetDTO | null
+  recentOperations: ProvisioningJobDTO[]
+  availableAgentReleases: AgentReleaseDTO[]
+  latestAgentRelease: AgentReleaseDTO | null
 }
 
 export interface NetworkInterfaceDTO {
@@ -348,6 +365,22 @@ export interface AgentReleaseDTO {
   channel: string
   createdAt: number
   installedMachines: number
+  verified: boolean
+  outdatedMachines: number
+  failedUpdates: number
+}
+
+export interface ProvisioningHostOptionDTO {
+  value: string
+  label: string
+  kind: 'hostname' | 'tailscale' | 'ip'
+}
+
+export interface ProvisioningOptionsDTO {
+  enabled: boolean
+  hosts: ProvisioningHostOptionDTO[]
+  wildcards: string[]
+  credentials: string[]
 }
 
 export interface ProvisioningJobDTO {
@@ -368,6 +401,14 @@ export interface ProvisioningJobDTO {
   username: string | null
   credentialRef: string | null
   hostKeyFingerprint: string | null
+  releaseId: string | null
+  previousReleaseId: string | null
+  action: string | null
+  actionName: string | null
+  params: Record<string, unknown>
+  rolloutId: string | null
+  deferredUntil: number | null
+  output: string | null
   error: string | null
   requestedBy: string | null
   createdAt: number
@@ -460,4 +501,176 @@ export interface InventoryDTO {
   machineId: string
   hardware: HardwareInventory | null
   collectedAt: number | null
+}
+
+export interface MachineManagementDTO {
+  enabled: boolean
+  host: string | null
+  port: number
+  username: string | null
+  credentialRef: string | null
+  network: string | null
+  hostKeyFingerprint: string | null
+  hostKeyApproved: boolean
+  passwordlessSudo: boolean | null
+  lastCheckedAt: number | null
+  lastSuccessAt: number | null
+  capabilities: Record<string, boolean | string | null>
+}
+
+export interface MachineActionDTO {
+  id: string
+  name: string
+  description: string
+  group: string
+  risk: string
+  executor: string
+  confirmation: string
+  available: boolean
+  reason: string | null
+}
+
+export interface MachineAuthorizationDTO {
+  id: string
+  machineId: string
+  kind: 'service' | 'container' | 'backup'
+  target: string
+  enabled: boolean
+  config: Record<string, unknown>
+  createdAt: number
+  updatedAt: number
+}
+
+export interface WolTargetDTO {
+  machineId: string
+  macAddress: string
+  broadcastAddress: string
+  network: string
+  relayMachineId: string | null
+  verifyTimeoutSeconds: number
+  enabled: boolean
+  updatedAt: number
+}
+
+export interface RolloutDTO {
+  id: string
+  name: string
+  status: string
+  releaseId: string | null
+  releaseVersion: string | null
+  options: Record<string, unknown>
+  jobs: ProvisioningJobDTO[]
+  createdAt: number
+  startedAt: number | null
+  finishedAt: number | null
+  updatedAt: number
+}
+
+export interface FleetAgentMachineDTO {
+  machineId: string
+  displayName: string
+  hostname: string
+  status: string
+  provider: string | null
+  category: string
+  tags: string[]
+  architecture: string | null
+  agentVersion: string | null
+  protocolVersion: number | null
+  latestCompatibleReleaseId: string | null
+  latestCompatibleVersion: string | null
+  updateAvailable: boolean
+  managementEnabled: boolean
+  sshConfigured: boolean
+  activeJobId: string | null
+  activeJobStatus: string | null
+  lastUpdateStatus: string | null
+  lastUpdateAt: number | null
+}
+
+export interface LatencyCellDTO {
+  sourceMachineId: string
+  targetMachineId: string
+  transport: string | null
+  method: string | null
+  address: string | null
+  observedAt: number | null
+  receivedAt: number | null
+  minRttMs: number | null
+  avgRttMs: number | null
+  maxRttMs: number | null
+  jitterMs: number | null
+  packetLossPct: number | null
+  probeCount: number
+  successCount: number
+  reachable: boolean | null
+  directConnection: boolean | null
+  relayed: boolean | null
+  error: string | null
+  lastSuccessAt: number | null
+  stale: boolean
+  unsupported: boolean
+  configured: boolean
+}
+
+export interface LatencyMatrixDTO {
+  serverTime: number
+  transport: string
+  method: string
+  staleAfterMs: number
+  machines: Array<{
+    id: string
+    displayName: string
+    hostname: string
+    status: string
+    expectedOffline: boolean
+  }>
+  cells: LatencyCellDTO[]
+  targets: LatencyTargetDTO[]
+}
+
+export interface LatencyTargetDTO {
+  id: string
+  sourceMachineId: string
+  sourceName: string
+  targetMachineId: string
+  targetName: string
+  transport: string
+  address: string
+  method: string
+  port: number | null
+  enabled: boolean
+  isDefault: boolean
+  createdAt: number
+}
+
+export interface LatencyHistoryPoint {
+  t: number
+  min: number | null
+  avg: number | null
+  max: number | null
+  jitter: number | null
+  loss: number | null
+  probes: number
+  success: number
+  reachable: boolean | null
+}
+
+export interface LatencyHistoryDTO {
+  sourceMachineId: string
+  targetMachineId: string
+  transport: string
+  method: string
+  from: number
+  to: number
+  resolution: string
+  points: LatencyHistoryPoint[]
+}
+
+export interface AgentUpdatePreviewDTO {
+  release: AgentReleaseDTO
+  eligible: FleetAgentMachineDTO[]
+  ineligible: Array<FleetAgentMachineDTO & { reason: string }>
+  offline: FleetAgentMachineDTO[]
+  canaryMachineId: string | null
 }

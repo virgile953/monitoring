@@ -287,5 +287,6 @@ export const AnnouncementSchema = z.object({
     )
     .max(256),
   tailscale: TailscaleInfoSchema.nullable().optional(),
+  capabilities: z.array(z.string().max(64)).max(64).optional(),
 })
 export type Announcement = z.infer<typeof AnnouncementSchema>

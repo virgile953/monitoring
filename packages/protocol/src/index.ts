@@ -1,5 +1,6 @@
 export * from './dashboard.ts'
 export * from './dto.ts'
 export * from './enrollment.ts'
+export * from './latency.ts'
 export * from './messages.ts'
 export * from './telemetry.ts'

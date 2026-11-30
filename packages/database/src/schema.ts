@@ -159,6 +159,7 @@ export const machines = sqliteTable(
     offlineAfterSeconds: integer('offline_after_seconds').notNull().default(60),
     incidentGraceSeconds: integer('incident_grace_seconds').notNull().default(120),
     agentUpdateAvailable: bool('agent_update_available').notNull().default(false),
+    agentPreviousVersion: text('agent_previous_version'),
     simulated: bool('simulated').notNull().default(false),
     enrollmentMethod: text('enrollment_method').notNull().default('manual'),
     sshHost: text('ssh_host'),
@@ -168,6 +169,12 @@ export const machines = sqliteTable(
     sshHostKeyFingerprint: text('ssh_host_key_fingerprint'),
     tailscaleHostname: text('tailscale_hostname'),
     hostKeyStatus: text('host_key_status').notNull().default('unknown'),
+    managementEnabled: bool('management_enabled').notNull().default(false),
+    managementNetwork: text('management_network'),
+    passwordlessSudo: bool('passwordless_sudo'),
+    sshLastCheckedAt: ms('ssh_last_checked_at'),
+    sshLastSuccessAt: ms('ssh_last_success_at'),
+    managementCapabilities: json<Record<string, unknown> | null>('management_capabilities'),
     createdBy: text('created_by'),
     createdAt: ms('created_at').notNull().default(nowSql),
     updatedAt: ms('updated_at').notNull().default(nowSql),
@@ -818,6 +825,12 @@ export const provisioningJobs = sqliteTable(
     credentialRef: text('credential_ref'),
     hostKeyFingerprint: text('host_key_fingerprint'),
     releaseId: text('release_id').references(() => agentReleases.id, { onDelete: 'set null' }),
+    previousReleaseId: text('previous_release_id'),
+    action: text('action'),
+    params: json<Record<string, unknown>>('params').notNull().default(sql`'{}'`),
+    rolloutId: text('rollout_id'),
+    deferredUntil: ms('deferred_until'),
+    idempotencyKey: text('idempotency_key'),
     requestedBy: text('requested_by'),
     error: text('error'),
     output: text('output'),
@@ -829,7 +842,12 @@ export const provisioningJobs = sqliteTable(
     finishedAt: ms('finished_at'),
     updatedAt: ms('updated_at').notNull().default(nowSql),
   },
-  (t) => [index('provisioning_jobs_status_idx').on(t.status, t.createdAt)],
+  (t) => [
+    index('provisioning_jobs_status_idx').on(t.status, t.createdAt),
+    index('provisioning_jobs_machine_idx').on(t.machineId, t.createdAt),
+    index('provisioning_jobs_rollout_idx').on(t.rolloutId),
+    uniqueIndex('provisioning_jobs_idempotency_unique').on(t.idempotencyKey),
+  ],
 )
 
 export const sshHostKeys = sqliteTable(
@@ -865,6 +883,237 @@ export const agentReleases = sqliteTable(
     createdAt: ms('created_at').notNull().default(nowSql),
   },
   (t) => [uniqueIndex('agent_releases_version_arch_unique').on(t.version, t.arch)],
+)
+
+// ---------------------------------------------------------------------------
+// Management operations, Wake-on-LAN and connectivity measurements
+// ---------------------------------------------------------------------------
+
+export const machineActionAllowlist = sqliteTable(
+  'machine_action_allowlist',
+  {
+    id: text('id').primaryKey(),
+    machineId: text('machine_id')
+      .notNull()
+      .references(() => machines.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    target: text('target').notNull(),
+    enabled: bool('enabled').notNull().default(true),
+    config: json<Record<string, unknown>>('config').notNull().default(sql`'{}'`),
+    createdBy: text('created_by'),
+    createdAt: ms('created_at').notNull().default(nowSql),
+    updatedAt: ms('updated_at').notNull().default(nowSql),
+  },
+  (t) => [uniqueIndex('machine_action_target_unique').on(t.machineId, t.kind, t.target)],
+)
+
+export const wolTargets = sqliteTable('wol_targets', {
+  machineId: text('machine_id')
+    .primaryKey()
+    .references(() => machines.id, { onDelete: 'cascade' }),
+  macAddress: text('mac_address').notNull(),
+  broadcastAddress: text('broadcast_address').notNull(),
+  network: text('network').notNull().default('lan'),
+  relayMachineId: text('relay_machine_id').references(() => machines.id, { onDelete: 'set null' }),
+  verifyTimeoutSeconds: integer('verify_timeout_seconds').notNull().default(180),
+  enabled: bool('enabled').notNull().default(true),
+  createdBy: text('created_by'),
+  createdAt: ms('created_at').notNull().default(nowSql),
+  updatedAt: ms('updated_at').notNull().default(nowSql),
+})
+
+export const latencyTargets = sqliteTable(
+  'latency_targets',
+  {
+    id: text('id').primaryKey(),
+    sourceMachineId: text('source_machine_id')
+      .notNull()
+      .references(() => machines.id, { onDelete: 'cascade' }),
+    targetMachineId: text('target_machine_id')
+      .notNull()
+      .references(() => machines.id, { onDelete: 'cascade' }),
+    transport: text('transport').notNull(),
+    address: text('address').notNull(),
+    method: text('method').notNull(),
+    port: integer('port'),
+    enabled: bool('enabled').notNull().default(true),
+    isDefault: bool('is_default').notNull().default(false),
+    createdBy: text('created_by'),
+    createdAt: ms('created_at').notNull().default(nowSql),
+    updatedAt: ms('updated_at').notNull().default(nowSql),
+  },
+  (t) => [
+    uniqueIndex('latency_targets_unique').on(
+      t.sourceMachineId,
+      t.targetMachineId,
+      t.address,
+      t.method,
+    ),
+    index('latency_targets_source_idx').on(t.sourceMachineId, t.enabled),
+  ],
+)
+
+export const latencyMeasurements = sqliteTable(
+  'latency_measurements',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    sourceMachineId: text('source_machine_id')
+      .notNull()
+      .references(() => machines.id, { onDelete: 'cascade' }),
+    targetMachineId: text('target_machine_id')
+      .notNull()
+      .references(() => machines.id, { onDelete: 'cascade' }),
+    transport: text('transport').notNull(),
+    method: text('method').notNull(),
+    address: text('address').notNull(),
+    observedAt: ms('observed_at').notNull(),
+    receivedAt: ms('received_at').notNull().default(nowSql),
+    minRttMs: real('min_rtt_ms'),
+    avgRttMs: real('avg_rtt_ms'),
+    maxRttMs: real('max_rtt_ms'),
+    jitterMs: real('jitter_ms'),
+    packetLossPct: real('packet_loss_pct'),
+    probeCount: integer('probe_count').notNull().default(0),
+    successCount: integer('success_count').notNull().default(0),
+    reachable: bool('reachable').notNull().default(false),
+    directConnection: bool('direct_connection'),
+    relayed: bool('relayed'),
+    error: text('error'),
+    sessionId: text('session_id'),
+  },
+  (t) => [
+    uniqueIndex('latency_measurement_unique').on(
+      t.sourceMachineId,
+      t.targetMachineId,
+      t.method,
+      t.address,
+      t.observedAt,
+    ),
+    index('latency_measurements_pair_idx').on(t.sourceMachineId, t.targetMachineId, t.observedAt),
+    index('latency_measurements_time_idx').on(t.observedAt),
+  ],
+)
+
+export const latencyCurrent = sqliteTable(
+  'latency_current',
+  {
+    sourceMachineId: text('source_machine_id')
+      .notNull()
+      .references(() => machines.id, { onDelete: 'cascade' }),
+    targetMachineId: text('target_machine_id')
+      .notNull()
+      .references(() => machines.id, { onDelete: 'cascade' }),
+    transport: text('transport').notNull(),
+    method: text('method').notNull(),
+    address: text('address').notNull(),
+    observedAt: ms('observed_at').notNull(),
+    receivedAt: ms('received_at').notNull(),
+    minRttMs: real('min_rtt_ms'),
+    avgRttMs: real('avg_rtt_ms'),
+    maxRttMs: real('max_rtt_ms'),
+    jitterMs: real('jitter_ms'),
+    packetLossPct: real('packet_loss_pct'),
+    probeCount: integer('probe_count').notNull().default(0),
+    successCount: integer('success_count').notNull().default(0),
+    reachable: bool('reachable').notNull().default(false),
+    directConnection: bool('direct_connection'),
+    relayed: bool('relayed'),
+    error: text('error'),
+    lastSuccessAt: ms('last_success_at'),
+    lastAttemptAt: ms('last_attempt_at'),
+    updatedAt: ms('updated_at').notNull().default(nowSql),
+  },
+  (t) => [
+    primaryKey({
+      columns: [t.sourceMachineId, t.targetMachineId, t.method, t.address],
+    }),
+    index('latency_current_pair_idx').on(t.sourceMachineId, t.targetMachineId),
+  ],
+)
+
+export const latencyRollups = sqliteTable(
+  'latency_rollups',
+  {
+    sourceMachineId: text('source_machine_id').notNull(),
+    targetMachineId: text('target_machine_id').notNull(),
+    transport: text('transport').notNull(),
+    method: text('method').notNull(),
+    resolution: text('resolution').notNull(),
+    bucket: ms('bucket').notNull(),
+    minRttMs: real('min_rtt_ms'),
+    avgRttMs: real('avg_rtt_ms'),
+    maxRttMs: real('max_rtt_ms'),
+    jitterMs: real('jitter_ms'),
+    packetLossPct: real('packet_loss_pct'),
+    probeCount: integer('probe_count').notNull().default(0),
+    successCount: integer('success_count').notNull().default(0),
+    reachableCount: integer('reachable_count').notNull().default(0),
+    sampleCount: integer('sample_count').notNull().default(0),
+    coverageMs: integer('coverage_ms').notNull().default(0),
+  },
+  (t) => [
+    primaryKey({
+      columns: [t.sourceMachineId, t.targetMachineId, t.method, t.resolution, t.bucket],
+    }),
+    index('latency_rollups_bucket_idx').on(t.resolution, t.bucket),
+  ],
+)
+
+export const agentCommands = sqliteTable(
+  'agent_commands',
+  {
+    id: text('id').primaryKey(),
+    machineId: text('machine_id')
+      .notNull()
+      .references(() => machines.id, { onDelete: 'cascade' }),
+    jobId: text('job_id').references(() => provisioningJobs.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    payload: json<Record<string, unknown>>('payload').notNull().default(sql`'{}'`),
+    status: text('status').notNull().default('pending'),
+    result: json<Record<string, unknown> | null>('result'),
+    error: text('error'),
+    createdAt: ms('created_at').notNull().default(nowSql),
+    sentAt: ms('sent_at'),
+    completedAt: ms('completed_at'),
+    expiresAt: ms('expires_at').notNull(),
+  },
+  (t) => [
+    index('agent_commands_pending_idx').on(t.status, t.createdAt),
+    index('agent_commands_machine_idx').on(t.machineId, t.createdAt),
+  ],
+)
+
+export const maintenanceSuppressions = sqliteTable(
+  'maintenance_suppressions',
+  {
+    id: text('id').primaryKey(),
+    machineId: text('machine_id')
+      .notNull()
+      .references(() => machines.id, { onDelete: 'cascade' }),
+    jobId: text('job_id').references(() => provisioningJobs.id, { onDelete: 'cascade' }),
+    reason: text('reason').notNull(),
+    until: ms('until').notNull(),
+    createdAt: ms('created_at').notNull().default(nowSql),
+    releasedAt: ms('released_at'),
+  },
+  (t) => [index('maintenance_suppressions_active_idx').on(t.machineId, t.until)],
+)
+
+export const rollouts = sqliteTable(
+  'rollouts',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    status: text('status').notNull().default('running'),
+    releaseId: text('release_id').references(() => agentReleases.id, { onDelete: 'set null' }),
+    options: json<Record<string, unknown>>('options').notNull().default(sql`'{}'`),
+    createdBy: text('created_by'),
+    createdAt: ms('created_at').notNull().default(nowSql),
+    startedAt: ms('started_at'),
+    finishedAt: ms('finished_at'),
+    updatedAt: ms('updated_at').notNull().default(nowSql),
+  },
+  (t) => [index('rollouts_status_idx').on(t.status, t.createdAt)],
 )
 
 // ---------------------------------------------------------------------------

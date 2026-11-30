@@ -1,0 +1,1 @@
+ALTER TABLE `latency_targets` ADD `is_default` integer DEFAULT false NOT NULL;

@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type {
   AvailabilityEventDTO,
   IncidentDTO,
+  LatencyCellDTO,
   MachineSummary,
   ProvisioningJobDTO,
 } from './dto.ts'
@@ -49,6 +50,11 @@ export interface DashboardEvent {
   event: AvailabilityEventDTO
 }
 
+export interface DashboardLatencyUpdate {
+  type: 'latency.updated'
+  cell: LatencyCellDTO
+}
+
 export interface DashboardPong {
   type: 'pong'
   serverTime: number
@@ -67,6 +73,7 @@ export type ServerToDashboardMessage =
   | DashboardMachineUpdate
   | DashboardIncidentUpdate
   | DashboardProvisioningUpdate
+  | DashboardLatencyUpdate
   | DashboardEvent
   | DashboardPong
   | DashboardError
