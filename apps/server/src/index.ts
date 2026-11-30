@@ -27,9 +27,12 @@ const hub = new RealtimeHub(
   services.telemetry,
   services.incidents,
   services.provisioning,
+  services.commands,
+  services.latency,
   services.bus,
   logger,
 )
+services.commands.attach((machineId, message) => hub.sendToAgent(machineId, message))
 const wsHandlers = hub.handlers()
 const app = createApp({ config, services, auth, logger })
 
@@ -115,6 +118,7 @@ const agentServer = Bun.serve<SocketData>({
       credentialId: credential.credentialId,
       connectedAt: Date.now(),
       announced: false,
+      capabilities: [],
       bootId: null,
       sessionId: null,
       lastSeq: 0,
@@ -146,6 +150,8 @@ services.retention.start()
 services.alerts.start()
 services.notifications.start()
 services.monitors.start()
+services.commands.start()
+services.latency.start()
 services.backups.start()
 services.notifications.recoverInterrupted()
 void services.alerts.evaluate()
@@ -191,6 +197,8 @@ async function shutdown(signal: string) {
   services.alerts.stop()
   services.notifications.stop()
   services.monitors.stop()
+  services.commands.stop()
+  services.latency.stop()
   services.backups.stop()
   hub.stop()
   appServer.stop(true)

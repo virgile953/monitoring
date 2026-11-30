@@ -3,14 +3,17 @@ import {
   agentReleases,
   alertRules,
   containers,
+  latencyCurrent,
+  latencyTargets,
   machines,
+  maintenanceSuppressions,
   services,
   syntheticMonitors,
   telemetrySnapshots,
 } from '@monitoring/database'
 import type { AlertRuleDTO } from '@monitoring/protocol'
 import type { Resolution } from '@monitoring/shared'
-import { and, avg, count, desc, eq, gte, inArray, max, min } from 'drizzle-orm'
+import { and, avg, count, desc, eq, gt, gte, inArray, isNull, max, min } from 'drizzle-orm'
 import type { AppConfig } from '../config.ts'
 import type { Logger } from '../logger.ts'
 import type { IncidentService } from './incidents.ts'
@@ -90,9 +93,19 @@ export class AlertEngine {
     this.running = true
     try {
       const rules = this.db.select().from(alertRules).where(eq(alertRules.enabled, true)).all()
+      const suppressed = new Set(
+        this.db
+          .select({ machineId: maintenanceSuppressions.machineId })
+          .from(maintenanceSuppressions)
+          .where(
+            and(isNull(maintenanceSuppressions.releasedAt), gt(maintenanceSuppressions.until, now)),
+          )
+          .all()
+          .map((row) => row.machineId),
+      )
       for (const rule of rules) {
         if (this.inMaintenanceWindow(rule, now)) continue
-        const selected = this.selectMachines(rule)
+        const selected = this.selectMachines(rule).filter((machine) => !suppressed.has(machine.id))
         const breaches = await this.evaluateRule(rule, selected, now)
         const breachKeys = new Set(breaches.map((breach) => breach.conditionKey))
         for (const breach of breaches) {
@@ -118,6 +131,7 @@ export class AlertEngine {
               (incident.status === 'open' || incident.status === 'acknowledged'),
           )
         for (const incident of active) {
+          if (incident.machineId && suppressed.has(incident.machineId)) continue
           if (!breachKeys.has(incident.conditionKey)) {
             this.incidents.resolve(incident.conditionKey, 'Condition recovered')
           }
@@ -422,10 +436,115 @@ export class AlertEngine {
         }
         break
       }
+      case 'latency-high':
+      case 'packet-loss-high':
+      case 'connectivity-down':
+      case 'tailscale-relayed':
+        breaches.push(...this.evaluateLatency(rule, threshold, now))
+        break
       case 'backup-failed':
         break
       default:
         break
+    }
+    return breaches
+  }
+
+  private evaluateLatency(rule: RuleRow, threshold: number | null, now: number): Breach[] {
+    const breaches: Breach[] = []
+    const targets = this.db
+      .select()
+      .from(latencyTargets)
+      .where(eq(latencyTargets.enabled, true))
+      .all()
+    const offlineTargets = new Set(
+      this.db
+        .select({ id: machines.id, status: machines.status })
+        .from(machines)
+        .all()
+        .filter(
+          (machine) =>
+            machine.status === 'offline' ||
+            machine.status === 'disabled' ||
+            machine.status === 'maintenance' ||
+            machine.status === 'pending',
+        )
+        .map((machine) => machine.id),
+    )
+    const names = new Map(
+      this.db
+        .select({ id: machines.id, name: machines.displayName })
+        .from(machines)
+        .all()
+        .map((machine) => [machine.id, machine.name]),
+    )
+    const since = now - Math.max(60, rule.durationSeconds) * 1000
+    const measurements = this.db
+      .select()
+      .from(latencyCurrent)
+      .where(gte(latencyCurrent.lastAttemptAt, since))
+      .all()
+    for (const target of targets) {
+      if (offlineTargets.has(target.targetMachineId)) continue
+      const rows = measurements.filter(
+        (row) =>
+          row.sourceMachineId === target.sourceMachineId &&
+          row.targetMachineId === target.targetMachineId &&
+          row.method === target.method,
+      )
+      if (!rows.length) continue
+      const latest = rows.sort(
+        (left, right) => (right.lastAttemptAt ?? 0) - (left.lastAttemptAt ?? 0),
+      )[0]
+      if (!latest) continue
+      const sourceName = names.get(target.sourceMachineId) ?? target.sourceMachineId
+      const targetName = names.get(target.targetMachineId) ?? target.targetMachineId
+      const key = `latency:${target.sourceMachineId}:${target.targetMachineId}:${target.method}`
+      if (
+        rule.kind === 'latency-high' &&
+        latest.avgRttMs !== null &&
+        latest.avgRttMs > (threshold ?? 100)
+      ) {
+        breaches.push({
+          conditionKey: `latency-high:${key}`,
+          machineId: target.targetMachineId,
+          title: `High latency from ${sourceName} to ${targetName}`,
+          message: `Average RTT is ${latest.avgRttMs.toFixed(1)} ms, above the configured threshold.`,
+          context: { sourceMachineId: target.sourceMachineId, method: target.method },
+        })
+      }
+      if (
+        rule.kind === 'packet-loss-high' &&
+        latest.packetLossPct !== null &&
+        latest.packetLossPct > (threshold ?? 20)
+      ) {
+        breaches.push({
+          conditionKey: `packet-loss:${key}`,
+          machineId: target.targetMachineId,
+          title: `Packet loss from ${sourceName} to ${targetName}`,
+          message: `${latest.packetLossPct.toFixed(1)}% packet loss over ${latest.probeCount} probes.`,
+          context: { sourceMachineId: target.sourceMachineId, method: target.method },
+        })
+      }
+      if (rule.kind === 'connectivity-down' && latest.reachable === false) {
+        breaches.push({
+          conditionKey: `connectivity-down:${key}`,
+          machineId: target.targetMachineId,
+          title: `Connectivity lost from ${sourceName} to ${targetName}`,
+          message:
+            latest.error ?? 'The source machine cannot reach the target over the approved path.',
+          context: { sourceMachineId: target.sourceMachineId, method: target.method },
+        })
+      }
+      if (rule.kind === 'tailscale-relayed' && latest.relayed === true) {
+        breaches.push({
+          conditionKey: `tailscale-relayed:${key}`,
+          machineId: target.targetMachineId,
+          title: `Tailscale is relaying between ${sourceName} and ${targetName}`,
+          message: 'The connection is currently using a Tailscale relay instead of a direct path.',
+          context: { sourceMachineId: target.sourceMachineId },
+        })
+      }
     }
     return breaches
   }

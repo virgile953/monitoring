@@ -92,6 +92,27 @@ export function createApp(input: {
   const enrollmentLimiter = new RateLimiter()
   const downloadLimiter = new RateLimiter()
 
+  const enrichedMachineDetail = (id: string) => {
+    const row = services.machines.requireRow(id)
+    const detail = services.machines.detail(id)
+    const latest = services.releases.latestCompatible(row.architecture ?? '')
+    const releases = services.releases.list()
+    return {
+      ...detail,
+      management: services.operations.management(row),
+      actions: services.operations.actionsFor(row),
+      authorizations: services.operations.authorizations(id),
+      wol: services.operations.wol(id),
+      recentOperations: services.operations.listJobs(id, 25),
+      availableAgentReleases: releases.filter(
+        (release) => release.arch === normalizedArch(row.architecture),
+      ),
+      latestAgentRelease: latest
+        ? (releases.find((release) => release.id === latest.id) ?? null)
+        : null,
+    }
+  }
+
   app.use('*', requestContext(config, logger))
   app.use('*', securityHeaders(config))
   app.use('*', privateNetworkGate(config))
@@ -301,10 +322,7 @@ export function createApp(input: {
     return c.json({ machines: services.analytics.withSparklines(filtered) })
   })
 
-  app.get('/api/v1/machines/:id', (c) => {
-    const detail = services.machines.detail(c.req.param('id'))
-    return c.json(detail)
-  })
+  app.get('/api/v1/machines/:id', (c) => c.json(enrichedMachineDetail(c.req.param('id'))))
 
   app.get('/api/v1/machines/:id/latest', (c) => {
     const machineId = c.req.param('id')
@@ -530,6 +548,105 @@ export function createApp(input: {
       { fields: Object.keys(patch) },
     )
     return c.json(summary)
+  })
+
+  const managementSchema = z.object({
+    enabled: z.boolean().optional(),
+    host: z.string().trim().min(1).max(253).nullable().optional(),
+    port: z.number().int().min(1).max(65535).optional(),
+    username: z.string().trim().min(1).max(32).nullable().optional(),
+    credentialRef: z.string().trim().min(1).max(120).nullable().optional(),
+    network: z.enum(['tailscale', 'lan', 'public', 'custom']).nullable().optional(),
+  })
+
+  app.patch('/api/v1/machines/:id/management', requireAdmin(), requireFreshSession(), async (c) => {
+    const id = c.req.param('id')
+    const patch = parseBody(managementSchema, await c.req.json())
+    return c.json(services.operations.updateManagement(id, patch, actorOf(c)))
+  })
+
+  app.get('/api/v1/operations', (c) => {
+    const machineId = c.req.query('machineId')
+    const limit = Math.min(Number(c.req.query('limit') ?? 100), 200)
+    return c.json(services.operations.listJobs(machineId, limit))
+  })
+
+  app.get('/api/v1/operations/:id', requireAdmin(), (c) =>
+    c.json(services.provisioning.getJob(c.req.param('id'))),
+  )
+
+  const actionSchema = z.object({
+    actionId: z.string().min(1).max(80),
+    params: z.record(z.string(), z.unknown()).default({}),
+    confirm: z.string().max(80).nullable().optional(),
+    idempotencyKey: z.string().min(8).max(120).nullable().optional(),
+    deferredUntil: z.number().int().nullable().optional(),
+  })
+
+  app.post('/api/v1/machines/:id/actions', requireAdmin(), requireFreshSession(), async (c) => {
+    const id = c.req.param('id')
+    const body = parseBody(actionSchema, await c.req.json())
+    const job = services.operations.createOperation({
+      machineId: id,
+      actionId: body.actionId,
+      params: body.params,
+      actor: actorOf(c),
+      confirm: body.confirm,
+      idempotencyKey: body.idempotencyKey,
+      deferredUntil: body.deferredUntil,
+    })
+    services.audit.log(
+      { type: 'user', id: actorOf(c), ip: c.get('clientIp') },
+      'operation.create',
+      { type: 'machine', id },
+      { action: body.actionId, jobId: job.id },
+    )
+    return c.json(job)
+  })
+
+  const authorizationSchema = z.object({
+    kind: z.enum(['service', 'container', 'backup']),
+    target: z.string().trim().min(1).max(200),
+  })
+
+  app.post('/api/v1/machines/:id/authorizations', requireAdmin(), async (c) => {
+    const body = parseBody(authorizationSchema, await c.req.json())
+    return c.json(
+      services.operations.addAuthorization({
+        machineId: c.req.param('id'),
+        kind: body.kind,
+        target: body.target,
+        actor: actorOf(c),
+      }),
+    )
+  })
+
+  app.delete('/api/v1/machines/:id/authorizations/:authorizationId', requireAdmin(), (c) => {
+    services.operations.removeAuthorization(
+      c.req.param('id'),
+      c.req.param('authorizationId'),
+      actorOf(c),
+    )
+    return c.json({ removed: true })
+  })
+
+  const wolSchema = z.object({
+    macAddress: z.string().regex(/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i),
+    broadcastAddress: z.string().min(7).max(45),
+    network: z.string().min(1).max(32),
+    relayMachineId: z.string().uuid().nullable(),
+    verifyTimeoutSeconds: z.number().int().min(30).max(900).default(120),
+    enabled: z.boolean().default(true),
+  })
+
+  app.put('/api/v1/machines/:id/wol', requireAdmin(), async (c) => {
+    const body = parseBody(wolSchema, await c.req.json())
+    return c.json(services.operations.saveWol(c.req.param('id'), body, actorOf(c)))
+  })
+
+  app.delete('/api/v1/machines/:id/wol', requireAdmin(), (c) => {
+    services.operations.removeWol(c.req.param('id'), actorOf(c))
+    return c.json({ removed: true })
   })
 
   app.post('/api/v1/machines/:id/approve', requireAdmin(), (c) => {
@@ -873,6 +990,45 @@ export function createApp(input: {
   // Provisioning (queue only; SSH runs in the isolated provisioner process)
   // -----------------------------------------------------------------------
 
+  app.get('/api/v1/provisioning/options', requireAdmin(), (c) => {
+    const known = services.machines.listSummaries()
+    const allowed = services.provisioning.listAllowedHosts()
+    const seen = new Set<string>()
+    const hosts = allowed
+      .filter((value) => !value.startsWith('*.'))
+      .filter((value) => {
+        const key = value.toLowerCase()
+        if (seen.has(key)) return false
+        seen.add(key)
+        return true
+      })
+      .map((value) => {
+        const machine = known.find(
+          (item) =>
+            item.hostname.toLowerCase() === value.toLowerCase() ||
+            item.tailscaleDnsName?.toLowerCase() === value.toLowerCase() ||
+            item.ipAddresses.includes(value),
+        )
+        const kind =
+          /^\d{1,3}(?:\.\d{1,3}){3}$/.test(value) || value.includes(':')
+            ? 'ip'
+            : value.toLowerCase().endsWith('.ts.net')
+              ? 'tailscale'
+              : 'hostname'
+        return {
+          value,
+          label: machine ? `${machine.displayName} — ${value}` : value,
+          kind,
+        } as const
+      })
+    return c.json({
+      enabled: services.config.provisioningEnabled,
+      hosts,
+      wildcards: allowed.filter((value) => value.startsWith('*.')),
+      credentials: services.provisioning.listCredentialRefs(),
+    })
+  })
+
   app.get('/api/v1/provisioning/host-keys', requireAdmin(), (c) =>
     c.json(services.provisioning.listHostKeys()),
   )
@@ -954,11 +1110,26 @@ export function createApp(input: {
     requireAdmin(),
     requireFreshSession(),
     async (c) => {
-      const body = parseBody(z.object({ releaseId: z.string().min(1) }), await c.req.json())
+      const body = parseBody(
+        z.object({
+          releaseId: z.string().uuid(),
+          action: z
+            .enum(['agent.update', 'agent.reinstall', 'agent.rollback'])
+            .default('agent.update'),
+          force: z.boolean().default(false),
+          previousReleaseId: z.string().uuid().nullable().optional(),
+        }),
+        await c.req.json(),
+      )
       const job = await services.provisioning.createUpdateJob(
         c.req.param('id'),
         body.releaseId,
         actorOf(c),
+        {
+          action: body.action,
+          force: body.force,
+          previousReleaseId: body.previousReleaseId,
+        },
       )
       services.audit.log(
         { type: 'user', id: actorOf(c), ip: c.get('clientIp') },
@@ -969,6 +1140,164 @@ export function createApp(input: {
       return c.json(job)
     },
   )
+
+  // -----------------------------------------------------------------------
+  // Fleet agent releases, rollouts and distributed latency
+  // -----------------------------------------------------------------------
+
+  app.get('/api/v1/agent-releases/fleet', (c) => c.json(services.releases.fleet()))
+
+  app.post('/api/v1/agent-releases/preview', requireAdmin(), async (c) => {
+    const body = parseBody(
+      z.object({
+        releaseId: z.string().uuid(),
+        machineIds: z.array(z.string().uuid()).max(500).optional(),
+      }),
+      await c.req.json(),
+    )
+    try {
+      return c.json(services.releases.preview(body))
+    } catch (error) {
+      throw new ApiError(
+        404,
+        'release_not_found',
+        error instanceof Error ? error.message : 'Release not found',
+      )
+    }
+  })
+
+  app.get('/api/v1/rollouts', (c) =>
+    c.json(services.rollouts.list(Math.min(Number(c.req.query('limit') ?? 50), 200))),
+  )
+
+  app.get('/api/v1/rollouts/:id', (c) => c.json(services.rollouts.get(c.req.param('id'))))
+
+  const rolloutSchema = z.object({
+    name: z.string().trim().min(1).max(120).optional(),
+    releaseId: z.string().uuid(),
+    machineIds: z.array(z.string().uuid()).min(1).max(500),
+    canaryMachineId: z.string().uuid().nullable().optional(),
+    stopOnFailure: z.boolean().default(true),
+    deferOffline: z.boolean().default(false),
+    deferredUntil: z.number().int().nullable().optional(),
+  })
+
+  app.post('/api/v1/rollouts', requireAdmin(), requireFreshSession(), async (c) => {
+    const body = parseBody(rolloutSchema, await c.req.json())
+    const rollout = await services.rollouts.create({ ...body, actor: actorOf(c) })
+    services.audit.log(
+      { type: 'user', id: actorOf(c), ip: c.get('clientIp') },
+      'rollout.create',
+      { type: 'rollout', id: rollout.id },
+      { releaseId: body.releaseId, machines: body.machineIds.length },
+    )
+    return c.json(rollout)
+  })
+
+  app.post('/api/v1/rollouts/:id/:action', requireAdmin(), requireFreshSession(), (c) => {
+    const id = c.req.param('id')
+    const action = c.req.param('action')
+    const actor = actorOf(c)
+    const rollout =
+      action === 'pause'
+        ? services.rollouts.pause(id, actor)
+        : action === 'resume'
+          ? services.rollouts.resume(id, actor)
+          : action === 'cancel'
+            ? services.rollouts.cancel(id, actor)
+            : action === 'retry-failed'
+              ? services.rollouts.retryFailed(id, actor)
+              : null
+    if (!rollout) throw new ApiError(404, 'not_found', 'Unknown rollout action')
+    services.audit.log({ type: 'user', id: actor, ip: c.get('clientIp') }, `rollout.${action}`, {
+      type: 'rollout',
+      id,
+    })
+    return c.json(rollout)
+  })
+
+  app.get('/api/v1/latency/matrix', (c) => {
+    const list = (value: string | undefined) =>
+      value
+        ? value
+            .split(',')
+            .map((id) => id.trim())
+            .filter(Boolean)
+        : undefined
+    return c.json(
+      services.latency.matrix({
+        transport: c.req.query('transport') ?? 'tailscale',
+        sourceIds: list(c.req.query('sourceIds')),
+        targetIds: list(c.req.query('targetIds')),
+      }),
+    )
+  })
+
+  app.get('/api/v1/latency/targets', (c) =>
+    c.json(services.latency.targets(c.req.query('sourceMachineId'))),
+  )
+
+  const latencyTargetSchema = z.object({
+    sourceMachineId: z.string().uuid(),
+    targetMachineId: z.string().uuid(),
+    transport: z.enum(['tailscale', 'lan', 'private', 'public']),
+    method: z.enum(['icmp', 'tcp', 'tailscale']),
+    address: z.string().trim().min(2).max(64),
+    port: z.number().int().min(1).max(65535).nullable().optional(),
+  })
+
+  app.post('/api/v1/latency/targets', requireAdmin(), requireFreshSession(), async (c) => {
+    const body = parseBody(latencyTargetSchema, await c.req.json())
+    return c.json(services.latency.addTarget({ ...body, actor: actorOf(c) }))
+  })
+
+  app.patch('/api/v1/latency/targets/:id', requireAdmin(), async (c) => {
+    const body = parseBody(z.object({ enabled: z.boolean() }), await c.req.json())
+    return c.json(services.latency.setTargetEnabled(c.req.param('id'), body.enabled, actorOf(c)))
+  })
+
+  app.delete('/api/v1/latency/targets/:id', requireAdmin(), (c) => {
+    services.latency.removeTarget(c.req.param('id'))
+    return c.json({ removed: true })
+  })
+
+  app.get('/api/v1/latency/history', (c) => {
+    const from = Number(c.req.query('from') ?? Date.now() - 24 * 3_600_000)
+    const to = Number(c.req.query('to') ?? Date.now())
+    return c.json(
+      services.latency.history({
+        sourceMachineId: c.req.query('sourceMachineId') ?? '',
+        targetMachineId: c.req.query('targetMachineId') ?? '',
+        transport: c.req.query('transport') ?? undefined,
+        method: c.req.query('method') ?? undefined,
+        from,
+        to,
+        resolution: c.req.query('resolution') ?? 'auto',
+      }),
+    )
+  })
+
+  app.post('/api/v1/latency/refresh', requireAdmin(), async (c) => {
+    const body = parseBody(
+      z.object({ machineIds: z.array(z.string().uuid()).max(200).optional() }),
+      await c.req.json().catch(() => ({})),
+    )
+    const ids = body.machineIds?.length
+      ? body.machineIds
+      : services.latency
+          .matrix({ transport: 'all' })
+          .machines.filter((machine) => machine.status === 'online')
+          .map((machine) => machine.id)
+    const jobs = ids.map((machineId) =>
+      services.operations.createOperation({
+        machineId,
+        actionId: 'agent.latency_refresh',
+        params: {},
+        actor: actorOf(c),
+      }),
+    )
+    return c.json({ jobs: jobs.map((job) => job.id) })
+  })
 
   // -----------------------------------------------------------------------
   // Settings, retention, backups, audit
@@ -1121,7 +1450,13 @@ export function createApp(input: {
       const known = error as Error & { code: string; status: number }
       return c.json({ error: { code: known.code, message: error.message } }, known.status as never)
     }
-    if (error instanceof Error && error.name === 'ProvisioningError') {
+    if (
+      error instanceof Error &&
+      (error.name === 'ProvisioningError' ||
+        error.name === 'OperationsError' ||
+        error.name === 'LatencyError' ||
+        error.name === 'RolloutError')
+    ) {
       const known = error as Error & { code: string; status: number }
       return c.json({ error: { code: known.code, message: error.message } }, known.status as never)
     }

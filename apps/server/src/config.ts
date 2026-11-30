@@ -42,6 +42,12 @@ export interface AppConfig {
   hourlyRetentionDays: number
   availabilityRetentionDays: number
   monitorCheckRetentionDays: number
+  latencyEnabled: boolean
+  latencyIntervalSeconds: number
+  latencyRawRetentionHours: number
+  latencyFiveMinuteRetentionDays: number
+  latencyHourlyRetentionDays: number
+  latencyDailyRetentionDays: number
   backupRetentionDays: number
   backupScheduleHours: number
   adminEmail?: string
@@ -130,12 +136,18 @@ export function createConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     hourlyRetentionDays: envInt('ROLLUP_1H_RETENTION_DAYS', 365),
     availabilityRetentionDays: envInt('AVAILABILITY_RETENTION_DAYS', 365),
     monitorCheckRetentionDays: envInt('MONITOR_CHECK_RETENTION_DAYS', 90),
+    latencyEnabled: envBool('LATENCY_ENABLED', true),
+    latencyIntervalSeconds: Math.max(30, Math.min(envInt('LATENCY_INTERVAL_SECONDS', 60), 3600)),
+    latencyRawRetentionHours: Math.max(1, envInt('LATENCY_RAW_RETENTION_HOURS', 24)),
+    latencyFiveMinuteRetentionDays: Math.max(1, envInt('LATENCY_5M_RETENTION_DAYS', 30)),
+    latencyHourlyRetentionDays: Math.max(1, envInt('LATENCY_HOURLY_RETENTION_DAYS', 90)),
+    latencyDailyRetentionDays: Math.max(1, envInt('LATENCY_DAILY_RETENTION_DAYS', 365)),
     backupRetentionDays: envInt('BACKUP_RETENTION_DAYS', 14),
     backupScheduleHours: envInt('BACKUP_SCHEDULE_HOURS', 24),
     adminEmail: optionalEnv('ADMIN_EMAIL'),
     adminPassword: optionalEnv('ADMIN_PASSWORD'),
     agentSigningPublicKey: optionalEnv('AGENT_SIGNING_PUBLIC_KEY'),
-    agentLatestVersion: optionalEnv('AGENT_LATEST_VERSION') ?? '0.1.0',
+    agentLatestVersion: optionalEnv('AGENT_LATEST_VERSION') ?? '0.2.0',
     metrics: envBool('METRICS_ENABLED', false),
   }
 

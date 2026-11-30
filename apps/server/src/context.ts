@@ -3,6 +3,7 @@ import type { AppDatabase } from '@monitoring/database'
 import type { AppConfig } from './config.ts'
 import { EventBus } from './events.ts'
 import type { Logger } from './logger.ts'
+import { AgentCommandService } from './services/agent-commands.ts'
 import { AggregationService } from './services/aggregation.ts'
 import { AlertEngine } from './services/alerts.ts'
 import { AnalyticsService } from './services/analytics.ts'
@@ -11,13 +12,16 @@ import { AvailabilityService } from './services/availability.ts'
 import { BackupService } from './services/backups.ts'
 import { EnrollmentService } from './services/enrollment.ts'
 import { IncidentService } from './services/incidents.ts'
+import { LatencyService } from './services/latency.ts'
 import { MachineService } from './services/machines.ts'
 import { MonitorService } from './services/monitors.ts'
 import { NotificationService } from './services/notifications.ts'
+import { OperationsService } from './services/operations.ts'
 import { ProvisioningService } from './services/provisioning.ts'
 import { QuotaService } from './services/quotas.ts'
 import { AgentReleaseService } from './services/releases.ts'
 import { RetentionService } from './services/retention.ts'
+import { RolloutService } from './services/rollouts.ts'
 import { TelemetryService } from './services/telemetry.ts'
 
 export interface ServiceContainer {
@@ -42,6 +46,10 @@ export interface ServiceContainer {
   analytics: AnalyticsService
   releases: AgentReleaseService
   provisioning: ProvisioningService
+  commands: AgentCommandService
+  latency: LatencyService
+  operations: OperationsService
+  rollouts: RolloutService
 }
 
 export function createServices(input: {
@@ -56,6 +64,7 @@ export function createServices(input: {
   const machines = new MachineService(db, bus, logger)
   const enrollment = new EnrollmentService(db, config, bus, logger)
   const telemetry = new TelemetryService(db, machines, bus, logger)
+  const commands = new AgentCommandService(db, bus, logger)
   const notifications = new NotificationService(db, config, logger)
   const incidents = new IncidentService(db, notifications, bus, logger)
   const quotas = new QuotaService(db)
@@ -74,6 +83,9 @@ export function createServices(input: {
     config.agentSigningPublicKey,
   )
   const provisioning = new ProvisioningService(db, config, enrollment, bus, logger)
+  const latency = new LatencyService(db, sqlite, config, bus, logger)
+  const operations = new OperationsService(db, config, commands, audit, bus, logger)
+  const rollouts = new RolloutService(db, config, provisioning, releases, audit, bus, logger)
 
   return {
     config,
@@ -97,5 +109,9 @@ export function createServices(input: {
     analytics,
     releases,
     provisioning,
+    commands,
+    latency,
+    operations,
+    rollouts,
   }
 }

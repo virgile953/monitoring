@@ -11,6 +11,7 @@
     "@monitoring/collectors": "workspace:*",
     "@monitoring/database": "workspace:*",
     "@monitoring/protocol": "workspace:*",
+    "@monitoring/provisioning": "workspace:*",
     "@monitoring/shared": "workspace:*",
     "better-auth": "^1.7.29",
     "drizzle-orm": "^0.45.4",

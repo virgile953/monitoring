@@ -2,9 +2,13 @@ import { createHash, randomUUID, verify } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import { agentReleases, machines } from '@monitoring/database'
-import type { AgentReleaseDTO } from '@monitoring/protocol'
-import { and, desc, eq, sql } from 'drizzle-orm'
+import { agentReleases, machines, provisioningJobs } from '@monitoring/database'
+import type {
+  AgentReleaseDTO,
+  AgentUpdatePreviewDTO,
+  FleetAgentMachineDTO,
+} from '@monitoring/protocol'
+import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import type { EventBus } from '../events.ts'
 import type { Logger } from '../logger.ts'
 
@@ -140,20 +144,31 @@ export class AgentReleaseService {
     const releases = this.db
       .select()
       .from(agentReleases)
-      .orderBy(desc(agentReleases.buildTimestamp))
       .all()
+      .sort((a, b) => {
+        const version = compareVersions(b.version, a.version)
+        return version !== 0 ? version : b.buildTimestamp - a.buildTimestamp
+      })
+    const fleet = this.fleet()
     return releases.map((release) => {
-      const installed =
+      const installed = fleet.filter(
+        (machine) =>
+          machine.agentVersion === release.version &&
+          normalizeArch(machine.architecture) === release.arch,
+      ).length
+      const failedUpdates =
         this.db
           .select({ count: sql<number>`count(*)` })
-          .from(machines)
+          .from(provisioningJobs)
           .where(
             and(
-              eq(machines.agentVersion, release.version),
-              eq(machines.architecture, release.arch),
+              eq(provisioningJobs.releaseId, release.id),
+              eq(provisioningJobs.type, 'update'),
+              eq(provisioningJobs.status, 'failed'),
             ),
           )
           .get()?.count ?? 0
+      const latest = this.latestCompatible(release.arch)
       return {
         id: release.id,
         version: release.version,
@@ -166,8 +181,120 @@ export class AgentReleaseService {
         channel: release.channel,
         createdAt: release.createdAt,
         installedMachines: installed,
+        verified: existsSync(release.artifactPath),
+        outdatedMachines:
+          latest?.id === release.id
+            ? fleet.filter(
+                (machine) =>
+                  machine.updateAvailable && normalizeArch(machine.architecture) === release.arch,
+              ).length
+            : 0,
+        failedUpdates,
       }
     })
+  }
+
+  latestCompatible(arch: string, protocolVersion = 1) {
+    return this.db
+      .select()
+      .from(agentReleases)
+      .where(
+        and(
+          eq(agentReleases.arch, normalizeArch(arch) ?? arch),
+          eq(agentReleases.channel, 'stable'),
+          eq(agentReleases.protocolVersion, protocolVersion),
+        ),
+      )
+      .all()
+      .sort((a, b) => compareVersions(b.version, a.version))[0]
+  }
+
+  fleet(): FleetAgentMachineDTO[] {
+    const machineRows = this.db.select().from(machines).all()
+    const active = this.db
+      .select()
+      .from(provisioningJobs)
+      .where(inArray(provisioningJobs.status, ['queued', 'retrying', 'running']))
+      .all()
+    const updates = this.db
+      .select()
+      .from(provisioningJobs)
+      .where(eq(provisioningJobs.type, 'update'))
+      .orderBy(desc(provisioningJobs.createdAt))
+      .all()
+    return machineRows.map((machine) => {
+      const latest = this.latestCompatible(machine.architecture ?? '')
+      const activeJob = active.find((job) => job.machineId === machine.id)
+      const lastUpdate = updates.find((job) => job.machineId === machine.id)
+      return {
+        machineId: machine.id,
+        displayName: machine.displayName,
+        hostname: machine.hostname,
+        status: machine.status,
+        provider: machine.provider,
+        category: machine.category,
+        tags: machine.tags,
+        architecture: machine.architecture,
+        agentVersion: machine.agentVersion,
+        protocolVersion: machine.protocolVersion,
+        latestCompatibleReleaseId: latest?.id ?? null,
+        latestCompatibleVersion: latest?.version ?? null,
+        updateAvailable: Boolean(
+          latest &&
+            machine.agentVersion &&
+            compareVersions(latest.version, machine.agentVersion) > 0,
+        ),
+        managementEnabled: machine.managementEnabled,
+        sshConfigured: Boolean(
+          machine.managementEnabled &&
+            machine.sshHost &&
+            machine.sshUsername &&
+            machine.sshCredentialRef &&
+            machine.sshHostKeyFingerprint,
+        ),
+        activeJobId: activeJob?.id ?? null,
+        activeJobStatus: activeJob?.status ?? null,
+        lastUpdateStatus: lastUpdate?.status ?? null,
+        lastUpdateAt: lastUpdate?.finishedAt ?? lastUpdate?.createdAt ?? null,
+      }
+    })
+  }
+
+  preview(input: { releaseId: string; machineIds?: string[] }): AgentUpdatePreviewDTO {
+    const release = this.get(input.releaseId)
+    if (!release) throw new Error('release_not_found')
+    const fleet = this.fleet()
+    const selected = input.machineIds?.length
+      ? fleet.filter((machine) => input.machineIds?.includes(machine.machineId))
+      : fleet
+    const eligible: FleetAgentMachineDTO[] = []
+    const ineligible: Array<FleetAgentMachineDTO & { reason: string }> = []
+    const offline: FleetAgentMachineDTO[] = []
+    for (const machine of selected) {
+      if (normalizeArch(machine.architecture) !== release.arch) {
+        ineligible.push({ ...machine, reason: `Requires ${release.arch} agent` })
+      } else if (machine.protocolVersion !== release.protocolVersion) {
+        ineligible.push({
+          ...machine,
+          reason: `Incompatible protocol v${machine.protocolVersion ?? '?'}`,
+        })
+      } else if (machine.activeJobId) {
+        ineligible.push({ ...machine, reason: 'Another operation is active' })
+      } else if (!machine.sshConfigured) {
+        ineligible.push({ ...machine, reason: 'SSH management is not configured' })
+      } else if (machine.status !== 'online' && machine.status !== 'degraded') {
+        offline.push(machine)
+      } else {
+        eligible.push(machine)
+      }
+    }
+    return {
+      release: this.list().find((row) => row.id === release.id) as AgentReleaseDTO,
+      eligible,
+      ineligible,
+      offline,
+      canaryMachineId: eligible[0]?.machineId ?? null,
+    }
   }
 
   get(id: string) {
@@ -175,11 +302,32 @@ export class AgentReleaseService {
   }
 
   latest(arch: string) {
-    return this.db
-      .select()
-      .from(agentReleases)
-      .where(and(eq(agentReleases.arch, arch), eq(agentReleases.channel, 'stable')))
-      .orderBy(desc(agentReleases.buildTimestamp))
-      .get()
+    return this.latestCompatible(arch)
   }
+}
+
+export function normalizeArch(arch: string | null | undefined): string | null {
+  if (!arch) return null
+  if (arch === 'x86_64' || arch === 'x64' || arch === 'amd64') return 'amd64'
+  if (arch === 'aarch64' || arch === 'arm64') return 'arm64'
+  return arch
+}
+
+/** Numeric semantic-version comparison; never lexical. */
+export function compareVersions(a: string, b: string): number {
+  const parse = (value: string) => {
+    const [core, prerelease] = value.replace(/^v/, '').split('-', 2)
+    const numbers = (core ?? '').split('.').map((part) => Number.parseInt(part, 10) || 0)
+    return { numbers, prerelease: prerelease ?? '' }
+  }
+  const left = parse(a)
+  const right = parse(b)
+  for (let index = 0; index < Math.max(left.numbers.length, right.numbers.length); index += 1) {
+    const difference = (left.numbers[index] ?? 0) - (right.numbers[index] ?? 0)
+    if (difference !== 0) return difference
+  }
+  if (left.prerelease === right.prerelease) return 0
+  if (!left.prerelease) return 1
+  if (!right.prerelease) return -1
+  return left.prerelease.localeCompare(right.prerelease, undefined, { numeric: true })
 }

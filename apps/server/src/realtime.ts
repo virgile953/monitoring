@@ -17,7 +17,9 @@ import { PROTOCOL_VERSION } from '@monitoring/shared'
 import { and, eq, isNull } from 'drizzle-orm'
 import type { EventBus } from './events.ts'
 import type { Logger } from './logger.ts'
+import type { AgentCommandService } from './services/agent-commands.ts'
 import type { IncidentService } from './services/incidents.ts'
+import type { LatencyService } from './services/latency.ts'
 import type { MachineService } from './services/machines.ts'
 import type { ProvisioningService } from './services/provisioning.ts'
 import type { TelemetryService } from './services/telemetry.ts'
@@ -28,6 +30,7 @@ export interface AgentSocketData {
   credentialId: string
   connectedAt: number
   announced: boolean
+  capabilities: string[]
   bootId: string | null
   sessionId: string | null
   lastSeq: number
@@ -62,6 +65,8 @@ export class RealtimeHub {
     private readonly telemetry: TelemetryService,
     private readonly incidents: IncidentService,
     private readonly provisioning: ProvisioningService | null,
+    private readonly commands: AgentCommandService,
+    private readonly latency: LatencyService,
     private readonly bus: EventBus,
     private readonly logger: Logger,
   ) {
@@ -131,6 +136,7 @@ export class RealtimeHub {
           const agentWs = ws as unknown as Bun.ServerWebSocket<AgentSocketData>
           if (this.agentSockets.get(agentWs.data.machineId) === agentWs) {
             this.agentSockets.delete(agentWs.data.machineId)
+            this.commands.onDisconnect(agentWs.data.machineId)
             if (!agentWs.data.shutdown) {
               this.machines.recordEvent(agentWs.data.machineId, 'agent.disconnected', null, null, {
                 code,
@@ -144,6 +150,13 @@ export class RealtimeHub {
       },
       drain: () => {},
     }
+  }
+
+  sendToAgent(machineId: string, message: unknown): boolean {
+    const socket = this.agentSockets.get(machineId)
+    if (!socket) return false
+    this.sendAgent(socket, message)
+    return true
   }
 
   disconnectMachine(machineId: string, reason = 'Credential revoked'): void {
@@ -218,6 +231,14 @@ export class RealtimeHub {
         if (!row) return
         for (const socket of this.dashboardSockets) {
           this.sendDashboard(socket, { type: 'event', event: this.machines.eventDto(row) })
+        }
+      }),
+      this.bus.on('latency.plan.changed', ({ sourceMachineId }) => {
+        this.sendLatencyPlan(sourceMachineId)
+      }),
+      this.bus.on('latency.changed', ({ cell }) => {
+        for (const socket of this.dashboardSockets) {
+          this.sendDashboard(socket, { type: 'latency.updated', cell })
         }
       }),
       this.bus.on('provisioning.changed', ({ jobId }) => {
@@ -377,6 +398,38 @@ export class RealtimeHub {
         }
         break
       }
+      case 'command_result': {
+        if (message.bootId !== ws.data.bootId || message.sessionId !== ws.data.sessionId) {
+          this.sendAgent(ws, {
+            type: 'error',
+            code: 'machine_mismatch',
+            message: 'Command result session does not match the authenticated agent',
+            fatal: false,
+          })
+          break
+        }
+        this.commands.complete(
+          ws.data.machineId,
+          message.requestId,
+          message.ok,
+          message.result ?? null,
+          message.error ?? null,
+        )
+        break
+      }
+      case 'latency_report': {
+        if (message.bootId !== ws.data.bootId || message.sessionId !== ws.data.sessionId) {
+          this.sendAgent(ws, {
+            type: 'error',
+            code: 'machine_mismatch',
+            message: 'Latency report session does not match the authenticated agent',
+            fatal: false,
+          })
+          break
+        }
+        this.latency.ingest(ws.data.machineId, message, ws.data.sessionId)
+        break
+      }
       case 'inventory': {
         this.telemetry.recordInventory(
           ws.data.machineId,
@@ -523,9 +576,12 @@ export class RealtimeHub {
         },
       })
       .run()
+    const agentData = ws.data as unknown as AgentSocketData
+    agentData.capabilities = message.capabilities ?? []
     this.machines.markOnlineFromPresence(machine.id, now)
     this.telemetry.recordCollectors(machine.id, message.collectors)
     this.recordAnnouncedInterfaces(machine.id, message.interfaces, message.tailscale ?? null, now)
+    this.latency.reconcileDefaults()
     this.sendAgent(ws, {
       type: 'hello_ok',
       protocolVersion: PROTOCOL_VERSION,
@@ -533,11 +589,24 @@ export class RealtimeHub {
       machineId: machine.id,
       config: {},
     })
+    this.sendLatencyPlan(machine.id)
+    if (message.capabilities?.includes('commands')) this.commands.pendingFor(machine.id)
     this.logger.info('agent.connected', {
       machineId: machine.id,
       agentVersion: message.agentVersion,
       sessionId: message.sessionId,
       bootId: message.bootId,
+    })
+  }
+
+  private sendLatencyPlan(machineId: string): void {
+    const socket = this.agentSockets.get(machineId)
+    if (!socket?.data.capabilities.includes('latency')) return
+    const plan = this.latency.planFor(machineId)
+    this.sendAgent(socket, {
+      type: 'latency_plan',
+      revision: plan.revision,
+      targets: plan.targets,
     })
   }
 

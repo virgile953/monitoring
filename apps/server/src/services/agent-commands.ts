@@ -1,0 +1,242 @@
+import { randomUUID } from 'node:crypto'
+import type { AppDatabase } from '@monitoring/database'
+import {
+  agentCommands,
+  machines,
+  maintenanceSuppressions,
+  provisioningJobs,
+} from '@monitoring/database'
+import type { AgentCommandKind } from '@monitoring/protocol'
+import { and, asc, eq, inArray, isNull, lt } from 'drizzle-orm'
+import type { EventBus } from '../events.ts'
+import type { Logger } from '../logger.ts'
+
+type Sender = (machineId: string, message: unknown) => boolean
+type Step = {
+  key: string
+  label: string
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'skipped'
+  detail: string | null
+  at: number | null
+}
+
+const COMMAND_DEADLINE_MS = 45_000
+const SENT_RETRY_MS = 15_000
+
+/** Durable bridge between HTTP operations and unprivileged agent WebSockets. */
+export class AgentCommandService {
+  private sender: Sender | null = null
+  private timer: ReturnType<typeof setInterval> | null = null
+  private busy = false
+
+  constructor(
+    private readonly db: AppDatabase,
+    private readonly bus: EventBus,
+    private readonly logger: Logger,
+  ) {}
+
+  attach(sender: Sender): void {
+    this.sender = sender
+  }
+
+  start(): void {
+    if (this.timer) return
+    this.timer = setInterval(() => void this.dispatch(), 2_000)
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer)
+    this.timer = null
+  }
+
+  enqueue(input: {
+    machineId: string
+    kind: AgentCommandKind
+    payload?: Record<string, unknown>
+    jobId?: string | null
+    expiresAt?: number
+  }): string {
+    const id = randomUUID()
+    const now = Date.now()
+    this.db
+      .insert(agentCommands)
+      .values({
+        id,
+        machineId: input.machineId,
+        jobId: input.jobId ?? null,
+        kind: input.kind,
+        payload: input.payload ?? {},
+        status: 'pending',
+        createdAt: now,
+        expiresAt: input.expiresAt ?? now + COMMAND_DEADLINE_MS,
+      })
+      .run()
+    return id
+  }
+
+  async dispatch(): Promise<void> {
+    if (this.busy) return
+    this.busy = true
+    try {
+      const now = Date.now()
+      const expired = this.db
+        .select()
+        .from(agentCommands)
+        .where(
+          and(inArray(agentCommands.status, ['pending', 'sent']), lt(agentCommands.expiresAt, now)),
+        )
+        .all()
+      for (const command of expired) {
+        this.finish(
+          command.id,
+          false,
+          null,
+          'Agent did not acknowledge the command before its deadline',
+        )
+      }
+
+      const due = this.db
+        .select()
+        .from(agentCommands)
+        .where(inArray(agentCommands.status, ['pending', 'sent']))
+        .orderBy(asc(agentCommands.createdAt))
+        .limit(20)
+        .all()
+      for (const command of due) {
+        if (command.status === 'sent' && command.sentAt && now - command.sentAt < SENT_RETRY_MS) {
+          continue
+        }
+        const machine = this.db
+          .select({ status: machines.status, monitoringEnabled: machines.monitoringEnabled })
+          .from(machines)
+          .where(eq(machines.id, command.machineId))
+          .get()
+        if (!machine?.monitoringEnabled || machine.status === 'disabled') {
+          this.finish(command.id, false, null, 'Machine is not accepting agent commands')
+          continue
+        }
+        const sent = this.sender?.(command.machineId, {
+          type: 'command',
+          requestId: command.id,
+          command: command.kind,
+          payload: command.payload,
+          deadline: command.expiresAt,
+        })
+        if (sent) {
+          this.db
+            .update(agentCommands)
+            .set({ status: 'sent', sentAt: now })
+            .where(eq(agentCommands.id, command.id))
+            .run()
+        }
+      }
+    } catch (error) {
+      this.logger.error('agent_command.dispatch_failed', {
+        error: error instanceof Error ? error.message : String(error),
+      })
+    } finally {
+      this.busy = false
+    }
+  }
+
+  complete(
+    machineId: string,
+    requestId: string,
+    ok: boolean,
+    result: Record<string, unknown> | null,
+    error: string | null,
+  ): boolean {
+    const command = this.db
+      .select()
+      .from(agentCommands)
+      .where(and(eq(agentCommands.id, requestId), eq(agentCommands.machineId, machineId)))
+      .get()
+    if (!command || !['pending', 'sent'].includes(command.status)) return false
+    this.finish(command.id, ok, result, error)
+    return true
+  }
+
+  onDisconnect(machineId: string): void {
+    this.db
+      .update(agentCommands)
+      .set({ status: 'pending', sentAt: null })
+      .where(and(eq(agentCommands.machineId, machineId), eq(agentCommands.status, 'sent')))
+      .run()
+  }
+
+  pendingFor(machineId: string): void {
+    this.db
+      .update(agentCommands)
+      .set({ status: 'pending', sentAt: null })
+      .where(and(eq(agentCommands.machineId, machineId), eq(agentCommands.status, 'sent')))
+      .run()
+    void this.dispatch()
+  }
+
+  private finish(
+    commandId: string,
+    ok: boolean,
+    result: Record<string, unknown> | null,
+    error: string | null,
+  ): void {
+    const now = Date.now()
+    const command = this.db
+      .select()
+      .from(agentCommands)
+      .where(eq(agentCommands.id, commandId))
+      .get()
+    if (!command) return
+    this.db
+      .update(agentCommands)
+      .set({
+        status: ok ? 'completed' : 'failed',
+        result,
+        error,
+        completedAt: now,
+      })
+      .where(eq(agentCommands.id, commandId))
+      .run()
+    if (command.jobId) {
+      const job = this.db
+        .select()
+        .from(provisioningJobs)
+        .where(eq(provisioningJobs.id, command.jobId))
+        .get()
+      if (job) {
+        const steps = (Array.isArray(job.steps) ? job.steps : []) as Step[]
+        for (const step of steps) {
+          if (step.key === 'queued' || step.key === 'dispatch' || step.key === 'complete') {
+            step.status = ok ? 'completed' : step.key === 'complete' ? 'failed' : 'completed'
+            step.at = step.at ?? now
+            if (step.key === 'complete' && !ok) step.detail = error
+          }
+        }
+        this.db
+          .update(provisioningJobs)
+          .set({
+            status: ok ? 'completed' : 'failed',
+            steps,
+            error: ok ? null : error,
+            output: ok ? JSON.stringify(result ?? {}) : null,
+            finishedAt: now,
+            updatedAt: now,
+          })
+          .where(eq(provisioningJobs.id, job.id))
+          .run()
+        this.db
+          .update(maintenanceSuppressions)
+          .set({ releasedAt: now })
+          .where(
+            and(
+              eq(maintenanceSuppressions.jobId, job.id),
+              isNull(maintenanceSuppressions.releasedAt),
+            ),
+          )
+          .run()
+        this.bus.emit('provisioning.changed', { jobId: job.id })
+        this.bus.emit('machine.changed', { machineId: command.machineId })
+      }
+    }
+    this.logger.info('agent_command.finished', { commandId, ok, error })
+  }
+}

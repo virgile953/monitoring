@@ -111,6 +111,16 @@ export class MachineService {
       maintenanceUntil: row.maintenanceUntil,
       disabled: row.status === 'disabled',
       expectedOffline: this.isExpectedOffline(row, settings.monitoring.incidentGraceSeconds),
+      managementEnabled: row.managementEnabled,
+      sshHost: row.sshHost,
+      sshPort: row.sshPort,
+      passwordlessSudo: row.passwordlessSudo,
+      sshLastCheckedAt: row.sshLastCheckedAt,
+      sshLastSuccessAt: row.sshLastSuccessAt,
+      agentPreviousVersion: row.agentPreviousVersion,
+      pendingUpdateCount: null,
+      rebootRequired: null,
+      activeOperation: null,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     }
@@ -197,6 +207,26 @@ export class MachineService {
           } satisfies UpdatesDTO)
         : null,
       agentUpdateAvailable: row.agentUpdateAvailable,
+      management: {
+        enabled: row.managementEnabled,
+        host: row.sshHost,
+        port: row.sshPort ?? 22,
+        username: row.sshUsername,
+        credentialRef: row.sshCredentialRef,
+        network: row.managementNetwork,
+        hostKeyFingerprint: row.sshHostKeyFingerprint,
+        hostKeyApproved: row.hostKeyStatus === 'approved',
+        passwordlessSudo: row.passwordlessSudo,
+        lastCheckedAt: row.sshLastCheckedAt,
+        lastSuccessAt: row.sshLastSuccessAt,
+        capabilities: (row.managementCapabilities ?? {}) as Record<string, boolean | string | null>,
+      },
+      actions: [],
+      authorizations: [],
+      wol: null,
+      recentOperations: [],
+      availableAgentReleases: [],
+      latestAgentRelease: null,
     }
   }
 
@@ -265,16 +295,18 @@ export class MachineService {
 
   approve(id: string): void {
     const row = this.requireRow(id)
+    const nextStatus = row.status === 'pending' ? 'offline' : row.status
     this.db
       .update(machines)
       .set({
         monitoringEnabled: true,
-        status: row.status === 'pending' ? 'pending' : row.status,
+        status: nextStatus,
+        lastStatusChangeAt: nextStatus === row.status ? row.lastStatusChangeAt : Date.now(),
         updatedAt: Date.now(),
       })
       .where(eq(machines.id, id))
       .run()
-    this.recordEvent(id, 'machine.approved', row.status, row.status, {})
+    this.recordEvent(id, 'machine.approved', row.status, nextStatus, {})
     this.bus.emit('machine.changed', { machineId: id })
   }
 

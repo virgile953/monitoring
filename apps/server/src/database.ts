@@ -139,19 +139,66 @@ const DEFAULT_RULES = [
     threshold: null,
     cooldownSeconds: 3600,
   },
+  {
+    id: 'rule-latency-high',
+    name: 'Sustained high latency',
+    kind: 'latency-high',
+    severity: 'warning',
+    durationSeconds: 300,
+    threshold: 100,
+    cooldownSeconds: 1800,
+    enabled: false,
+  },
+  {
+    id: 'rule-packet-loss',
+    name: 'Sustained packet loss',
+    kind: 'packet-loss-high',
+    severity: 'warning',
+    durationSeconds: 300,
+    threshold: 20,
+    cooldownSeconds: 1800,
+    enabled: false,
+  },
+  {
+    id: 'rule-connectivity-down',
+    name: 'Connectivity lost between machines',
+    kind: 'connectivity-down',
+    severity: 'warning',
+    durationSeconds: 180,
+    threshold: null,
+    cooldownSeconds: 1800,
+    enabled: false,
+  },
+  {
+    id: 'rule-tailscale-relayed',
+    name: 'Tailscale relay in use',
+    kind: 'tailscale-relayed',
+    severity: 'info',
+    durationSeconds: 600,
+    threshold: null,
+    cooldownSeconds: 3600,
+    enabled: false,
+  },
 ]
 
 export function seedAlertRules(db: ReturnType<typeof openDatabase>['db']): void {
-  const existing = db.select({ id: alertRules.id }).from(alertRules).get()
-  if (existing) return
+  const existing = new Set(
+    db
+      .select({ id: alertRules.id })
+      .from(alertRules)
+      .all()
+      .map((row) => row.id),
+  )
+  const missing = DEFAULT_RULES.filter((rule) => !existing.has(rule.id))
+  if (!missing.length) return
   db.transaction((tx) => {
-    for (const rule of DEFAULT_RULES) {
+    for (const rule of missing) {
       tx.insert(alertRules)
         .values({
           id: rule.id,
           name: rule.name,
           kind: rule.kind,
-          enabled: true,
+          enabled: rule.enabled ?? true,
           severity: rule.severity,
           durationSeconds: rule.durationSeconds,
           threshold: rule.threshold,
@@ -168,7 +215,7 @@ export function seedAlertRules(db: ReturnType<typeof openDatabase>['db']): void 
         actorType: 'system',
         action: 'alerts.defaults.seeded',
         targetType: 'alert_rules',
-        details: { count: DEFAULT_RULES.length },
+        details: { count: missing.length },
       })
       .run()
   })
