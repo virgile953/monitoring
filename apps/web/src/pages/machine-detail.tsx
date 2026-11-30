@@ -53,6 +53,8 @@ import { Textarea } from '@/components/ui/textarea'
 import { useLiveTelemetry } from '@/hooks/use-live'
 import { api, type HistoryResponse, type LatestTelemetryResponse, queryKeys } from '@/lib/api'
 import { cn } from '@/lib/utils'
+import { AgentManagementPanel } from '@/pages/machine-management'
+import { OperationsPanel } from '@/pages/machine-operations'
 import { rootRoute, useSessionQuery } from '@/routes/root'
 
 export const machineDetailRoute = createRoute({
@@ -72,14 +74,7 @@ function MachineDetailPage() {
   const [customFrom, setCustomFrom] = useState('')
   const [customTo, setCustomTo] = useState('')
   const rangeDef = TIME_RANGES.find((item) => item.key === range)
-  const from =
-    range === 'custom' && customFrom
-      ? new Date(customFrom).getTime()
-      : Date.now() - (rangeDef?.ms ?? 3_600_000)
-  const to = useMemo(
-    () => (range === 'custom' && customTo ? new Date(customTo).getTime() : Date.now()),
-    [range, customTo],
-  )
+  const customRangeValid = range === 'custom' && Boolean(customFrom) && Boolean(customTo)
 
   const detail = useQuery({
     queryKey: queryKeys.machine(machineId),
@@ -87,13 +82,18 @@ function MachineDetailPage() {
     refetchInterval: 10_000,
   })
   const history = useQuery({
-    queryKey: [...queryKeys.history(machineId, range), from, to],
-    queryFn: () =>
-      api.get<HistoryResponse>(
+    queryKey: [...queryKeys.history(machineId, range), customFrom, customTo],
+    queryFn: () => {
+      const to = customRangeValid ? new Date(customTo).getTime() : Date.now()
+      const from = customRangeValid
+        ? new Date(customFrom).getTime()
+        : to - (rangeDef?.ms ?? 3_600_000)
+      return api.get<HistoryResponse>(
         `/machines/${machineId}/history?from=${from}&to=${to}&resolution=auto`,
-      ),
-    enabled: !detail.isLoading,
-    refetchInterval: 30_000,
+      )
+    },
+    enabled: !detail.isLoading && (range !== 'custom' || customRangeValid),
+    refetchInterval: range === 'custom' ? false : 30_000,
   })
   const latest = useQuery({
     queryKey: queryKeys.latest(machineId),
@@ -336,6 +336,8 @@ function MachineDetailPage() {
               ['hardware', 'Hardware'],
               ['containers', 'Containers'],
               ['services', 'Services'],
+              ['operations', 'Operations'],
+              ['agent', 'Agent & SSH'],
               ['events', 'Events'],
               ['settings', 'Settings'],
             ] as const
@@ -895,6 +897,26 @@ function MachineDetailPage() {
               )}
             </CardContent>
           </Card>
+        </TabsContent>
+
+        <TabsContent value="operations">
+          <OperationsPanel
+            machine={machine}
+            isAdmin={isAdmin}
+            onChanged={() => {
+              detail.refetch()
+            }}
+          />
+        </TabsContent>
+
+        <TabsContent value="agent">
+          <AgentManagementPanel
+            machine={machine}
+            isAdmin={isAdmin}
+            onChanged={() => {
+              detail.refetch()
+            }}
+          />
         </TabsContent>
 
         <TabsContent value="events">

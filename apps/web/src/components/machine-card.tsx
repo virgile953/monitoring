@@ -103,13 +103,13 @@ export function MachineCard({ machine }: { machine: MachineSummary }) {
             />
           </div>
 
-          <div className="mt-3 grid grid-cols-2 gap-3">
+          <div className="mt-3 space-y-2">
             <div>
               <div className="mb-0.5 text-[9px] uppercase tracking-wider text-muted-foreground">
                 CPU history · recent
               </div>
               {cpuData.length ? (
-                <Sparkline data={cpuData} color="var(--chart-1)" label="CPU" />
+                <Sparkline data={cpuData} color="var(--chart-1)" label="CPU" height={40} />
               ) : (
                 <NoSamples />
               )}
@@ -119,7 +119,13 @@ export function MachineCard({ machine }: { machine: MachineSummary }) {
                 Network history · recent
               </div>
               {netData.length ? (
-                <Sparkline data={netData} color="var(--chart-2)" label="Network" max={netMax} />
+                <Sparkline
+                  data={netData}
+                  color="var(--chart-2)"
+                  label="Network"
+                  height={40}
+                  max={netMax}
+                />
               ) : (
                 <NoSamples />
               )}

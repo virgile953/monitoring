@@ -53,16 +53,15 @@ function subscribeMachine(machineId: string, listener: () => void): () => void {
 }
 
 export function useLiveTelemetry(machineId: string | undefined, limit = 120): LivePoint[] {
-  return useSyncExternalStore(
+  const buffer = useSyncExternalStore(
     (listener) => (machineId ? subscribeMachine(machineId, listener) : () => undefined),
     () => {
       if (!machineId) return EMPTY
-      const buffer = buffers.get(machineId)
-      if (!buffer) return EMPTY
-      return buffer.length > limit ? buffer.slice(-limit) : buffer
+      return buffers.get(machineId) ?? EMPTY
     },
     () => EMPTY,
   )
+  return useMemo(() => (buffer.length > limit ? buffer.slice(-limit) : buffer), [buffer, limit])
 }
 
 export function useConnectionStatus(): ConnectionStatus {
