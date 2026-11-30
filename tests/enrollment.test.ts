@@ -75,10 +75,16 @@ describe('enrollment and machine authentication', () => {
     ).toThrow('expired')
   })
 
-  test('manual tokens create pending machines and revocation blocks credentials', () => {
+  test('manual tokens create pending machines and approval allows connection', () => {
     context = createTestContext()
     const result = enrollMachine(context, false)
-    expect(context.services.machines.getRow(result.machineId)?.status).toBe('pending')
+    const pending = context.services.machines.getRow(result.machineId)
+    expect(pending?.status).toBe('pending')
+    expect(pending?.monitoringEnabled).toBe(false)
+    context.services.machines.approve(result.machineId)
+    const approved = context.services.machines.getRow(result.machineId)
+    expect(approved?.status).toBe('offline')
+    expect(approved?.monitoringEnabled).toBe(true)
     expect(context.services.enrollment.authenticate(result.credential)).not.toBeNull()
     expect(context.services.enrollment.revokeMachineCredentials(result.machineId)).toBe(1)
     expect(context.services.enrollment.authenticate(result.credential)).toBeNull()

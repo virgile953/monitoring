@@ -28,3 +28,17 @@ test('mobile layout exposes navigation', async ({ page }) => {
   await page.getByRole('button', { name: /open navigation/i }).click()
   await expect(page.getByRole('link', { name: 'Machines' })).toBeVisible()
 })
+
+test('password change form validates the current password', async ({ page }) => {
+  await openDashboard(page)
+  await page
+    .getByRole('navigation')
+    .getByRole('link', { name: 'Authentication', exact: true })
+    .click()
+  await expect(page.getByLabel('Current password')).toBeVisible()
+  await page.getByLabel('Current password').fill('definitely-not-the-current-password')
+  await page.getByLabel('New password', { exact: true }).fill('correct-horse-battery-staple')
+  await page.getByLabel('Confirm new password').fill('correct-horse-battery-staple')
+  await page.getByRole('button', { name: 'Change password' }).click()
+  await expect(page.getByRole('alert')).toContainText(/password/i)
+})
