@@ -40,6 +40,17 @@ sudo journalctl -u monitoring-agent -f
 Agent config changes for collector intervals and monitored services can be applied live. CPU/memory
 snapshot interval and heartbeat interval changes require an agent restart (known limitation).
 
+### Process view
+
+- The machine **Processes** tab requires agent 0.3.0 or newer. If it is empty on an older agent,
+  update the agent; the rest of the machine telemetry remains valid.
+- Verify the agent reports the `processes` collector as available. Linux hides some other users'
+  executable links; the UI then shows the `/proc` comm name instead.
+- The table refreshes every five seconds while the machine is online. Process history is sampled once
+  per minute and only for a bounded CPU/memory top set, so a short-lived process may have no chart.
+- Commands are executable names only by design. There is no process termination or arbitrary process
+  control; use the typed service/container actions or an administrative shell outside this platform.
+
 ## Availability and alerts
 
 - Unreachable after `UNREACHABLE_AFTER_SECONDS` (default 20 s), offline after

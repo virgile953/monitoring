@@ -383,7 +383,10 @@ export const filesystemSamples = sqliteTable(
     availableBytes: integer('available_bytes').notNull(),
     readOnly: bool('read_only').notNull().default(false),
   },
-  (t) => [index('filesystem_machine_time_idx').on(t.machineId, t.observedAt)],
+  (t) => [
+    index('filesystem_machine_time_idx').on(t.machineId, t.observedAt),
+    index('filesystem_machine_sequence_idx').on(t.machineId, t.snapshotSequence),
+  ],
 )
 
 export const diskIoSamples = sqliteTable(
@@ -403,7 +406,10 @@ export const diskIoSamples = sqliteTable(
     utilizationPct: real('utilization_pct'),
     latencyMs: real('latency_ms'),
   },
-  (t) => [index('disk_io_machine_time_idx').on(t.machineId, t.observedAt)],
+  (t) => [
+    index('disk_io_machine_time_idx').on(t.machineId, t.observedAt),
+    index('disk_io_machine_sequence_idx').on(t.machineId, t.snapshotSequence),
+  ],
 )
 
 export const networkInterfaceSamples = sqliteTable(
@@ -431,6 +437,7 @@ export const networkInterfaceSamples = sqliteTable(
   (t) => [
     index('network_sample_machine_time_idx').on(t.machineId, t.observedAt),
     index('network_sample_iface_idx').on(t.machineId, t.interface, t.observedAt),
+    index('network_sample_machine_sequence_idx').on(t.machineId, t.snapshotSequence),
   ],
 )
 
@@ -470,6 +477,57 @@ export const networkState = sqliteTable(
     updatedAt: ms('updated_at').notNull().default(nowSql),
   },
   (t) => [primaryKey({ columns: [t.machineId, t.interface] })],
+)
+
+export interface StoredProcessSample {
+  pid: number
+  startedAt: number
+  name: string
+  command: string
+  state: string
+  threads: number
+  cpuPct: number | null
+  cpuLazyPct: number | null
+  memoryBytes: number
+  memoryPct: number
+}
+
+export const processStates = sqliteTable('process_states', {
+  machineId: text('machine_id')
+    .primaryKey()
+    .references(() => machines.id, { onDelete: 'cascade' }),
+  observedAt: ms('observed_at').notNull(),
+  receivedAt: ms('received_at').notNull(),
+  totalProcessCount: integer('total_process_count').notNull(),
+  processes: json<StoredProcessSample[]>('processes').notNull().default(sql`'[]'`),
+  lastHistoryAt: ms('last_history_at'),
+  updatedAt: ms('updated_at').notNull().default(nowSql),
+})
+
+export const processSamples = sqliteTable(
+  'process_samples',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    machineId: text('machine_id')
+      .notNull()
+      .references(() => machines.id, { onDelete: 'cascade' }),
+    observedAt: ms('observed_at').notNull(),
+    pid: integer('pid').notNull(),
+    startedAt: ms('started_at').notNull(),
+    name: text('name').notNull(),
+    command: text('command').notNull(),
+    state: text('state').notNull(),
+    threads: integer('threads').notNull(),
+    cpuPct: real('cpu_pct'),
+    cpuLazyPct: real('cpu_lazy_pct'),
+    memoryBytes: integer('memory_bytes').notNull(),
+    memoryPct: real('memory_pct').notNull(),
+  },
+  (t) => [
+    uniqueIndex('process_sample_unique').on(t.machineId, t.pid, t.startedAt, t.observedAt),
+    index('process_sample_machine_time_idx').on(t.machineId, t.observedAt),
+    index('process_sample_process_time_idx').on(t.machineId, t.pid, t.startedAt, t.observedAt),
+  ],
 )
 
 export const telemetryRollups = sqliteTable(

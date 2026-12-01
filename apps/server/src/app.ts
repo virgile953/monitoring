@@ -11,6 +11,8 @@ import {
   machines,
   networkInterfaceSamples,
   networkInterfaces,
+  processSamples,
+  processStates,
   providerQuotaGroups,
   providerQuotaMembers,
   services as servicesTable,
@@ -25,7 +27,7 @@ import {
   resolutionForRange,
 } from '@monitoring/shared'
 import { hashToken } from '@monitoring/shared/crypto.ts'
-import { and, asc, desc, eq, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, lte, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import type { Auth } from './auth/config.ts'
@@ -400,6 +402,75 @@ export function createApp(input: {
           : (resolution as '5s' | '1m' | '15m' | '1h' | '1d'),
       ),
     )
+  })
+
+  app.get('/api/v1/machines/:id/processes', (c) => {
+    const machineId = c.req.param('id')
+    services.machines.requireRow(machineId)
+    const cached = services.telemetry.latestProcesses(machineId)
+    if (cached) return c.json({ snapshot: cached })
+    const row = services.db
+      .select()
+      .from(processStates)
+      .where(eq(processStates.machineId, machineId))
+      .get()
+    if (!row) return c.json({ snapshot: null })
+    return c.json({
+      snapshot: {
+        machineId: row.machineId,
+        observedAt: row.observedAt,
+        receivedAt: row.receivedAt,
+        totalProcessCount: row.totalProcessCount,
+        processes: row.processes,
+      },
+    })
+  })
+
+  app.get('/api/v1/machines/:id/processes/history', (c) => {
+    const machineId = c.req.param('id')
+    services.machines.requireRow(machineId)
+    const pid = Number(c.req.query('pid'))
+    const startedAt = Number(c.req.query('startedAt'))
+    const to = Number(c.req.query('to') ?? Date.now())
+    const from = Number(c.req.query('from') ?? to - 3_600_000)
+    if (!Number.isInteger(pid) || pid <= 0) {
+      throw new ApiError(400, 'invalid_pid', 'pid must be a positive integer')
+    }
+    if (!Number.isFinite(startedAt) || startedAt < 0) {
+      throw new ApiError(400, 'invalid_started_at', 'startedAt is required epoch milliseconds')
+    }
+    if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) {
+      throw new ApiError(400, 'invalid_range', 'from and to are required epoch milliseconds')
+    }
+    const rows = services.db
+      .select()
+      .from(processSamples)
+      .where(
+        and(
+          eq(processSamples.machineId, machineId),
+          eq(processSamples.pid, pid),
+          eq(processSamples.startedAt, startedAt),
+          gte(processSamples.observedAt, from),
+          lte(processSamples.observedAt, to),
+        ),
+      )
+      .orderBy(asc(processSamples.observedAt))
+      .limit(2000)
+      .all()
+    return c.json({
+      machineId,
+      pid,
+      startedAt,
+      from,
+      to,
+      points: rows.map((row) => ({
+        t: row.observedAt,
+        cpuPct: row.cpuPct,
+        cpuLazyPct: row.cpuLazyPct,
+        memoryBytes: row.memoryBytes,
+        memoryPct: row.memoryPct,
+      })),
+    })
   })
 
   app.get('/api/v1/machines/:id/network-usage', (c) => {

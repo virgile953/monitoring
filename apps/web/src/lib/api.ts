@@ -7,6 +7,8 @@ import type {
   MachineSummary,
   NetworkInterfaceDTO,
   NetworkUsagePoint,
+  ProcessHistoryDTO,
+  ProcessSnapshotDTO,
   ProvisioningOptionsDTO,
   QuotaGroupDTO,
   ServiceDTO,
@@ -73,6 +75,9 @@ export const queryKeys = {
   machine: (id: string) => ['machine', id] as const,
   history: (id: string, range: string) => ['machine', id, 'history', range] as const,
   latest: (id: string) => ['machine', id, 'latest'] as const,
+  processes: (id: string) => ['machine', id, 'processes'] as const,
+  processHistory: (id: string, pid: number, startedAt: number) =>
+    ['machine', id, 'processes', pid, startedAt] as const,
   networkUsage: (id: string, range: string) => ['machine', id, 'network-usage', range] as const,
   interfaces: (id: string) => ['machine', id, 'interfaces'] as const,
   incidents: (status?: string) => ['incidents', status ?? 'all'] as const,
@@ -261,3 +266,9 @@ export interface LatestTelemetryResponse {
     classification: string
   }>
 }
+
+export interface ProcessLatestResponse {
+  snapshot: ProcessSnapshotDTO | null
+}
+
+export interface ProcessHistoryResponse extends ProcessHistoryDTO {}

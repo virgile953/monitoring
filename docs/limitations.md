@@ -36,9 +36,19 @@ enabled or presented as complete.
 - **No arbitrary remote execution or interactive terminal.** Service/container restart, package
   upgrade, reboot, backup and Wake-on-LAN actions exist only through the typed registry and exact
   per-machine allowlists. There is no free-form command field.
+- **The process view is deliberately bounded and Linux-specific.** It requires agent 0.3.0 or newer,
+  shows up to 160 live processes, and persists at most 48 processes per machine per minute for the
+  raw-retention window. It is an operational top view, not a complete process audit or per-thread
+  breakdown. Processes owned by other users may expose only their `/proc` comm name when the agent
+  cannot read the executable link. CPU is top-style (100% = one logical core) and CPU-lazy is a
+  30-second exponential average. Process termination/actions are not implemented.
+- **Process command privacy is intentional.** Only the executable basename and comm are collected.
+  Arguments and environment variables are not read, so two processes with the same executable name
+  cannot be distinguished by their full command line.
 - **The tests cover critical domain behavior, not every UI path.** Playwright covers login, overview,
-  machine detail, lifecycle actions/SSH tabs, fleet/latency surfaces, navigation, settings and mobile;
-  destructive provisioning against real remote hosts is not part of CI.
+  machine detail and the process dialog, lifecycle actions/SSH tabs, fleet/latency surfaces,
+  navigation, settings and mobile; destructive provisioning against real remote hosts is not part of
+  CI.
 
 ## Post-MVP backlog
 
@@ -67,3 +77,14 @@ enabled or presented as complete.
   measure connection establishment, not application latency. Public-target probing should only be used
   against infrastructure you control.
 - Latency alerts and packet-loss alerts have no default thresholds enabled; tune them per environment.
+
+## Performance follow-up limitations
+
+- Existing raw network rows created before interface filtering remain until they age out under the
+  24-hour raw retention window. New rows are limited to accounting and relevant physical/Tailscale
+  interfaces.
+- Retention and rollups run inside the single application process. The deletes are batched and
+  indexed, but a very large one-off cleanup can still add latency; run a controlled maintenance
+  window if a much larger database must be pruned.
+- There is no Redis or multi-node ingestion tier. That is intentional for 5-20 machines; adding one
+  requires a demonstrated scaling need.

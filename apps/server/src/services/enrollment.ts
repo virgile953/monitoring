@@ -258,6 +258,7 @@ export class EnrollmentService {
             'gpu',
             'tailscale',
             'hardware',
+            'processes',
           ],
           monitoredServices: [],
           accountingInterfaces: [],

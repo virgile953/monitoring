@@ -10,6 +10,7 @@ import {
   collectHardware,
   collectMemory,
   collectNetwork,
+  collectProcesses,
   collectServices,
   collectSystem,
   collectTailscale,
@@ -33,6 +34,7 @@ import {
   type LatencyPlanTarget,
   type MemorySample,
   type NetworkInterfaceSample,
+  type ProcessSample,
   type ServerCommand,
   ServerToAgentMessageSchema,
   type Service,
@@ -66,6 +68,7 @@ const ALL_COLLECTORS: CollectorKey[] = [
   'updates',
   'gpu',
   'tailscale',
+  'processes',
 ]
 
 interface TelemetryItem {
@@ -116,6 +119,10 @@ export class AgentRuntime {
   private containers: Container[] = []
   private services: Service[] = []
   private updates: Updates | null = null
+  private processes: ProcessSample[] = []
+  private processObservedAt = 0
+  private processTotal = 0
+  private readonly telemetryAcks = new Set<number>()
   private readonly collectors = new Map<string, CollectorState>()
   private readonly enabled = new Set<string>(ALL_COLLECTORS)
   private statusDirty = false
@@ -224,6 +231,9 @@ export class AgentRuntime {
         this.collectTemperatureSample(),
       )
     }
+    if (this.enabled.has('processes')) {
+      this.startLoop('processes', this.intervalFor('processes'), () => this.collectProcessSample())
+    }
     if (this.enabled.has('gpu')) {
       this.startLoop('gpu', this.intervalFor('gpu'), () => this.collectGpuSample())
     }
@@ -326,6 +336,16 @@ export class AgentRuntime {
   private async collectTemperatureSample(): Promise<void> {
     await this.collect('temperature', async () => {
       this.temperatures = await collectTemperatures()
+    })
+  }
+
+  private async collectProcessSample(): Promise<void> {
+    await this.collect('processes', async () => {
+      const collection = await collectProcesses()
+      this.processes = collection.processes
+      this.processObservedAt = collection.observedAt
+      this.processTotal = collection.totalProcessCount
+      this.sendProcesses()
     })
   }
 
@@ -542,6 +562,7 @@ export class AgentRuntime {
     const last = batch[batch.length - 1]
     if (!last) return
     this.outstandingSeq = last.seq
+    this.telemetryAcks.add(last.seq)
     if (this.ackTimer) clearTimeout(this.ackTimer)
     this.ackTimer = setTimeout(() => {
       if (this.outstandingSeq !== null && this.socket) {
@@ -569,11 +590,13 @@ export class AgentRuntime {
   }
 
   private handleAck(ackSeq: number): void {
-    if (this.outstandingSeq !== null && ackSeq >= this.outstandingSeq) {
+    const telemetryAck = this.telemetryAcks.delete(ackSeq)
+    if (telemetryAck && this.outstandingSeq !== null && ackSeq === this.outstandingSeq) {
       this.outstandingSeq = null
       if (this.ackTimer) clearTimeout(this.ackTimer)
       this.ackTimer = null
     }
+    if (!telemetryAck) return
     while (this.queue.length && (this.queue[0]?.seq ?? 0) <= ackSeq) this.queue.shift()
     this.flushQueue()
   }
@@ -631,6 +654,10 @@ export class AgentRuntime {
     if (this.socket !== socket) return
     this.connected = true
     this.announced = false
+    this.outstandingSeq = null
+    this.telemetryAcks.clear()
+    if (this.ackTimer) clearTimeout(this.ackTimer)
+    this.ackTimer = null
     const hardware = this.hardware
     const system = this.system
     if (!hardware || !system) {
@@ -735,6 +762,7 @@ export class AgentRuntime {
             services: this.services,
           })
         }
+        if (this.processes.length) this.sendProcesses()
         this.flushQueue()
         this.flushLatencyReports()
         break
@@ -861,6 +889,19 @@ export class AgentRuntime {
       sessionId: this.sessionId,
       observedAt: Date.now(),
       containers: this.containers,
+    })
+  }
+
+  private sendProcesses(): void {
+    if (!this.connected || !this.announced || !this.processes.length) return
+    this.sendMessage({
+      type: 'processes',
+      seq: this.nextSeq(),
+      bootId: this.bootId,
+      sessionId: this.sessionId,
+      observedAt: this.processObservedAt || Date.now(),
+      totalProcessCount: this.processTotal,
+      processes: this.processes,
     })
   }
 

@@ -37,6 +37,11 @@ Linux /proc /sys / sysfs ──► collectors ──► agent buffers ──► 
   are stored but cannot overwrite newer live state.
 - Telemetry is buffered in a bounded agent queue and acknowledged over the socket. Sequence numbers
   and a unique `(machine, session, sequence)` constraint make retries idempotent.
+- Process lists travel as a separate bounded report rather than widening every telemetry snapshot.
+  The agent reads `/proc/<pid>/stat` and resolves an executable basename only; command-line
+  arguments and environment variables are never read or transmitted. Reports update an in-memory live
+  snapshot, the durable JSON snapshot is throttled, and one-minute history keeps the busiest and
+  largest processes. PID reuse is disambiguated by process start time.
 
 ## Shared protocol
 
@@ -71,6 +76,8 @@ Main groups:
 - Telemetry: grouped `telemetry_snapshots` rows (one row per observation, not one row per scalar),
   `filesystem_samples`, `disk_io_samples`, `network_interface_samples`, `network_interfaces`,
   `network_state`, `telemetry_rollups`.
+- Processes: `process_states` for the latest bounded live list and `process_samples` for one-minute
+  per-process CPU/memory history. History is limited to a bounded CPU/memory top set, not every PID.
 - Accounting: `network_usage_hourly`, `network_usage_daily`, `provider_quota_groups`,
   `provider_quota_members`.
 - Monitoring: `containers`, `services`, `synthetic_monitors`, `monitor_checks`.
@@ -104,7 +111,11 @@ React 19 with TanStack Router, Query, Table and Charts, plus official shadcn/ui 
 dashboard receives an authoritative snapshot after each WebSocket reconnect, then applies incremental
 events. Historical queries use a resolution chosen from the requested range. Live samples are kept in
 bounded per-machine rings and rendered only by subscribed components. Missing samples are gaps, never
-zeroes.
+zeroes. The machine Processes tab polls a bounded latest-process snapshot and loads one-minute
+per-process history on demand; it deliberately does not broadcast the full process list to every
+dashboard client. Chart x-axis labels use the browser's local timezone to match tooltips, percentage
+charts use an explicit 0-100 domain instead of autoscaling microscopic changes, percent values are
+rounded to two decimals, and the y-axis gutter is reserved so labels do not clip.
 
 ## Deliberate non-goals
 

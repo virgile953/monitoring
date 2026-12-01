@@ -1,7 +1,7 @@
-import { Database } from 'bun:sqlite'
-import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync } from 'node:fs'
+import type { Database } from 'bun:sqlite'
+import { existsSync, mkdirSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { AppDatabase } from '@monitoring/database'
 import { backups } from '@monitoring/database'
 import type { BackupDTO } from '@monitoring/protocol'
@@ -59,20 +59,28 @@ export class BackupService {
     const now = Date.now()
     this.db.insert(backups).values({ id, path, status: 'pending', trigger, createdAt: now }).run()
     try {
-      const quoted = path.replace(/'/g, "''")
-      this.sqlite.exec(`VACUUM INTO '${quoted}'`)
-      if (!existsSync(path)) throw new Error('Backup file was not created')
-      const integrity = verifyIntegrity(path)
-      if (integrity !== 'ok') throw new Error(`Backup integrity check failed: ${integrity}`)
-      const checksum = createHash('sha256').update(readFileSync(path)).digest('hex')
-      const sizeBytes = statSync(path).size
+      this.sqlite.exec('PRAGMA wal_checkpoint(PASSIVE)')
+      const result = await this.runBackupWorker(path)
+      if (result.integrity !== 'ok') {
+        throw new Error(`Backup integrity check failed: ${result.integrity}`)
+      }
       this.db
         .update(backups)
-        .set({ status: 'verified', checksum, sizeBytes, verifiedAt: Date.now() })
+        .set({
+          status: 'verified',
+          checksum: result.checksum,
+          sizeBytes: result.sizeBytes,
+          verifiedAt: Date.now(),
+        })
         .where(eq(backups.id, id))
         .run()
       this.incidents.resolve('backup-failed:central', 'A verified database backup completed.')
-      this.logger.info('backup.created', { id, path, sizeBytes, trigger })
+      this.logger.info('backup.created', {
+        id,
+        path,
+        sizeBytes: result.sizeBytes,
+        trigger,
+      })
       this.prune()
       return mapBackup(this.db.select().from(backups).where(eq(backups.id, id)).get()!)
     } catch (error) {
@@ -100,6 +108,52 @@ export class BackupService {
     }
   }
 
+  private async runBackupWorker(destination: string): Promise<{
+    integrity: string
+    checksum: string
+    sizeBytes: number
+  }> {
+    const bundled = fileURLToPath(new URL('./backup-worker.js', import.meta.url))
+    const source = fileURLToPath(new URL('../backup-worker.ts', import.meta.url))
+    const worker = existsSync(bundled) ? bundled : source
+    if (!existsSync(worker)) throw new Error('Backup worker entrypoint is missing')
+    const cmd = [process.execPath, worker, this.config.databasePath, destination]
+    // Keep the large database copy out of the way of dashboard and agent traffic.
+    // ionice/nice are best-effort Linux conveniences; the backup still works when absent.
+    if (existsSync('/usr/bin/nice')) cmd.unshift('/usr/bin/nice', '-n', '19')
+    if (existsSync('/usr/bin/ionice')) cmd.unshift('/usr/bin/ionice', '-c', '2', '-n', '7')
+    const child = Bun.spawn({
+      cmd,
+      stdout: 'pipe',
+      stderr: 'pipe',
+    })
+    const timer = setTimeout(() => child.kill(), 30 * 60_000)
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(child.stdout as ReadableStream).text(),
+      new Response(child.stderr as ReadableStream).text(),
+      child.exited,
+    ])
+    clearTimeout(timer)
+    if (exitCode !== 0) {
+      throw new Error(stderr.trim() || `Backup worker exited with code ${exitCode}`)
+    }
+    const line = stdout.trim().split('\n').filter(Boolean).at(-1)
+    if (!line) throw new Error('Backup worker returned no result')
+    const result = JSON.parse(line) as {
+      integrity?: string
+      checksum?: string
+      sizeBytes?: number
+    }
+    if (!result.checksum || !result.integrity || !result.sizeBytes) {
+      throw new Error('Backup worker returned an incomplete result')
+    }
+    return {
+      integrity: result.integrity,
+      checksum: result.checksum,
+      sizeBytes: result.sizeBytes,
+    }
+  }
+
   prune(): void {
     const cutoff = Date.now() - this.config.backupRetentionDays * 86_400_000
     const expired = this.db.select().from(backups).where(lt(backups.createdAt, cutoff)).all()
@@ -124,16 +178,6 @@ export class BackupService {
         })
       }
     }
-  }
-}
-
-function verifyIntegrity(path: string): string {
-  const db = new Database(path, { readonly: true })
-  try {
-    const result = db.query('PRAGMA integrity_check').get() as { integrity_check: string } | null
-    return result?.integrity_check ?? 'unknown'
-  } finally {
-    db.close()
   }
 }
 

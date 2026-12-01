@@ -1,4 +1,4 @@
-import type { LatencyCellDTO, TelemetrySnapshot } from '@monitoring/protocol'
+import type { LatencyCellDTO, ProcessSample, TelemetrySnapshot } from '@monitoring/protocol'
 import type { Logger } from './logger.ts'
 
 export interface EventMap {
@@ -18,6 +18,13 @@ export interface EventMap {
   'agent.release.changed': { releaseId: string }
   'latency.changed': { cell: LatencyCellDTO }
   'latency.plan.changed': { sourceMachineId: string }
+  'processes.received': {
+    machineId: string
+    observedAt: number
+    receivedAt: number
+    totalProcessCount: number
+    processes: ProcessSample[]
+  }
 }
 
 type Handler<T> = (payload: T) => void | Promise<void>

@@ -2,8 +2,11 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { eq } from 'drizzle-orm'
 import {
   machines,
+  networkInterfaceSamples,
   networkInterfaces,
   networkUsageHourly,
+  processSamples,
+  processStates,
   telemetrySnapshots,
 } from '../packages/database/src/index.ts'
 import { createTestContext, enrollMachine, snapshot, type TestContext } from './helpers.ts'
@@ -144,6 +147,60 @@ describe('telemetry ingestion and network accounting', () => {
     expect(tx).toBe(2000)
   })
 
+  test('stores samples only for physical, Tailscale and accounting interfaces', () => {
+    context = createTestContext()
+    const enrolled = enrollMachine(context)
+    const now = Date.now()
+    const iface = (
+      name: string,
+      classification: 'ethernet' | 'tailscale' | 'docker' | 'loopback',
+      addresses: string[],
+    ) => ({
+      interface: name,
+      rxBytes: 1000,
+      txBytes: 500,
+      rxPackets: 10,
+      txPackets: 5,
+      rxErrors: 0,
+      txErrors: 0,
+      rxDropped: 0,
+      txDropped: 0,
+      rxBps: 10,
+      txBps: 5,
+      linkUp: true,
+      speedMbps: null,
+      addresses,
+      classification,
+    })
+    context.services.telemetry.ingest(
+      {
+        machineId: enrolled.machineId,
+        bootId: 'boot-1',
+        sessionId: 'session-1',
+        receivedAt: now,
+        currentSessionId: null,
+      },
+      1,
+      now,
+      snapshot({
+        network: [
+          iface('eth0', 'ethernet', ['192.0.2.10']),
+          iface('tailscale0', 'tailscale', ['100.64.0.5']),
+          iface('docker0', 'docker', ['172.17.0.1']),
+          iface('lo', 'loopback', ['127.0.0.1']),
+        ],
+      }),
+    )
+    const samples = context.runtime.db
+      .select({ interface: networkInterfaceSamples.interface })
+      .from(networkInterfaceSamples)
+      .all()
+      .map((row) => row.interface)
+      .sort()
+    expect(samples).toEqual(['eth0', 'tailscale0'])
+    expect(context.runtime.db.select().from(networkInterfaces).all()).toHaveLength(4)
+  })
+
   test('rejects sessions that do not match the authenticated WebSocket session', () => {
     context = createTestContext()
     const enrolled = enrollMachine(context)
@@ -161,5 +218,83 @@ describe('telemetry ingestion and network accounting', () => {
     )
     expect(result.accepted).toBe(false)
     expect(result.reason).toBe('session_mismatch')
+  })
+
+  test('persists process state, samples at most once per minute, and ignores stale reports', () => {
+    context = createTestContext()
+    const enrolled = enrollMachine(context)
+    const process = (pid: number, cpuPct: number, memoryBytes: number) => ({
+      pid,
+      startedAt: 1_700_000_000_000,
+      name: `proc-${pid}`,
+      command: `command-${pid}`,
+      state: 'S',
+      threads: 2,
+      cpuPct,
+      cpuLazyPct: cpuPct / 2,
+      memoryBytes,
+      memoryPct: memoryBytes / 100_000_000,
+    })
+    const now = Date.now()
+    const first = context.services.telemetry.recordProcesses(
+      enrolled.machineId,
+      now - 120_000,
+      now,
+      200,
+      [process(1, 25, 10_000_000), process(2, 5, 30_000_000)],
+    )
+    expect(first.accepted).toBe(true)
+    expect(context.runtime.db.select().from(processStates).all()).toHaveLength(1)
+    expect(context.runtime.db.select().from(processSamples).all()).toHaveLength(2)
+
+    // The live list updates even when history is still inside its one-minute window.
+    const second = context.services.telemetry.recordProcesses(
+      enrolled.machineId,
+      now - 90_000,
+      now,
+      201,
+      [process(1, 40, 12_000_000)],
+    )
+    expect(second.accepted).toBe(true)
+    expect(context.runtime.db.select().from(processStates).get()?.processes[0]?.cpuPct).toBe(40)
+    expect(context.runtime.db.select().from(processSamples).all()).toHaveLength(2)
+
+    // An out-of-order report must not replace newer live state or history.
+    const stale = context.services.telemetry.recordProcesses(
+      enrolled.machineId,
+      now - 130_000,
+      now,
+      190,
+      [process(9, 99, 99_000_000)],
+    )
+    expect(stale).toEqual({ accepted: true, reason: 'stale_report' })
+    expect(context.runtime.db.select().from(processStates).get()?.totalProcessCount).toBe(201)
+    expect(context.runtime.db.select().from(processSamples).all()).toHaveLength(2)
+
+    const third = context.services.telemetry.recordProcesses(
+      enrolled.machineId,
+      now - 30_000,
+      now,
+      202,
+      [process(1, 12, 11_000_000)],
+    )
+    expect(third.accepted).toBe(true)
+    expect(context.runtime.db.select().from(processSamples).all()).toHaveLength(3)
+
+    // Live snapshots update every report, but the durable JSON row is throttled
+    // so a 5-second process collector does not create constant SQLite writes.
+    const fourth = context.services.telemetry.recordProcesses(
+      enrolled.machineId,
+      now - 20_000,
+      now,
+      203,
+      [process(1, 18, 13_000_000)],
+    )
+    expect(fourth.accepted).toBe(true)
+    expect(context.runtime.db.select().from(processStates).get()?.totalProcessCount).toBe(202)
+    expect(context.services.telemetry.latestProcesses(enrolled.machineId)?.totalProcessCount).toBe(
+      203,
+    )
+    expect(context.runtime.db.select().from(processSamples).all()).toHaveLength(3)
   })
 })

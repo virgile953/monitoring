@@ -320,7 +320,8 @@ export class RealtimeHub {
     if (
       message.type === 'heartbeat' ||
       message.type === 'telemetry' ||
-      message.type === 'telemetry_batch'
+      message.type === 'telemetry_batch' ||
+      message.type === 'processes'
     ) {
       if (message.bootId !== ws.data.bootId || message.sessionId !== ws.data.sessionId) {
         this.sendAgent(ws, {
@@ -448,6 +449,26 @@ export class RealtimeHub {
       case 'services': {
         this.telemetry.recordServices(ws.data.machineId, message.services)
         this.sendAgent(ws, { type: 'ack', ackSeq: message.seq, serverTime: now })
+        break
+      }
+      case 'processes': {
+        const result = this.telemetry.recordProcesses(
+          ws.data.machineId,
+          message.observedAt,
+          now,
+          message.totalProcessCount,
+          message.processes,
+        )
+        if (result.accepted) {
+          this.sendAgent(ws, { type: 'ack', ackSeq: message.seq, serverTime: now })
+        } else {
+          this.sendAgent(ws, {
+            type: 'error',
+            code: 'invalid_message',
+            message: `Process report rejected: ${result.reason ?? 'unknown reason'}`,
+            fatal: false,
+          })
+        }
         break
       }
       case 'updates': {

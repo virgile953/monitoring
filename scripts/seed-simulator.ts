@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { randomUUID } from 'node:crypto'
+import type { ProcessSample } from '@monitoring/protocol'
 import { eq } from 'drizzle-orm'
 import { createConfig } from '../apps/server/src/config.ts'
 import { createServices } from '../apps/server/src/context.ts'
@@ -195,6 +196,32 @@ console.log(
 )
 services.aggregation.stop()
 if (process.env.SIMULATOR_LOOP === 'true') {
+  const simulatedProcesses = (at: number, index: number, memoryTotal: number): ProcessSample[] => {
+    const startedAt = Math.floor(at / 86_400_000) * 86_400_000 - 3_600_000
+    const definitions = [
+      ['postgres', 1001, 4, 0.12],
+      ['jellyfin', 1002, 9, 0.18],
+      ['docker-proxy', 1003, 1, 0.03],
+      ['monitoring-agent', 1004, 1.5, 0.02],
+      ['traefik', 1005, 2, 0.04],
+    ] as const
+    return definitions.map(([command, pid, baseCpu, memoryShare], offset) => {
+      const cpuPct = Math.max(0, baseCpu + Math.sin((index + offset * 11) / 7) * 2)
+      const memoryBytes = Math.round(memoryTotal * memoryShare)
+      return {
+        pid,
+        startedAt,
+        name: command,
+        command,
+        state: 'S',
+        threads: command === 'postgres' ? 8 : 3,
+        cpuPct: Math.round(cpuPct * 100) / 100,
+        cpuLazyPct: Math.round(cpuPct * 0.85 * 100) / 100,
+        memoryBytes,
+        memoryPct: Math.round(memoryShare * 100 * 100) / 100,
+      }
+    })
+  }
   const tick = () => {
     const at = Date.now()
     for (const state of loopStates) {
@@ -259,6 +286,13 @@ if (process.env.SIMULATOR_LOOP === 'true') {
             },
           ],
         }),
+      )
+      services.telemetry.recordProcesses(
+        state.machineId,
+        at,
+        at,
+        180 + (index % 20),
+        simulatedProcesses(at, index, state.definition.memory),
       )
     }
   }

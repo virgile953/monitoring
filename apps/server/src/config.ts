@@ -147,7 +147,7 @@ export function createConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     adminEmail: optionalEnv('ADMIN_EMAIL'),
     adminPassword: optionalEnv('ADMIN_PASSWORD'),
     agentSigningPublicKey: optionalEnv('AGENT_SIGNING_PUBLIC_KEY'),
-    agentLatestVersion: optionalEnv('AGENT_LATEST_VERSION') ?? '0.2.0',
+    agentLatestVersion: optionalEnv('AGENT_LATEST_VERSION') ?? '0.3.0',
     metrics: envBool('METRICS_ENABLED', false),
   }
 

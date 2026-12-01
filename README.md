@@ -13,11 +13,16 @@ telemetry outbound over Tailscale or HTTPS.
 - Standalone x86-64 and ARM64 agents, systemd lifecycle, local telemetry buffering and reconnect.
 - Real CPU, memory, filesystem, disk I/O, network, temperature, hardware, OS update, systemd,
   container (optional) and Tailscale collection.
+- Machine process view with CPU, CPU-lazy, resident memory, sorting, filtering and per-process
+  CPU/memory history. Commands are executable names only; arguments and environments are never sent.
 - Live dashboard over WebSocket, history over REST, time-series rollups and retention.
 - First-class network accounting with per-interface counters, quotas, projections and gaps.
 - Availability policies, incidents, alert rules, notification destinations (webhook, Discord,
   Telegram, SMTP) and synthetic HTTP/TCP/DNS/TLS monitors.
 - Restricted SSH provisioning worker with host-key approval and a separate process.
+- Controlled SSH machine actions with exact allowlists and typed confirmation.
+- Signed agent updates, explicit rollback and canary fleet rollouts.
+- Distributed agent-to-agent latency matrix with Tailscale defaults.
 - Local SQLite verified backups, agent releases, audit log, admin/viewer roles and TOTP 2FA.
 - Bun tests, real-agent validation and Playwright browser tests.
 
@@ -115,10 +120,6 @@ Start with [docs/deployment.md](docs/deployment.md).
 ## License
 
 Private personal infrastructure project. No license is granted for redistribution.
-
-- Controlled SSH machine actions with exact allowlists and typed confirmation.
-- Signed agent updates, explicit rollback and canary fleet rollouts.
-- Distributed agent-to-agent latency matrix.
 
 ## Documentation
 

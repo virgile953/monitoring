@@ -5,6 +5,12 @@ export { collectGpuInventory, collectGpus, collectHardware, hardwareSummary } fr
 export { collectMemory } from './memory.ts'
 export { collectNetwork, resetNetworkRates } from './network.ts'
 export {
+  collectProcesses,
+  ProcessCollector,
+  parseProcessStat,
+  processCpuPct,
+} from './processes.ts'
+export {
   collectContainers,
   collectServices,
   collectTailscale,

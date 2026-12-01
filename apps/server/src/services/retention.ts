@@ -1,14 +1,6 @@
 import type { Database } from 'bun:sqlite'
 import type { AppDatabase } from '@monitoring/database'
-import {
-  availabilityEvents,
-  diskIoSamples,
-  filesystemSamples,
-  monitorChecks,
-  networkInterfaceSamples,
-  telemetryRollups,
-  telemetrySnapshots,
-} from '@monitoring/database'
+import { availabilityEvents, monitorChecks, telemetryRollups } from '@monitoring/database'
 import type { Resolution } from '@monitoring/shared'
 import { HOUR } from '@monitoring/shared'
 import { and, eq, lt, sql } from 'drizzle-orm'
@@ -18,6 +10,8 @@ import type { Logger } from '../logger.ts'
 import type { AggregationService } from './aggregation.ts'
 import type { AuditService } from './audit.ts'
 import type { EnrollmentService } from './enrollment.ts'
+
+const RAW_DELETE_BATCH = 5000
 
 export interface RetentionReport {
   rawDeleted: number
@@ -79,16 +73,7 @@ export class RetentionService {
 
       const rawCutoff = now - config.rawRetentionHours * HOUR
       if (this.aggregation.watermark('1m') >= rawCutoff) {
-        this.db.transaction((tx) => {
-          tx.delete(filesystemSamples).where(lt(filesystemSamples.observedAt, rawCutoff)).run()
-          tx.delete(diskIoSamples).where(lt(diskIoSamples.observedAt, rawCutoff)).run()
-          tx.delete(networkInterfaceSamples)
-            .where(lt(networkInterfaceSamples.observedAt, rawCutoff))
-            .run()
-          report.rawDeleted = changesOf(
-            tx.delete(telemetrySnapshots).where(lt(telemetrySnapshots.observedAt, rawCutoff)).run(),
-          )
-        })
+        report.rawDeleted = await this.deleteRawBefore(rawCutoff)
       }
 
       report.rollupsDeleted += this.pruneRollups(
@@ -133,6 +118,43 @@ export class RetentionService {
     } finally {
       this.running = false
     }
+  }
+
+  /**
+   * Delete raw samples in small, machine-scoped batches. A single global
+   * `observed_at < cutoff` delete cannot use the composite per-machine
+   * indexes and old versions of this job could stall the event loop for a
+   * minute on a database with millions of interface samples.
+   */
+  private async deleteRawBefore(cutoff: number): Promise<number> {
+    const tables = [
+      'filesystem_samples',
+      'disk_io_samples',
+      'network_interface_samples',
+      'process_samples',
+      'telemetry_snapshots',
+    ] as const
+    const machines = this.sqlite.query('SELECT id FROM machines').all() as { id: string }[]
+    let deleted = 0
+    for (const table of tables) {
+      const statement = this.sqlite.prepare(
+        `DELETE FROM ${table} WHERE rowid IN (
+           SELECT rowid FROM ${table}
+           WHERE machine_id = ? AND observed_at < ?
+           LIMIT ${RAW_DELETE_BATCH}
+         )`,
+      )
+      for (const machine of machines) {
+        for (;;) {
+          const result = statement.run(machine.id, cutoff)
+          const changes = Number(result.changes ?? 0)
+          deleted += changes
+          if (changes < RAW_DELETE_BATCH) break
+          await Bun.sleep(0)
+        }
+      }
+    }
+    return deleted
   }
 
   private pruneRollups(resolution: Resolution, cutoff: number, child: Resolution): number {

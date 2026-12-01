@@ -54,11 +54,14 @@ export function MetricChart({
           }),
         ),
         scales: {
-          x: { scale: scaleUtc, nice: true },
-          y: {
-            scale: scaleLinear,
+          x: {
+            scale: scaleUtc,
             nice: true,
-            domain: yDomain,
+            axis: guides ? { ticks: { format: createAxisTimeFormatter(chartData) } } : false,
+          },
+          y: {
+            scale: yDomain ? scaleLinear().domain(yDomain) : scaleLinear,
+            nice: true,
             grid: guides,
             axis: guides ? { label: yLabel } : false,
           },
@@ -93,7 +96,7 @@ export function MetricChart({
               },
             }
           : false,
-        margin: guides ? { top: 12, right: 12, bottom: 24, left: 40 } : 2,
+        margin: guides ? { top: 12, right: 12, bottom: 24, left: 64 } : 2,
       }),
     [chartData, series, yDomain, yLabel, guides],
   )
@@ -155,8 +158,27 @@ function formatChartTimestamp(timestamp: number): string {
   }).format(new Date(timestamp))
 }
 
+/**
+ * TanStack's UTC scale formats ticks as UTC by default. Infrastructure views
+ * should show the same local clock as the tooltip, so provide an explicit
+ * locale-aware tick formatter based on the visible span.
+ */
+function createAxisTimeFormatter(rows: Array<{ x: Date }>): (value: Date) => string {
+  const first = rows[0]?.x?.getTime()
+  const last = rows[rows.length - 1]?.x?.getTime()
+  const span = first && last ? Math.abs(last - first) : 0
+  const options: Intl.DateTimeFormatOptions =
+    span <= 2 * 86_400_000
+      ? { hour: '2-digit', minute: '2-digit' }
+      : span <= 14 * 86_400_000
+        ? { month: 'short', day: 'numeric', hour: '2-digit' }
+        : { month: 'short', day: 'numeric' }
+  const formatter = new Intl.DateTimeFormat(undefined, options)
+  return (value: Date) => formatter.format(value)
+}
+
 function formatChartValue(value: number, yLabel?: string): string {
-  if (yLabel === 'Percent') return `${formatNumber(value, Math.abs(value) < 10 ? 2 : 1)}%`
+  if (yLabel === 'Percent') return `${formatNumber(value, 2)}%`
   if (yLabel === 'Bytes/s') return formatBytesPerSecond(value)
   if (yLabel === '°C') return `${formatNumber(value, 1)} °C`
   if (yLabel === 'GiB') return `${formatNumber(value, 2)} GiB`

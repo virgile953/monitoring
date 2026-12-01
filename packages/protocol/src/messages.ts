@@ -10,6 +10,7 @@ import {
   CollectorStateSchema,
   ContainerSchema,
   InventorySchema,
+  ProcessSampleSchema,
   ServiceSchema,
   TailscaleInfoSchema,
   TelemetrySnapshotSchema,
@@ -104,6 +105,17 @@ export const CollectorStatusMessageSchema = z.object({
 })
 export type CollectorStatusMessage = z.infer<typeof CollectorStatusMessageSchema>
 
+export const ProcessesMessageSchema = z.object({
+  type: z.literal('processes'),
+  seq: z.number().int().positive(),
+  bootId: z.string().min(1).max(128),
+  sessionId: z.string().min(8).max(128),
+  observedAt: z.number().int().nonnegative(),
+  totalProcessCount: z.number().int().nonnegative(),
+  processes: z.array(ProcessSampleSchema).max(160),
+})
+export type ProcessesMessage = z.infer<typeof ProcessesMessageSchema>
+
 export const ShutdownMessageSchema = z.object({
   type: z.literal('shutdown'),
   seq: z.number().int().positive(),
@@ -135,6 +147,7 @@ export const AgentMessageSchema = z.discriminatedUnion('type', [
   UpdatesMessageSchema,
   CollectorStatusMessageSchema,
   ShutdownMessageSchema,
+  ProcessesMessageSchema,
   AgentCommandResultMessageSchema,
   LatencyReportMessageSchema,
 ])

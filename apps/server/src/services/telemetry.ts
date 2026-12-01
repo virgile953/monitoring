@@ -12,11 +12,14 @@ import {
   networkState,
   networkUsageDaily,
   networkUsageHourly,
+  processSamples,
+  processStates,
   services,
   telemetrySnapshots,
 } from '@monitoring/database'
 import type {
   CollectorState,
+  ProcessSample,
   Service,
   TelemetryBatchMessage,
   TelemetrySnapshot,
@@ -48,7 +51,25 @@ interface UsageTarget {
   interface: string
 }
 
+interface LatestProcessSnapshot {
+  machineId: string
+  observedAt: number
+  receivedAt: number
+  totalProcessCount: number
+  processes: ProcessSample[]
+}
+
+/**
+ * The live process table is needed every few seconds, but rewriting a large
+ * JSON list on every report would create avoidable SQLite write amplification.
+ * Reports update an in-memory snapshot; the durable snapshot is throttled and
+ * the existing row remains the restart fallback.
+ */
+const PROCESS_STATE_PERSIST_MS = 15_000
+
 export class TelemetryService {
+  private readonly latestProcessState = new Map<string, LatestProcessSnapshot>()
+
   constructor(
     private readonly db: AppDatabase,
     private readonly machines: MachineService,
@@ -58,7 +79,21 @@ export class TelemetryService {
     void this.logger
   }
 
+  latestProcesses(machineId: string): LatestProcessSnapshot | null {
+    return this.latestProcessState.get(machineId) ?? null
+  }
+
   ingest(
+    ctx: IngestContext,
+    sequence: number,
+    observedAt: number,
+    snapshot: TelemetrySnapshot,
+  ): IngestResult {
+    return this.db.transaction((tx) => this.ingestWithin(tx, ctx, sequence, observedAt, snapshot))
+  }
+
+  private ingestWithin(
+    dbTx: Parameters<Parameters<AppDatabase['transaction']>[0]>[0],
     ctx: IngestContext,
     sequence: number,
     observedAt: number,
@@ -86,7 +121,7 @@ export class TelemetryService {
 
     let inserted = false
     const targets = this.usageTargets(ctx.machineId, snapshot)
-    this.db.transaction((tx) => {
+    dbTx.transaction((tx) => {
       const snapshotRow = tx
         .insert(telemetrySnapshots)
         .values({
@@ -162,25 +197,35 @@ export class TelemetryService {
           .run()
       }
       for (const iface of snapshot.network) {
-        tx.insert(networkInterfaceSamples)
-          .values({
-            machineId: ctx.machineId,
-            snapshotSequence: sequence,
-            observedAt,
-            interface: iface.interface,
-            rxBytes: iface.rxBytes,
-            txBytes: iface.txBytes,
-            rxPackets: iface.rxPackets,
-            txPackets: iface.txPackets,
-            rxErrors: iface.rxErrors,
-            txErrors: iface.txErrors,
-            rxDropped: iface.rxDropped,
-            txDropped: iface.txDropped,
-            rxBps: iface.rxBps ?? null,
-            txBps: iface.txBps ?? null,
-            classification: iface.classification,
-          })
-          .run()
+        // Persist per-interface time series only for interfaces that matter for
+        // accounting or bandwidth charts. Container, loopback and virtual
+        // interfaces are still kept in the inventory below, but writing a raw
+        // sample for every ephemeral interface on every snapshot dominates the
+        // database without adding useful history.
+        const relevantInterface =
+          targets.some((target) => target.interface === iface.interface) ||
+          ['ethernet', 'public-vps', 'wireless', 'tailscale'].includes(iface.classification)
+        if (relevantInterface) {
+          tx.insert(networkInterfaceSamples)
+            .values({
+              machineId: ctx.machineId,
+              snapshotSequence: sequence,
+              observedAt,
+              interface: iface.interface,
+              rxBytes: iface.rxBytes,
+              txBytes: iface.txBytes,
+              rxPackets: iface.rxPackets,
+              txPackets: iface.txPackets,
+              rxErrors: iface.rxErrors,
+              txErrors: iface.txErrors,
+              rxDropped: iface.rxDropped,
+              txDropped: iface.txDropped,
+              rxBps: iface.rxBps ?? null,
+              txBps: iface.txBps ?? null,
+              classification: iface.classification,
+            })
+            .run()
+        }
 
         tx.insert(networkInterfaces)
           .values({
@@ -270,11 +315,13 @@ export class TelemetryService {
 
   ingestBatch(ctx: IngestContext, batch: TelemetryBatchMessage): IngestResult[] {
     const ordered = [...batch.items].sort((a, b) => a.observedAt - b.observedAt)
-    const results: IngestResult[] = []
-    for (const item of ordered) {
-      results.push(this.ingest(ctx, item.seq, item.observedAt, item.snapshot))
-    }
-    return results
+    return this.db.transaction((tx) => {
+      const results: IngestResult[] = []
+      for (const item of ordered) {
+        results.push(this.ingestWithin(tx, ctx, item.seq, item.observedAt, item.snapshot))
+      }
+      return results
+    })
   }
 
   recordInventory(
@@ -406,6 +453,106 @@ export class TelemetryService {
       }
     })
     this.bus.emit('service.changed', { machineId })
+  }
+
+  recordProcesses(
+    machineId: string,
+    observedAt: number,
+    receivedAt: number,
+    totalProcessCount: number,
+    incoming: ProcessSample[],
+  ): { accepted: boolean; reason?: string } {
+    if (!Number.isFinite(observedAt) || observedAt <= 0) {
+      return { accepted: false, reason: 'invalid_observed_at' }
+    }
+    if (observedAt - receivedAt > 5 * 60_000) {
+      return { accepted: false, reason: 'observed_at_in_future' }
+    }
+    const row = this.machines.getRow(machineId)
+    if (!row) return { accepted: false, reason: 'machine_not_found' }
+    const existing = this.db
+      .select()
+      .from(processStates)
+      .where(eq(processStates.machineId, machineId))
+      .get()
+    const cached = this.latestProcessState.get(machineId)
+    if (
+      (existing && observedAt <= existing.observedAt) ||
+      (cached && observedAt <= cached.observedAt)
+    ) {
+      return { accepted: true, reason: 'stale_report' }
+    }
+    const processes = incoming.slice(0, 160)
+    const shouldPersistHistory =
+      !existing?.lastHistoryAt || observedAt - existing.lastHistoryAt >= 60_000
+    const shouldPersistState =
+      !existing ||
+      shouldPersistHistory ||
+      observedAt - existing.observedAt >= PROCESS_STATE_PERSIST_MS
+    const history = shouldPersistHistory ? selectProcessHistory(processes) : []
+    const lastHistoryAt = shouldPersistHistory ? observedAt : (existing?.lastHistoryAt ?? null)
+    this.db.transaction((tx) => {
+      if (shouldPersistState) {
+        tx.insert(processStates)
+          .values({
+            machineId,
+            observedAt,
+            receivedAt,
+            totalProcessCount,
+            processes,
+            lastHistoryAt,
+            updatedAt: receivedAt,
+          })
+          .onConflictDoUpdate({
+            target: processStates.machineId,
+            set: {
+              observedAt,
+              receivedAt,
+              totalProcessCount,
+              processes,
+              lastHistoryAt,
+              updatedAt: receivedAt,
+            },
+          })
+          .run()
+      }
+      if (history.length) {
+        tx.insert(processSamples)
+          .values(
+            history.map((process) => ({
+              machineId,
+              observedAt,
+              pid: process.pid,
+              startedAt: process.startedAt,
+              name: process.name,
+              command: process.command,
+              state: process.state,
+              threads: process.threads,
+              cpuPct: process.cpuPct,
+              cpuLazyPct: process.cpuLazyPct,
+              memoryBytes: process.memoryBytes,
+              memoryPct: process.memoryPct,
+            })),
+          )
+          .onConflictDoNothing()
+          .run()
+      }
+    })
+    this.latestProcessState.set(machineId, {
+      machineId,
+      observedAt,
+      receivedAt,
+      totalProcessCount,
+      processes,
+    })
+    this.bus.emit('processes.received', {
+      machineId,
+      observedAt,
+      receivedAt,
+      totalProcessCount,
+      processes,
+    })
+    return { accepted: true }
   }
 
   recordContainers(machineId: string, incoming: unknown[]): void {
@@ -790,6 +937,25 @@ export class TelemetryService {
       )
       .run()
   }
+}
+
+/**
+ * Persist a bounded union of the busiest and largest processes once per minute.
+ * The live list keeps up to 160 rows, but history must stay predictable.
+ */
+function selectProcessHistory(processes: ProcessSample[]): ProcessSample[] {
+  const selected = new Map<string, ProcessSample>()
+  const rank = (items: ProcessSample[], value: (item: ProcessSample) => number) => {
+    for (const process of items
+      .slice()
+      .sort((a, b) => value(b) - value(a))
+      .slice(0, 24)) {
+      selected.set(`${process.pid}:${process.startedAt}`, process)
+    }
+  }
+  rank(processes, (process) => process.cpuPct ?? -1)
+  rank(processes, (process) => process.memoryBytes)
+  return [...selected.values()].slice(0, 48)
 }
 
 function splitByHour(

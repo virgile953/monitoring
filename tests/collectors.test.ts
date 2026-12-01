@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 import { cpuUsage, parseProcStatLine, totalCpu } from '../packages/collectors/src/linux.ts'
+import {
+  collectProcesses,
+  parseProcessStat,
+  processCpuPct,
+} from '../packages/collectors/src/processes.ts'
 import { parseOsRelease } from '../packages/collectors/src/system.ts'
 import { backoffDelay } from '../packages/shared/src/backoff.ts'
 import { classifyInterface } from '../packages/shared/src/interfaces.ts'
@@ -39,6 +44,48 @@ describe('linux collectors', () => {
       const delay = backoffDelay(attempt, { baseMs: 1000, maxMs: 60_000 })
       expect(delay).toBeGreaterThanOrEqual(500)
       expect(delay).toBeLessThanOrEqual(60_000)
+    }
+  })
+
+  test('parses /proc stat process names containing spaces and parentheses', () => {
+    const fields = Array(22).fill('0')
+    fields[0] = 'S'
+    fields[11] = '120'
+    fields[12] = '30'
+    fields[17] = '7'
+    fields[19] = '500'
+    fields[21] = '640'
+    const parsed = parseProcessStat(`4242 (worker (pool) name) ${fields.join(' ')}\n`)
+    expect(parsed).toEqual({
+      pid: 4242,
+      name: 'worker (pool) name',
+      state: 'S',
+      ticks: 150,
+      threads: 7,
+      startTicks: 500,
+      rssPages: 640,
+    })
+  })
+
+  test('calculates per-process CPU against elapsed total CPU ticks', () => {
+    expect(processCpuPct(100, 150, 100, 4)).toBe(200)
+    expect(processCpuPct(null, 150, 100, 4)).toBeNull()
+    expect(processCpuPct(200, 100, 100, 4)).toBeNull()
+    expect(processCpuPct(100, 150, 0, 4)).toBeNull()
+  })
+
+  test('collects real processes from /proc with bounded, truthful values', async () => {
+    const collection = await collectProcesses()
+    expect(collection.totalProcessCount).toBeGreaterThan(0)
+    expect(collection.processes.length).toBeGreaterThan(0)
+    expect(collection.processes.length).toBeLessThanOrEqual(160)
+    for (const process of collection.processes) {
+      expect(process.pid).toBeGreaterThan(0)
+      expect(process.memoryBytes).toBeGreaterThanOrEqual(0)
+      expect(process.memoryPct).toBeGreaterThanOrEqual(0)
+      expect(process.memoryPct).toBeLessThanOrEqual(100)
+      expect(process.command.length).toBeGreaterThan(0)
+      expect(process.command).not.toContain('\u0000')
     }
   })
 })

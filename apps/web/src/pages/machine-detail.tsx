@@ -55,6 +55,7 @@ import { api, type HistoryResponse, type LatestTelemetryResponse, queryKeys } fr
 import { cn } from '@/lib/utils'
 import { AgentManagementPanel } from '@/pages/machine-management'
 import { OperationsPanel } from '@/pages/machine-operations'
+import { MachineProcesses } from '@/pages/machine-processes'
 import { rootRoute, useSessionQuery } from '@/routes/root'
 
 export const machineDetailRoute = createRoute({
@@ -331,6 +332,7 @@ function MachineDetailPage() {
             [
               ['overview', 'Overview'],
               ['cpu-memory', 'CPU & memory'],
+              ['processes', 'Processes'],
               ['storage', 'Storage'],
               ['network', 'Network'],
               ['hardware', 'Hardware'],
@@ -532,6 +534,10 @@ function MachineDetailPage() {
               />
             </ChartCard>
           ) : null}
+        </TabsContent>
+
+        <TabsContent value="processes">
+          <MachineProcesses machineId={machineId} machineStatus={machine.status} />
         </TabsContent>
 
         <TabsContent value="storage">

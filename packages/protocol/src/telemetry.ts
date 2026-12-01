@@ -95,6 +95,27 @@ export type NetworkInterfaceSample = z.infer<typeof NetworkInterfaceSampleSchema
 export type TemperatureSample = z.infer<typeof TemperatureSampleSchema>
 export type GpuSample = z.infer<typeof GpuSampleSchema>
 
+export const ProcessSampleSchema = z.object({
+  pid: z.number().int().positive(),
+  startedAt: z.number().int().nonnegative(),
+  name: z.string().min(1).max(128),
+  command: z.string().min(1).max(256),
+  state: z.string().max(16),
+  threads: z.number().int().nonnegative(),
+  cpuPct: z.number().min(0).nullable(),
+  cpuLazyPct: z.number().min(0).nullable(),
+  memoryBytes: z.number().int().nonnegative(),
+  memoryPct: z.number().min(0).max(100),
+})
+export type ProcessSample = z.infer<typeof ProcessSampleSchema>
+
+export const ProcessReportSchema = z.object({
+  observedAt: z.number().int().nonnegative(),
+  totalProcessCount: z.number().int().nonnegative(),
+  processes: z.array(ProcessSampleSchema).max(160),
+})
+export type ProcessReport = z.infer<typeof ProcessReportSchema>
+
 export const TelemetrySnapshotSchema = z.object({
   cpu: CpuSampleSchema,
   memory: MemorySampleSchema,

@@ -58,6 +58,7 @@ export const COLLECTOR_KEYS = [
   'updates',
   'gpu',
   'tailscale',
+  'processes',
 ] as const
 export type CollectorKey = (typeof COLLECTOR_KEYS)[number]
 
@@ -87,6 +88,7 @@ export const DEFAULT_COLLECTION_INTERVALS = {
   heartbeat: 10_000,
   gpu: 15_000,
   tailscale: 60_000,
+  processes: 5_000,
 } as const
 
 export const INTERVAL_BOUNDS = {

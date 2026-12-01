@@ -12,14 +12,15 @@ Verified state at hand-off:
 
 - All eight TypeScript workspaces typecheck under strict settings.
 - Biome lint/format is clean.
-- 25 unit/integration tests pass (`bun run test`).
-- 10 Playwright browser tests pass.
+- 33 unit/integration tests pass (`bun run test`).
+- 12 Playwright browser tests pass.
 - The production frontend and bundled server build successfully; a bundled server was smoke-tested
   with real SQLite migrations and health/readiness.
 - A compiled x64 agent enrolled against a real server, connected, reported live CPU/memory/disk/
   network/filesystem/hardware/Tailscale telemetry, persisted history across queries, and reconnected
-  as an auto-approved machine. The 0.2.0 x64/ARM64 artifacts are built and signed; the 0.2.0 agent was
-  additionally exercised for remote agent commands and latency-plan execution.
+  as an auto-approved machine. The 0.3.0 x64/ARM64 artifacts are built and signed; a real agent was
+  additionally exercised for remote commands, latency-plan execution and the process collector on a
+  Linux host with hundreds of running processes.
 
 ## Architectural decisions
 
@@ -36,6 +37,9 @@ Verified state at hand-off:
   agent observation timestamps. Late historical batches cannot overwrite newer live state.
 - **One protocol package.** Versioned Zod discriminated unions are shared by agent, server and browser
   DTOs. Protocol version 1 is enforced on announcement.
+- **Bounded process observability.** Process lists use a separate report and an in-memory live
+  snapshot with throttled durable writes. The agent sends executable basenames, never arguments or
+  environment variables, and one-minute history is capped to a CPU/memory top set.
 
 ## Lifecycle and latency extension
 
@@ -68,6 +72,9 @@ Verified state at hand-off:
   reboot/agent-restart detection.
 - Capacity-weighted overview, machine list/detail pages, live charts, historical ranges, network
   accounting, hourly/daily usage, provider quota groups and projections.
+- A btop-like machine Processes tab with sorting by CPU, CPU-lazy, resident memory, command and PID,
+  filtering, stale/offline indication, and per-process CPU/memory history on selection. The list is
+  bounded, and process command lines and environments are explicitly excluded.
 - Rollups, retention, rollup-gated raw deletion, duplicate-safe aggregation and storage reporting.
 - Alert rules, deduplicated incidents, acknowledgement/resolution timelines, maintenance windows,
   webhook/Discord/Telegram/SMTP notifications with encrypted config and bounded retries.
@@ -84,8 +91,8 @@ Verified state at hand-off:
 ## Database design
 
 Identity/inventory (`machines`, credentials, enrollment tokens, inventory, collector state, sessions,
-availability events), telemetry (snapshots plus filesystem/disk/network samples and resolution
-rollups), network accounting (interfaces, counter state, hourly/daily usage, quota groups), monitoring
+availability events), telemetry (snapshots plus filesystem/disk/network samples, bounded process
+state/history and resolution rollups), network accounting (interfaces, counter state, hourly/daily usage, quota groups), monitoring
 (containers, services, synthetic monitors/checks), response (rules, incidents/events, destinations,
 notification jobs/logs), provisioning/releases and audit/settings/backups. All timestamps are integer
 epoch milliseconds except Better Auth compatibility tables. Unique `(machine, session, sequence)`
@@ -96,8 +103,8 @@ prevents duplicate ingestion.
 The agent opens `GET /ws/agent` with a Bearer machine credential, then announces machine ID, protocol
 and agent versions, boot/session IDs, OS/architecture, collectors/interfaces and optional Tailscale
 state. The server verifies the credential/machine match and sends `hello_ok` with collector config.
-Heartbeats, telemetry batches, inventory, containers, services, updates and collector state are
-sequenced JSON messages. Acknowledgements advance the agent's buffer. Errors are typed; protocol
+Heartbeats, telemetry batches, inventory, containers, services, updates, processes and collector
+state are sequenced JSON messages. Acknowledgements advance the agent's buffer. Errors are typed; protocol
 mismatch, revocation and duplicate identity are explicit. Dashboard clients receive an authoritative
 snapshot on connect/reconnect and then filtered incremental events.
 
@@ -111,12 +118,13 @@ static serving.
 
 ## Tests and measurements
 
-- Unit/integration: collectors/parsers, enrollment expiry/reuse, credential revocation, duplicate and
-  out-of-order telemetry, session mismatch, network counter reset accounting, availability transitions,
+- Unit/integration: collectors/parsers, process `/proc` parsing/CPU math, process state dedupe and
+  history throttling, enrollment expiry/reuse, credential revocation, duplicate and out-of-order
+  telemetry, session mismatch, network counter reset accounting, availability transitions,
   expected-offline suppression, alert deduplication and verified database backup/restore.
-- Browser: login failure, authenticated dashboard, live simulated machines, machine detail tabs,
-  Network/Services/Alerts navigation, sign out, settings persistence, mobile navigation, lifecycle
-  action/management tabs, fleet rollout preview and latency matrix.
+- Browser: login failure, authenticated dashboard, live simulated machines, machine detail and process
+  tabs, Network/Services/Alerts navigation, sign out, settings persistence, mobile navigation,
+  lifecycle action/management tabs, fleet rollout preview and latency matrix.
 - Measured on one x86-64 development host: 962 snapshots/s ingestion, ~981 bytes/snapshot, 3.58 ms
   overview, 2–3 ms history queries, ~99 MB central RSS, ~73 MB agent RSS, ~0.1–0.3% CPU. See
   [benchmarks.md](benchmarks.md) for the full table and caveats.

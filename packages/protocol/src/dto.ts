@@ -10,7 +10,13 @@ import type {
   Resolution,
   UserRole,
 } from '@monitoring/shared'
-import type { HardwareInventory, Inventory, Service, TailscaleInfo } from './telemetry.ts'
+import type {
+  HardwareInventory,
+  Inventory,
+  ProcessSample,
+  Service,
+  TailscaleInfo,
+} from './telemetry.ts'
 
 export interface MachineSparklinePoint {
   t: number
@@ -673,4 +679,29 @@ export interface AgentUpdatePreviewDTO {
   ineligible: Array<FleetAgentMachineDTO & { reason: string }>
   offline: FleetAgentMachineDTO[]
   canaryMachineId: string | null
+}
+
+export interface ProcessSnapshotDTO {
+  machineId: string
+  observedAt: number
+  receivedAt: number
+  totalProcessCount: number
+  processes: ProcessSample[]
+}
+
+export interface ProcessHistoryPoint {
+  t: number
+  cpuPct: number | null
+  cpuLazyPct: number | null
+  memoryBytes: number
+  memoryPct: number
+}
+
+export interface ProcessHistoryDTO {
+  machineId: string
+  pid: number
+  startedAt: number
+  from: number
+  to: number
+  points: ProcessHistoryPoint[]
 }

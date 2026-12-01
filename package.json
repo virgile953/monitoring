@@ -14,7 +14,7 @@
     "dev:agent": "bun --watch apps/agent/src/index.ts --config ./agent.dev.json",
     "build": "bun run build:web && bun run build:server",
     "build:web": "bun run --cwd apps/web build",
-    "build:server": "bun build apps/server/src/index.ts apps/server/src/provisioner.ts --target=bun --outdir=apps/server/dist --sourcemap=external",
+    "build:server": "bun build apps/server/src/index.ts apps/server/src/provisioner.ts apps/server/src/backup-worker.ts --target=bun --outdir=apps/server/dist --sourcemap=external",
     "start": "NODE_ENV=production bun apps/server/dist/index.js",
     "typecheck": "bun run scripts/typecheck.ts",
     "lint": "biome check .",
