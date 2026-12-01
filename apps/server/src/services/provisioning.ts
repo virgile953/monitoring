@@ -1007,6 +1007,9 @@ export class ProvisioningWorker {
       this.setStep(row.id, steps, 'install', 'completed')
 
       this.setStep(row.id, steps, 'restart', 'running')
+      // Capture the cutoff before the service starts so a fast agent cannot
+      // establish its new session between the restart and this timestamp.
+      const restartedAt = Date.now()
       const restart = await ssh.run(`${sudoPrefix}systemctl restart monitoring-agent.service`)
       if (restart.code !== 0)
         throw new ProvisionError('restart_failed', 'Unable to restart agent service')
@@ -1017,7 +1020,6 @@ export class ProvisioningWorker {
       this.setStep(row.id, steps, 'restart', 'completed')
 
       this.setStep(row.id, steps, 'verify', 'running')
-      const restartedAt = Date.now()
       const verified = await this.verifyAgentSession(machineId, release.version, restartedAt)
       if (!verified) {
         throw new ProvisionError(
@@ -1049,12 +1051,14 @@ export class ProvisioningWorker {
           const machineId = row.machineId as string
           const ssh = this.ssh(row, host, port, username, credentialRef)
           const sudoPrefix = username === 'root' ? '' : 'sudo -n '
+          // Same cutoff rule as the forward path: the rollback session must
+          // begin after this point, not during the SSH round trip.
+          const rollbackAt = Date.now()
           const restore = await ssh.run(
             `${sudoPrefix}mv /usr/local/bin/monitoring-agent.previous /usr/local/bin/monitoring-agent && ${sudoPrefix}systemctl restart monitoring-agent.service`,
             undefined,
             90_000,
           )
-          const rollbackAt = Date.now()
           if (restore.code === 0 && previousVersion) {
             rollbackVerified = await this.verifyAgentSession(machineId, previousVersion, rollbackAt)
           }

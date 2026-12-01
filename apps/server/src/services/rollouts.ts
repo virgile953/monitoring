@@ -142,7 +142,6 @@ export class RolloutService {
         canaryMachineId: canaryId ?? null,
       },
     )
-    this.bus.emit('provisioning.changed', { jobId: rolloutId })
     return this.get(rolloutId)
   }
 
