@@ -1,5 +1,6 @@
 import { AlertTriangleIcon, InboxIcon, Loader2Icon, RefreshCwIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { InfoTip } from '@/components/info-tip'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { cn } from '@/lib/utils'
@@ -32,20 +33,23 @@ export function StatCard({
   value,
   detail,
   icon,
+  tooltip,
   className,
 }: {
   label: string
   value: ReactNode
   detail?: ReactNode
   icon?: ReactNode
+  tooltip?: ReactNode
   className?: string
 }) {
   return (
     <Card className={cn('overflow-hidden', className)}>
       <CardContent className="flex items-start justify-between gap-2 p-3">
         <div className="min-w-0">
-          <div className="truncate text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-            {label}
+          <div className="flex min-w-0 items-center gap-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+            <span className="truncate">{label}</span>
+            {tooltip ? <InfoTip label={`About ${label}`}>{tooltip}</InfoTip> : null}
           </div>
           <div className="mt-1 text-xl font-semibold tabular">{value}</div>
           {detail ? (

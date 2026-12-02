@@ -5,6 +5,7 @@ import { createRoute, Link } from '@tanstack/react-router'
 import { PencilIcon, PlusIcon, Trash2Icon } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
+import { AccountingIncompleteWarning } from '@/components/accounting-incomplete'
 import { EmptyState, ErrorState, LoadingState, PageHeader } from '@/components/page'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -193,9 +194,7 @@ function QuotasPage() {
                   <span className="tabular">{formatBytes(quota.monthRxBytes)}</span>
                 </div>
                 {quota.incomplete ? (
-                  <p className="text-amber-500">
-                    Accounting incomplete for this cycle due to telemetry gaps or counter resets.
-                  </p>
+                  <AccountingIncompleteWarning message="Accounting incomplete for this cycle due to telemetry gaps or counter resets." />
                 ) : null}
                 <div className="space-y-1">
                   {quota.machines.length ? (

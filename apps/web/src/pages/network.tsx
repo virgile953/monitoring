@@ -3,6 +3,10 @@ import { useQuery } from '@tanstack/react-query'
 import { createRoute } from '@tanstack/react-router'
 import { GaugeIcon, NetworkIcon, TriangleAlertIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import {
+  AccountingExplanation,
+  AccountingIncompleteWarning,
+} from '@/components/accounting-incomplete'
 import { MetricChart } from '@/components/charts/metric-chart'
 import { LatencyPanel } from '@/components/latency-config'
 import { EmptyState, ErrorState, LoadingState, PageHeader, StatCard } from '@/components/page'
@@ -87,6 +91,7 @@ function NetworkPage() {
           label="Accounting"
           value={incomplete ? 'Incomplete' : 'Complete'}
           detail={incomplete ? 'telemetry gaps exist in this range' : 'no detected counter gaps'}
+          tooltip={<AccountingExplanation />}
           icon={
             incomplete ? (
               <TriangleAlertIcon className="size-4 text-amber-500" />
@@ -169,9 +174,7 @@ function NetworkPage() {
                     <span>projected {formatBytes(quota.projectedTxBytes)}</span>
                   </div>
                   {quota.incomplete ? (
-                    <p className="text-[10px] text-amber-500">
-                      Usage is incomplete because some accounting intervals contain telemetry gaps.
-                    </p>
+                    <AccountingIncompleteWarning message="Usage is incomplete because some accounting intervals contain telemetry gaps." />
                   ) : null}
                   {quota.machines.length ? (
                     <div className="text-[10px] text-muted-foreground">
