@@ -14,10 +14,11 @@ import { cn } from '@/lib/utils'
 
 export type SettingsSection = keyof AppSettingsDTO
 
-const TABS: Array<{ section: SettingsSection; label: string; path: string }> = [
+const TABS: Array<{ section: string; label: string; path: string }> = [
   { section: 'general', label: 'General', path: '/settings/general' },
   { section: 'authentication', label: 'Authentication', path: '/settings/authentication' },
   { section: 'monitoring', label: 'Monitoring', path: '/settings/monitoring' },
+  { section: 'charts', label: 'Charts', path: '/settings/charts' },
   { section: 'retention', label: 'Data retention', path: '/settings/retention' },
 ]
 
@@ -109,9 +110,11 @@ const FIELDS: Record<SettingsSection, FieldDef[]> = {
     { key: 'offlineAfterSeconds', label: 'Offline after', kind: 'number', suffix: 'seconds' },
     {
       key: 'incidentGraceSeconds',
-      label: 'Availability incident grace',
+      label: 'Standard resolution time',
       kind: 'number',
       suffix: 'seconds',
+      description:
+        'Machine-unavailable incidents open after this much heartbeat silence. Twice this window escalates a warning to critical.',
     },
     {
       key: 'agentOutdatedAfterDays',

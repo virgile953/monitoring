@@ -11,16 +11,9 @@ import {
   useSyncExternalStore,
 } from 'react'
 import { queryKeys } from '@/lib/api'
+import { type LivePoint, livePointFromTelemetry } from '@/lib/live-point'
 
 export type ConnectionStatus = 'connecting' | 'connected' | 'disconnected'
-
-export interface LivePoint {
-  t: number
-  cpu: number
-  memory: number
-  netRx: number
-  netTx: number
-}
 
 const EMPTY: LivePoint[] = []
 const buffers = new Map<string, LivePoint[]>()
@@ -36,6 +29,15 @@ function setStatus(next: ConnectionStatus): void {
 
 function pushPoint(machineId: string, point: LivePoint): void {
   const buffer = buffers.get(machineId) ?? []
+  const last = buffer[buffer.length - 1]
+  if (last && point.t === last.t) {
+    const next = buffer.slice(0, -1)
+    next.push(point)
+    buffers.set(machineId, next)
+    for (const listener of listeners.get(machineId) ?? []) listener()
+    return
+  }
+  if (last && point.t < last.t) return
   const next = buffer.length >= 240 ? buffer.slice(-239) : buffer.slice()
   next.push(point)
   buffers.set(machineId, next)
@@ -113,16 +115,7 @@ export function LiveProvider({ children }: { children: ReactNode }): ReactNode {
         }
         switch (message.type) {
           case 'telemetry': {
-            pushPoint(message.machineId, {
-              t: message.receivedAt,
-              cpu: message.snapshot.cpu.usagePct,
-              memory:
-                message.snapshot.memory.totalBytes > 0
-                  ? (message.snapshot.memory.usedBytes / message.snapshot.memory.totalBytes) * 100
-                  : 0,
-              netRx: message.snapshot.network.reduce((sum, item) => sum + (item.rxBps ?? 0), 0),
-              netTx: message.snapshot.network.reduce((sum, item) => sum + (item.txBps ?? 0), 0),
-            })
+            pushPoint(message.machineId, livePointFromTelemetry(message))
             break
           }
           case 'snapshot': {

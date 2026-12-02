@@ -10,6 +10,7 @@ import {
   formatPercent,
   formatRelativeTime,
   formatUptime,
+  isTimeRangeKey,
   MACHINE_CATEGORIES,
   TIME_RANGES,
 } from '@monitoring/shared'
@@ -50,8 +51,12 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
+import { useChartPreferences } from '@/hooks/use-chart-preferences'
 import { useLiveTelemetry } from '@/hooks/use-live'
+import { useMachineTab, useTimeRangePreference } from '@/hooks/use-machine-preferences'
 import { api, type HistoryResponse, type LatestTelemetryResponse, queryKeys } from '@/lib/api'
+import { detailSmoothingEnabled } from '@/lib/chart-preferences'
+import { isMachineTab } from '@/lib/machine-preferences'
 import { cn } from '@/lib/utils'
 import { AgentManagementPanel } from '@/pages/machine-management'
 import { OperationsPanel } from '@/pages/machine-operations'
@@ -71,11 +76,25 @@ function MachineDetailPage() {
   const queryClient = useQueryClient()
   const session = useSessionQuery()
   const isAdmin = session.data?.user.role === 'admin'
-  const [range, setRange] = useState<string>('1h')
-  const [customFrom, setCustomFrom] = useState('')
-  const [customTo, setCustomTo] = useState('')
+  const { preference, globalScope, updatePreference, setGlobalScope } =
+    useTimeRangePreference(machineId)
+  const [tab, setTab] = useMachineTab(machineId)
+  const chartPreferences = useChartPreferences()
+  const { range, customFrom, customTo } = preference
+  const cpuMemorySmoothing = detailSmoothingEnabled(chartPreferences, range, 'cpuMemory')
+  const storageSmoothing = detailSmoothingEnabled(chartPreferences, range, 'storage')
+  const networkSmoothing = detailSmoothingEnabled(chartPreferences, range, 'network')
   const rangeDef = TIME_RANGES.find((item) => item.key === range)
   const customRangeValid = range === 'custom' && Boolean(customFrom) && Boolean(customTo)
+  const customWindowMs = customRangeValid
+    ? new Date(customTo).getTime() - new Date(customFrom).getTime()
+    : 0
+  const chartWindowMs = customWindowMs > 0 ? customWindowMs : (rangeDef?.ms ?? 3_600_000)
+  const customDomain = useMemo<[number, number] | undefined>(
+    () =>
+      customRangeValid ? [new Date(customFrom).getTime(), new Date(customTo).getTime()] : undefined,
+    [customRangeValid, customFrom, customTo],
+  )
 
   const detail = useQuery({
     queryKey: queryKeys.machine(machineId),
@@ -242,7 +261,12 @@ function MachineDetailPage() {
       </PageHeader>
 
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <Select value={range} onValueChange={setRange}>
+        <Select
+          value={range}
+          onValueChange={(value) => {
+            if (value === 'custom' || isTimeRangeKey(value)) updatePreference({ range: value })
+          }}
+        >
           <SelectTrigger className="w-44" aria-label="Time range">
             <SelectValue />
           </SelectTrigger>
@@ -254,19 +278,33 @@ function MachineDetailPage() {
             ))}
           </SelectContent>
         </Select>
+        <div
+          className="flex h-8 items-center gap-2 rounded-md border border-input px-2.5"
+          title="Choose whether this time range applies to every machine or only this one"
+        >
+          <Switch
+            id="global-time-range"
+            checked={globalScope}
+            onCheckedChange={setGlobalScope}
+            aria-label="Apply this range to all machines"
+          />
+          <Label htmlFor="global-time-range" className="text-[11px] text-muted-foreground">
+            {globalScope ? 'All machines' : 'This machine'}
+          </Label>
+        </div>
         {range === 'custom' ? (
           <>
             <Input
               type="datetime-local"
               value={customFrom}
-              onChange={(event) => setCustomFrom(event.target.value)}
+              onChange={(event) => updatePreference({ customFrom: event.target.value })}
               className="h-8 w-48 text-xs"
               aria-label="From"
             />
             <Input
               type="datetime-local"
               value={customTo}
-              onChange={(event) => setCustomTo(event.target.value)}
+              onChange={(event) => updatePreference({ customTo: event.target.value })}
               className="h-8 w-48 text-xs"
               aria-label="To"
             />
@@ -326,7 +364,13 @@ function MachineDetailPage() {
         />
       </div>
 
-      <Tabs defaultValue="overview" className="mt-4">
+      <Tabs
+        value={tab}
+        onValueChange={(value) => {
+          if (isMachineTab(value)) setTab(value)
+        }}
+        className="mt-4"
+      >
         <TabsList className="w-full justify-start overflow-x-auto">
           {(
             [
@@ -369,6 +413,10 @@ function MachineDetailPage() {
                 yDomain={[0, 100]}
                 yLabel="Percent"
                 ariaLabel="CPU and memory history"
+                smoothing={cpuMemorySmoothing}
+                smoothingStrength={chartPreferences.strength}
+                xWindowMs={customRangeValid ? undefined : chartWindowMs}
+                xDomain={customDomain}
                 height={240}
               />
             </ChartCard>
@@ -381,6 +429,10 @@ function MachineDetailPage() {
                 ]}
                 yLabel="Bytes/s"
                 ariaLabel="Network throughput history"
+                smoothing={networkSmoothing}
+                smoothingStrength={chartPreferences.strength}
+                xWindowMs={customRangeValid ? undefined : chartWindowMs}
+                xDomain={customDomain}
                 height={240}
               />
             </ChartCard>
@@ -422,6 +474,10 @@ function MachineDetailPage() {
                 yDomain={[0, 100]}
                 yLabel="Percent"
                 ariaLabel="CPU history"
+                smoothing={cpuMemorySmoothing}
+                smoothingStrength={chartPreferences.strength}
+                xWindowMs={customRangeValid ? undefined : chartWindowMs}
+                xDomain={customDomain}
                 height={260}
               />
             </ChartCard>
@@ -432,6 +488,10 @@ function MachineDetailPage() {
                 yDomain={[0, 100]}
                 yLabel="Percent"
                 ariaLabel="Memory history"
+                smoothing={cpuMemorySmoothing}
+                smoothingStrength={chartPreferences.strength}
+                xWindowMs={customRangeValid ? undefined : chartWindowMs}
+                xDomain={customDomain}
                 height={260}
               />
             </ChartCard>
@@ -530,6 +590,10 @@ function MachineDetailPage() {
                 series={[{ key: 'temperature', label: 'Temperature °C', color: 'var(--chart-4)' }]}
                 yLabel="°C"
                 ariaLabel="Temperature history"
+                smoothing={cpuMemorySmoothing}
+                smoothingStrength={chartPreferences.strength}
+                xWindowMs={customRangeValid ? undefined : chartWindowMs}
+                xDomain={customDomain}
                 height={200}
               />
             </ChartCard>
@@ -549,6 +613,10 @@ function MachineDetailPage() {
                 yDomain={[0, 100]}
                 yLabel="Percent"
                 ariaLabel="Storage history"
+                smoothing={storageSmoothing}
+                smoothingStrength={chartPreferences.strength}
+                xWindowMs={customRangeValid ? undefined : chartWindowMs}
+                xDomain={customDomain}
                 height={240}
               />
             </ChartCard>
@@ -561,6 +629,10 @@ function MachineDetailPage() {
                 ]}
                 yLabel="Bytes/s"
                 ariaLabel="Disk I/O history"
+                smoothing={storageSmoothing}
+                smoothingStrength={chartPreferences.strength}
+                xWindowMs={customRangeValid ? undefined : chartWindowMs}
+                xDomain={customDomain}
                 height={240}
               />
             </ChartCard>
@@ -643,6 +715,10 @@ function MachineDetailPage() {
               ]}
               yLabel="Bytes/s"
               ariaLabel="Network history"
+              smoothing={networkSmoothing}
+              smoothingStrength={chartPreferences.strength}
+              xWindowMs={customRangeValid ? undefined : chartWindowMs}
+              xDomain={customDomain}
               height={260}
             />
           </ChartCard>
@@ -1078,7 +1154,7 @@ function MachineSettings({ machine, onSaved }: { machine: MachineDetail; onSaved
             />
           </div>
           <div className="space-y-1">
-            <Label htmlFor="grace">Incident grace (s)</Label>
+            <Label htmlFor="grace">Standard resolution time (s)</Label>
             <Input
               id="grace"
               type="number"
@@ -1087,6 +1163,9 @@ function MachineSettings({ machine, onSaved }: { machine: MachineDetail; onSaved
               value={grace}
               onChange={(event) => setGrace(event.target.value)}
             />
+            <p className="text-[10px] leading-tight text-muted-foreground">
+              Silence beyond this raises a warning; double it escalates to critical.
+            </p>
           </div>
         </div>
         <div className="space-y-1 md:col-span-2">
@@ -1156,7 +1235,12 @@ function ChartCard({
           {subtitle ? <span className="text-[10px] text-muted-foreground">{subtitle}</span> : null}
         </div>
       </CardHeader>
-      <CardContent className="p-2">{children}</CardContent>
+      <CardContent className="p-2">
+        {children}
+        <p className="px-2 pb-1 pt-1 text-[10px] text-muted-foreground">
+          Line breaks indicate periods without telemetry.
+        </p>
+      </CardContent>
     </Card>
   )
 }

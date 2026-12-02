@@ -11,6 +11,7 @@ import { networkRoute } from '@/pages/network'
 import { overviewRoute } from '@/pages/overview'
 import { servicesRoute } from '@/pages/services'
 import { backupsRoute } from '@/pages/settings/backups'
+import { settingsChartsRoute } from '@/pages/settings/charts'
 import { notificationsRoute } from '@/pages/settings/notifications'
 import { quotasRoute } from '@/pages/settings/quotas'
 import {
@@ -35,6 +36,7 @@ export const routeTree = rootRoute.addChildren([
   settingsGeneralRoute,
   settingsAuthenticationRoute,
   settingsMonitoringRoute,
+  settingsChartsRoute,
   settingsRetentionRoute,
   quotasRoute,
   notificationsRoute,

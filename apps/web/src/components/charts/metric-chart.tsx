@@ -5,6 +5,7 @@ import { scaleLinear } from '@tanstack/charts/scales/linear'
 import { scaleUtc } from '@tanstack/charts/scales/time'
 import { tooltip } from '@tanstack/charts/tooltip'
 import { useMemo } from 'react'
+import { chartCurveFor, type SmoothingStrength } from '@/lib/chart-curve'
 import { cn } from '@/lib/utils'
 
 export interface ChartSeries {
@@ -18,88 +19,133 @@ export interface MetricChartProps {
   data: Array<Record<string, number | null>>
   series: ChartSeries[]
   height?: number
+  xWindowMs?: number
+  xDomain?: [number, number]
   yDomain?: [number, number]
   yLabel?: string
   className?: string
   ariaLabel: string
   guides?: boolean
+  tooltip?: boolean
+  smoothing?: boolean
+  smoothingStrength?: SmoothingStrength
 }
 
 export function MetricChart({
   data,
   series,
   height = 220,
+  xWindowMs,
+  xDomain,
   yDomain,
   yLabel,
   className,
   ariaLabel,
   guides = true,
+  tooltip: showTooltip,
+  smoothing = false,
+  smoothingStrength = 'light',
 }: MetricChartProps) {
   type ChartRow = { x: Date } & Record<string, number | Date | null>
   const chartData = useMemo<ChartRow[]>(
     () => data.map(({ t, ...rest }) => ({ ...rest, x: new Date(t ?? Date.now()) })),
     [data],
   )
-  const definition = useMemo(
-    () =>
-      defineChart({
-        marks: series.map((item) =>
-          lineY(chartData, {
-            id: item.key,
-            x: 'x',
-            y: (row) => row[item.key] as number | null | undefined,
-            stroke: item.color,
-            strokeWidth: 1.5,
-            points: false,
-          }),
-        ),
-        scales: {
-          x: {
-            scale: scaleUtc,
-            nice: true,
-            axis: guides ? { ticks: { format: createAxisTimeFormatter(chartData) } } : false,
-          },
-          y: {
-            scale: yDomain ? scaleLinear().domain(yDomain) : scaleLinear,
-            nice: true,
-            grid: guides,
-            axis: guides ? { label: yLabel } : false,
-          },
-        },
-        guides,
-        tooltip: guides
-          ? {
-              use: tooltip,
-              className: 'monitoring-chart-tooltip',
-              content: (points) => {
-                const first = points[0]
-                const value = first?.xValue
-                return {
-                  title:
-                    value instanceof Date
-                      ? formatChartTimestamp(value.getTime())
-                      : value === undefined
-                        ? undefined
-                        : String(value),
-                  rows: points.map((point) => {
-                    const item = series.find((candidate) => candidate.key === point.markId)
-                    const numeric = Number(point.yValue)
-                    return {
-                      label: item?.label ?? point.groupLabel,
-                      value: Number.isFinite(numeric)
-                        ? (item?.format?.(numeric) ?? formatChartValue(numeric, yLabel))
-                        : '—',
-                      color: point.color,
-                    }
-                  }),
-                }
-              },
-            }
-          : false,
-        margin: guides ? { top: 12, right: 12, bottom: 24, left: 64 } : 2,
-      }),
-    [chartData, series, yDomain, yLabel, guides],
+  const curve = useMemo(
+    () => (smoothing ? chartCurveFor(smoothingStrength) : undefined),
+    [smoothing, smoothingStrength],
   )
+  const tooltipEnabled = showTooltip ?? guides
+  const definition = useMemo(() => {
+    const latest =
+      xWindowMs && chartData.length
+        ? Math.max(...chartData.map((row) => row.x.getTime()))
+        : undefined
+    const validLatest = latest !== undefined && Number.isFinite(latest) ? latest : undefined
+    const validXDomain =
+      xDomain && Number.isFinite(xDomain[0]) && Number.isFinite(xDomain[1]) ? xDomain : undefined
+    const rightPadding = xWindowMs ? Math.min(Math.max(1_000, xWindowMs * 0.02), 60_000) : 0
+    const domainStart = validXDomain
+      ? validXDomain[0]
+      : validLatest !== undefined && xWindowMs !== undefined
+        ? validLatest - xWindowMs
+        : undefined
+    const domainEnd = validXDomain
+      ? validXDomain[1]
+      : validLatest !== undefined && xWindowMs !== undefined
+        ? validLatest + rightPadding
+        : undefined
+    const hasExplicitDomain = domainStart !== undefined && domainEnd !== undefined
+    const xScale =
+      domainStart !== undefined && domainEnd !== undefined
+        ? scaleUtc().domain([new Date(domainStart), new Date(domainEnd)])
+        : scaleUtc
+    const visibleData =
+      domainStart !== undefined && domainEnd !== undefined
+        ? chartData.filter((row) => {
+            const timestamp = row.x.getTime()
+            return timestamp >= domainStart && timestamp <= domainEnd
+          })
+        : chartData
+
+    return defineChart({
+      marks: series.map((item) =>
+        lineY(visibleData, {
+          id: item.key,
+          x: 'x',
+          y: (row) => row[item.key] as number | null | undefined,
+          stroke: item.color,
+          strokeWidth: 1.5,
+          points: false,
+          curve,
+        }),
+      ),
+      scales: {
+        x: {
+          scale: xScale,
+          nice: !hasExplicitDomain,
+          axis: guides ? { ticks: { format: createAxisTimeFormatter(visibleData) } } : false,
+        },
+        y: {
+          scale: yDomain ? scaleLinear().domain(yDomain) : scaleLinear,
+          nice: true,
+          grid: guides,
+          axis: guides ? { label: yLabel } : false,
+        },
+      },
+      guides,
+      tooltip: tooltipEnabled
+        ? {
+            use: tooltip,
+            className: 'monitoring-chart-tooltip',
+            content: (points) => {
+              const first = points[0]
+              const value = first?.xValue
+              return {
+                title:
+                  value instanceof Date
+                    ? formatChartTimestamp(value.getTime())
+                    : value === undefined
+                      ? undefined
+                      : String(value),
+                rows: points.map((point) => {
+                  const item = series.find((candidate) => candidate.key === point.markId)
+                  const numeric = typeof point.yValue === 'number' ? point.yValue : Number.NaN
+                  return {
+                    label: item?.label ?? point.groupLabel,
+                    value: Number.isFinite(numeric)
+                      ? (item?.format?.(numeric) ?? formatChartValue(numeric, yLabel))
+                      : '—',
+                    color: point.color,
+                  }
+                }),
+              }
+            },
+          }
+        : false,
+      margin: guides ? { top: 12, right: 12, bottom: 24, left: 64 } : 2,
+    })
+  }, [chartData, curve, series, xWindowMs, xDomain, yDomain, yLabel, guides, tooltipEnabled])
 
   return (
     <div className={cn('w-full', className)}>
@@ -191,20 +237,32 @@ export function Sparkline({
   height = 36,
   label,
   max,
+  xWindowMs = 5 * 60_000,
+  smoothing = false,
+  smoothingStrength = 'light',
+  format,
 }: {
   data: Array<Record<string, number | null>>
   color: string
   height?: number
   label: string
   max?: number
+  xWindowMs?: number
+  smoothing?: boolean
+  smoothingStrength?: SmoothingStrength
+  format?: (value: number) => string
 }) {
-  const series = useMemo(() => [{ key: 'value', label, color }], [color, label])
+  const series = useMemo(() => [{ key: 'value', label, color, format }], [color, format, label])
   return (
     <MetricChart
       data={data}
       series={series}
       height={height}
+      xWindowMs={xWindowMs}
       guides={false}
+      tooltip
+      smoothing={smoothing}
+      smoothingStrength={smoothingStrength}
       ariaLabel={`${label} sparkline`}
       yDomain={max ? [0, max] : [0, 100]}
     />

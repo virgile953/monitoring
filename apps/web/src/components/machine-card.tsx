@@ -14,11 +14,15 @@ import { Sparkline } from '@/components/charts/metric-chart'
 import { MachineStatusBadge, StatusDot } from '@/components/status'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
+import { useChartPreferences } from '@/hooks/use-chart-preferences'
 import { useLiveTelemetry } from '@/hooks/use-live'
+import { cardSmoothingEnabled } from '@/lib/chart-preferences'
 import { cn } from '@/lib/utils'
 
 export function MachineCard({ machine }: { machine: MachineSummary }) {
   const live = useLiveTelemetry(machine.id, 40)
+  const chartPreferences = useChartPreferences()
+  const smoothingEnabled = cardSmoothingEnabled(chartPreferences)
   // Start from persisted samples so a reload shows history immediately, then overlay live points.
   const points = useMemo(() => {
     const byTime = new Map<
@@ -109,7 +113,15 @@ export function MachineCard({ machine }: { machine: MachineSummary }) {
                 CPU history · recent
               </div>
               {cpuData.length ? (
-                <Sparkline data={cpuData} color="var(--chart-1)" label="CPU" height={40} />
+                <Sparkline
+                  data={cpuData}
+                  color="var(--chart-1)"
+                  label="CPU"
+                  height={40}
+                  smoothing={smoothingEnabled}
+                  smoothingStrength={chartPreferences.strength}
+                  format={(value) => formatPercent(value, 2)}
+                />
               ) : (
                 <NoSamples />
               )}
@@ -125,6 +137,9 @@ export function MachineCard({ machine }: { machine: MachineSummary }) {
                   label="Network"
                   height={40}
                   max={netMax}
+                  smoothing={smoothingEnabled}
+                  smoothingStrength={chartPreferences.strength}
+                  format={(value) => `${formatBytes(value, 2)}/s`}
                 />
               ) : (
                 <NoSamples />
