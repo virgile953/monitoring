@@ -29,6 +29,44 @@ test('mobile layout exposes navigation', async ({ page }) => {
   await expect(page.getByRole('link', { name: 'Machines' })).toBeVisible()
 })
 
+test('chart smoothing settings persist in this browser', async ({ page }) => {
+  await openDashboard(page)
+  await page
+    .getByRole('navigation')
+    .getByRole('link', { name: 'Chart smoothing', exact: true })
+    .click()
+  await expect(page.getByRole('heading', { name: 'Chart smoothing' })).toBeVisible()
+
+  const storage = page.getByRole('switch', { name: 'Storage', exact: true })
+  const fiveMinutes = page.getByRole('switch', { name: '5 minutes', exact: true })
+  await expect(storage).not.toBeChecked()
+  await expect(fiveMinutes).not.toBeChecked()
+  await storage.click()
+  await fiveMinutes.click()
+
+  await page.getByLabel('Curve style').click()
+  await page.getByRole('option', { name: 'Strong curve' }).click()
+
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Chart smoothing' })).toBeVisible()
+  await expect(page.getByRole('switch', { name: 'Storage', exact: true })).toBeChecked()
+  await expect(page.getByRole('switch', { name: '5 minutes', exact: true })).toBeChecked()
+  await expect(page.getByLabel('Curve style')).toContainText('Strong curve')
+
+  await page.getByRole('button', { name: 'Reset defaults' }).click()
+  await expect(page.getByRole('switch', { name: 'Storage', exact: true })).not.toBeChecked()
+  await expect(page.getByRole('switch', { name: '5 minutes', exact: true })).not.toBeChecked()
+})
+
+test('machine card sparklines show exact values on hover', async ({ page }) => {
+  await openDashboard(page)
+  const sparkline = page.locator('[aria-label="CPU sparkline"]').first()
+  await expect(sparkline).toBeVisible()
+  await sparkline.hover()
+  await expect(page.locator('.monitoring-chart-tooltip')).toBeVisible()
+  await expect(page.locator('.monitoring-chart-tooltip')).toContainText(/\d+\.\d{2}%/)
+})
+
 test('password change form validates the current password', async ({ page }) => {
   await openDashboard(page)
   await page

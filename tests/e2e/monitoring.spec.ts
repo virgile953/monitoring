@@ -66,12 +66,63 @@ test('machine history is stable across renders and follows the selected range', 
   await expect(page.getByText(/resolution ·/)).toBeVisible()
 })
 
+test('machine range and tab preferences survive refresh and respect global scope', async ({
+  page,
+}) => {
+  await openDashboard(page)
+  await page.getByRole('navigation').getByRole('link', { name: 'Machines', exact: true }).click()
+  await page.getByRole('link', { name: 'SIM-OVH-Production' }).click()
+  await expect(page.getByRole('heading', { name: 'SIM-OVH-Production' })).toBeVisible()
+
+  await page.getByLabel('Time range').click()
+  await page.getByRole('option', { name: 'Last 6 hours' }).click()
+  await expect(page.getByLabel('Time range')).toContainText('Last 6 hours')
+  await page.getByRole('tab', { name: 'Storage' }).click()
+  await expect(page.getByText('Filesystem utilization').first()).toBeVisible()
+
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'SIM-OVH-Production' })).toBeVisible()
+  await expect(page.getByLabel('Time range')).toContainText('Last 6 hours')
+  await expect(page.getByText('Filesystem utilization').first()).toBeVisible()
+
+  await page.getByRole('navigation').getByRole('link', { name: 'Machines', exact: true }).click()
+  await page.getByRole('link', { name: 'SIM-OCI-Free' }).click()
+  await expect(page.getByRole('heading', { name: 'SIM-OCI-Free' })).toBeVisible()
+  await expect(page.getByLabel('Time range')).toContainText('Last 6 hours')
+  await expect(page.getByRole('tab', { name: 'Overview' })).toHaveAttribute('data-state', 'active')
+
+  await page.getByRole('switch', { name: 'Apply this range to all machines' }).click()
+  await page.getByLabel('Time range').click()
+  await page.getByRole('option', { name: 'Last 15 minutes' }).click()
+  await expect(page.getByLabel('Time range')).toContainText('Last 15 minutes')
+
+  await page.getByRole('navigation').getByRole('link', { name: 'Machines', exact: true }).click()
+  await page.getByRole('link', { name: 'SIM-OVH-Production' }).click()
+  await expect(page.getByLabel('Time range')).toContainText('Last 6 hours')
+  await expect(page.getByText('Filesystem utilization').first()).toBeVisible()
+})
+
 test('alerts, network and services pages load server data', async ({ page }) => {
   await openDashboard(page)
   await page.getByRole('navigation').getByRole('link', { name: 'Network', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Network' })).toBeVisible()
+  await page.getByRole('button', { name: 'About Accounting' }).hover()
+  await expect(page.getByText(/An interval is marked incomplete/)).toBeVisible()
   await page.getByRole('navigation').getByRole('link', { name: 'Services', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Services' })).toBeVisible()
   await page.getByRole('navigation').getByRole('link', { name: 'Alerts', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Alerts' })).toBeVisible()
+})
+
+test('command palette opens and navigates', async ({ page }) => {
+  await openDashboard(page)
+  await page.keyboard.press('Control+k')
+  const input = page.getByPlaceholder('Search pages and machines...')
+  await expect(input).toBeVisible()
+  await input.fill('Network')
+  const option = page.getByRole('option', { name: /Network/ }).first()
+  await expect(option).toBeVisible()
+  await option.click()
+  await expect(page).toHaveURL(/\/network$/)
+  await expect(page.getByRole('heading', { name: 'Network' })).toBeVisible()
 })
