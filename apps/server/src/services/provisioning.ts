@@ -16,7 +16,7 @@ import {
 } from '@monitoring/database'
 import type { ProvisioningJobDTO } from '@monitoring/protocol'
 import { ACTION_MAP } from '@monitoring/provisioning'
-import { PROTOCOL_VERSION } from '@monitoring/shared'
+import { DEFAULT_AVAILABILITY, PROTOCOL_VERSION } from '@monitoring/shared'
 import { and, desc, eq, gte, inArray, isNull, sql } from 'drizzle-orm'
 import type { AppConfig } from '../config.ts'
 import { changesOf } from '../db-utils.ts'
@@ -304,6 +304,9 @@ export class ProvisioningService {
             availabilityPolicy: target.availabilityPolicy ?? 'always-online',
             provider: target.provider ?? null,
             tags: target.tags ?? [],
+            unreachableAfterSeconds: DEFAULT_AVAILABILITY.unreachableAfterSeconds,
+            offlineAfterSeconds: DEFAULT_AVAILABILITY.offlineAfterSeconds,
+            incidentGraceSeconds: DEFAULT_AVAILABILITY.incidentGraceSeconds,
             notes: target.notes ?? null,
             monitoringEnabled: false,
             enrollmentMethod: 'ssh',

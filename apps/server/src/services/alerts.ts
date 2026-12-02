@@ -12,7 +12,12 @@ import {
   telemetrySnapshots,
 } from '@monitoring/database'
 import type { AlertRuleDTO } from '@monitoring/protocol'
-import type { Resolution } from '@monitoring/shared'
+import {
+  DEFAULT_AVAILABILITY,
+  formatDuration,
+  type Resolution,
+  SEVERITY_RANK,
+} from '@monitoring/shared'
 import { and, avg, count, desc, eq, gt, gte, inArray, isNull, max, min } from 'drizzle-orm'
 import type { AppConfig } from '../config.ts'
 import type { Logger } from '../logger.ts'
@@ -28,6 +33,7 @@ interface Breach {
   monitorId?: string | null
   title: string
   message: string
+  severity?: AlertRuleDTO['severity']
   context?: Record<string, unknown> | null
 }
 
@@ -114,7 +120,7 @@ export class AlertEngine {
             machineId: breach.machineId,
             monitorId: breach.monitorId ?? null,
             kind: rule.kind,
-            severity: rule.severity as AlertRuleDTO['severity'],
+            severity: breach.severity ?? (rule.severity as AlertRuleDTO['severity']),
             title: breach.title,
             message: breach.message,
             conditionKey: breach.conditionKey,
@@ -133,7 +139,11 @@ export class AlertEngine {
         for (const incident of active) {
           if (incident.machineId && suppressed.has(incident.machineId)) continue
           if (!breachKeys.has(incident.conditionKey)) {
-            this.incidents.resolve(incident.conditionKey, 'Condition recovered')
+            const elapsed = Math.max(0, Math.round((now - incident.startedAt) / 1000))
+            this.incidents.resolve(
+              incident.conditionKey,
+              `Condition recovered after ${formatDuration(elapsed)}`,
+            )
           }
         }
       }
@@ -146,6 +156,12 @@ export class AlertEngine {
     }
   }
 
+  private downgradeSeverity(severity: AlertRuleDTO['severity']): AlertRuleDTO['severity'] {
+    if (SEVERITY_RANK[severity] > SEVERITY_RANK.warning) return 'warning'
+    if (SEVERITY_RANK[severity] > SEVERITY_RANK.info) return 'info'
+    return 'info'
+  }
+
   private async evaluateRule(
     rule: RuleRow,
     selected: MachineRow[],
@@ -156,7 +172,7 @@ export class AlertEngine {
     const recovery = rule.recoveryThreshold ?? (threshold !== null ? threshold - 5 : null)
     const activeKeys = new Set(
       this.incidents
-        .list({ limit: 500 })
+        .active()
         .filter((incident) => incident.ruleId === rule.id)
         .map((incident) => incident.conditionKey),
     )
@@ -165,29 +181,33 @@ export class AlertEngine {
       case 'machine-unavailable': {
         for (const machine of selected) {
           if (this.machinesService.isExpectedOffline(machine, 0)) continue
-          if (machine.status !== 'offline' && machine.status !== 'unreachable') {
-            if (activeKeys.has(`machine-unavailable:${machine.id}`)) {
-              breaches.push({
-                conditionKey: `machine-unavailable:${machine.id}`,
-                machineId: machine.id,
-                title: `${machine.displayName} is unavailable`,
-                message: `${machine.displayName} has stopped sending authenticated heartbeats.`,
-                context: { lastHeartbeatAt: machine.lastHeartbeatAt },
-              })
-            }
-            continue
-          }
-          const unavailableFor = (now - (machine.lastStatusChangeAt ?? now)) / 1000
-          if (unavailableFor < rule.durationSeconds) continue
-          const grace = machine.incidentGraceSeconds || 120
+          if (machine.status !== 'offline' && machine.status !== 'unreachable') continue
           const silence = machine.lastHeartbeatAt ? (now - machine.lastHeartbeatAt) / 1000 : null
-          if (silence !== null && silence < (machine.offlineAfterSeconds || 60) + grace) continue
+          const unavailableFor = (now - (machine.lastStatusChangeAt ?? now)) / 1000
+          const outOfStandard =
+            Math.max(
+              machine.incidentGraceSeconds || DEFAULT_AVAILABILITY.incidentGraceSeconds,
+              machine.offlineAfterSeconds || DEFAULT_AVAILABILITY.offlineAfterSeconds,
+              rule.durationSeconds,
+            ) || DEFAULT_AVAILABILITY.incidentGraceSeconds
+          const observedSilence = silence ?? unavailableFor
+          if (observedSilence < outOfStandard) continue
+          const severity =
+            observedSilence < outOfStandard * 2
+              ? this.downgradeSeverity(rule.severity as AlertRuleDTO['severity'])
+              : (rule.severity as AlertRuleDTO['severity'])
           breaches.push({
             conditionKey: `machine-unavailable:${machine.id}`,
             machineId: machine.id,
+            severity,
             title: `${machine.displayName} is unexpectedly unavailable`,
-            message: `${machine.displayName} has not sent a heartbeat for ${silence === null ? 'an unknown period' : `${Math.round(silence)} seconds`}. No cause is inferred.`,
-            context: { status: machine.status, lastHeartbeatAt: machine.lastHeartbeatAt },
+            message: `${machine.displayName} has not sent a heartbeat for ${formatDuration(Math.round(observedSilence))} (standard resolution time ${formatDuration(Math.round(outOfStandard))}). No cause is inferred.`,
+            context: {
+              status: machine.status,
+              lastHeartbeatAt: machine.lastHeartbeatAt,
+              silenceSeconds: silence === null ? null : Math.round(silence),
+              standardResolutionSeconds: Math.round(outOfStandard),
+            },
           })
         }
         break

@@ -107,7 +107,7 @@ export class NotificationService {
 
   enqueueForIncident(
     incidentId: string,
-    event: 'opened' | 'resolved' | 'acknowledged',
+    event: 'opened' | 'resolved' | 'acknowledged' | 'escalated',
     destinationIds: string[],
   ): number {
     const incident = this.db.select().from(incidents).where(eq(incidents.id, incidentId)).get()

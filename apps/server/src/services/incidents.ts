@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { AppDatabase } from '@monitoring/database'
 import { alertRules, incidentEvents, incidents, machines } from '@monitoring/database'
 import type { IncidentDTO, IncidentEventDTO } from '@monitoring/protocol'
-import type { AlertSeverity } from '@monitoring/shared'
+import { type AlertSeverity, SEVERITY_RANK } from '@monitoring/shared'
 import { and, desc, eq, inArray } from 'drizzle-orm'
 import type { EventBus } from '../events.ts'
 import type { Logger } from '../logger.ts'
@@ -97,11 +97,39 @@ export class IncidentService {
     const now = Date.now()
     const active = this.activeByCondition(input.conditionKey)
     if (active) {
-      this.db
-        .update(incidents)
-        .set({ message: input.message, context: input.context ?? null, updatedAt: now })
-        .where(eq(incidents.id, active.id))
-        .run()
+      const currentSeverity = active.severity as AlertSeverity
+      const escalated = SEVERITY_RANK[input.severity] > SEVERITY_RANK[currentSeverity]
+      this.db.transaction((tx) => {
+        tx.update(incidents)
+          .set({
+            message: input.message,
+            context: input.context ?? null,
+            updatedAt: now,
+            ...(escalated ? { severity: input.severity } : {}),
+          })
+          .where(eq(incidents.id, active.id))
+          .run()
+        if (escalated) {
+          tx.insert(incidentEvents)
+            .values({
+              incidentId: active.id,
+              at: now,
+              type: 'escalated',
+              message: `Severity escalated from ${currentSeverity} to ${input.severity}.`,
+              actor: 'alert-engine',
+            })
+            .run()
+        }
+      })
+      if (escalated) {
+        this.notifications.enqueueForIncident(active.id, 'escalated', input.destinationIds ?? [])
+        this.logger.warn('incident.escalated', {
+          incidentId: active.id,
+          from: currentSeverity,
+          to: input.severity,
+        })
+        this.bus.emit('incident.changed', { incidentId: active.id, created: false })
+      }
       return active.id
     }
     const lastResolved = this.db

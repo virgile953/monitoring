@@ -75,4 +75,119 @@ describe('machine availability lifecycle', () => {
     const active = context.services.incidents.active()
     expect(active.filter((incident) => incident.kind === 'machine-unavailable')).toHaveLength(1)
   })
+
+  test('does not reopen a manually resolved availability incident after cooldown expires', async () => {
+    context = createTestContext()
+    const enrolled = enrollMachine(context)
+    const now = Date.now()
+    context.runtime.db
+      .update(machines)
+      .set({
+        status: 'offline',
+        availabilityPolicy: 'always-online',
+        category: 'production-server',
+        lastHeartbeatAt: now - 600_000,
+        lastStatusChangeAt: now - 600_000,
+      })
+      .where(eq(machines.id, enrolled.machineId))
+      .run()
+    forceStarted(context.services.alerts, now)
+    await context.services.alerts.evaluate(now)
+    const opened = context.services.incidents.active()
+    expect(opened).toHaveLength(1)
+    context.services.incidents.resolveManual(opened[0]!.id, 'admin')
+
+    context.runtime.db
+      .update(machines)
+      .set({ status: 'online', lastHeartbeatAt: now, lastStatusChangeAt: now })
+      .where(eq(machines.id, enrolled.machineId))
+      .run()
+    await context.services.alerts.evaluate(now + 1_900_000)
+    expect(context.services.incidents.active()).toHaveLength(0)
+  })
+
+  test('auto-resolves an availability incident when the machine returns online', async () => {
+    context = createTestContext()
+    const enrolled = enrollMachine(context)
+    const now = Date.now()
+    context.runtime.db
+      .update(machines)
+      .set({
+        status: 'offline',
+        availabilityPolicy: 'always-online',
+        category: 'production-server',
+        lastHeartbeatAt: now - 600_000,
+        lastStatusChangeAt: now - 600_000,
+      })
+      .where(eq(machines.id, enrolled.machineId))
+      .run()
+    forceStarted(context.services.alerts, now)
+    await context.services.alerts.evaluate(now)
+    const incident = context.services.incidents.active()[0]
+    expect(incident).toBeTruthy()
+
+    context.runtime.db
+      .update(machines)
+      .set({ status: 'online', lastHeartbeatAt: now + 1_000, lastStatusChangeAt: now + 1_000 })
+      .where(eq(machines.id, enrolled.machineId))
+      .run()
+    await context.services.alerts.evaluate(now + 2_000)
+    const resolved = context.services.incidents.get(incident!.id)
+    expect(resolved?.status).toBe('resolved')
+    expect(resolved?.events.some((event) => event.message.startsWith('Condition recovered'))).toBe(
+      true,
+    )
+  })
+
+  test('suppresses outages shorter than the standard resolution window', async () => {
+    context = createTestContext()
+    const enrolled = enrollMachine(context)
+    const now = Date.now()
+    const machine = context.runtime.db
+      .select()
+      .from(machines)
+      .where(eq(machines.id, enrolled.machineId))
+      .get()
+    expect(machine?.incidentGraceSeconds).toBe(300)
+    context.runtime.db
+      .update(machines)
+      .set({
+        status: 'offline',
+        availabilityPolicy: 'always-online',
+        category: 'production-server',
+        lastHeartbeatAt: now - 200_000,
+        lastStatusChangeAt: now - 200_000,
+      })
+      .where(eq(machines.id, enrolled.machineId))
+      .run()
+    forceStarted(context.services.alerts, now)
+    await context.services.alerts.evaluate(now)
+    expect(context.services.incidents.active()).toHaveLength(0)
+  })
+
+  test('opens short outages as warning and escalates prolonged outages to critical', async () => {
+    context = createTestContext()
+    const enrolled = enrollMachine(context)
+    const now = Date.now()
+    context.runtime.db
+      .update(machines)
+      .set({
+        status: 'offline',
+        availabilityPolicy: 'always-online',
+        category: 'production-server',
+        lastHeartbeatAt: now - 400_000,
+        lastStatusChangeAt: now - 400_000,
+      })
+      .where(eq(machines.id, enrolled.machineId))
+      .run()
+    forceStarted(context.services.alerts, now)
+    await context.services.alerts.evaluate(now)
+    const incident = context.services.incidents.active()[0]
+    expect(incident?.severity).toBe('warning')
+
+    await context.services.alerts.evaluate(now + 300_000)
+    const escalated = context.services.incidents.get(incident!.id)
+    expect(escalated?.severity).toBe('critical')
+    expect(escalated?.events.some((event) => event.type === 'escalated')).toBe(true)
+  })
 })

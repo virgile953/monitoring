@@ -1,5 +1,5 @@
 import type { AlertRuleDTO, IncidentDTO, SyntheticMonitorDTO } from '@monitoring/protocol'
-import { formatDate, formatRelativeTime } from '@monitoring/shared'
+import { formatDate, formatDuration, formatRelativeTime } from '@monitoring/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createRoute, Link } from '@tanstack/react-router'
 import { CheckCircle2Icon, PlusIcon, SearchIcon } from 'lucide-react'
@@ -39,6 +39,34 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { api, queryKeys } from '@/lib/api'
 import { rootRoute } from '@/routes/root'
+
+const CONTEXT_LABELS: Record<string, string> = {
+  status: 'Status at detection',
+  lastHeartbeatAt: 'Last heartbeat',
+  silenceSeconds: 'Heartbeat silence',
+  standardResolutionSeconds: 'Standard resolution window',
+}
+
+function contextRows(context: Record<string, unknown> | null): Array<[string, string]> {
+  if (!context) return []
+  const rows: Array<[string, string]> = []
+  for (const [key, value] of Object.entries(context)) {
+    if (value === null || value === undefined || value === '') continue
+    let rendered: string
+    if (key === 'lastHeartbeatAt' && typeof value === 'number') {
+      rendered = formatDate(value)
+    } else if (
+      (key === 'silenceSeconds' || key === 'standardResolutionSeconds') &&
+      typeof value === 'number'
+    ) {
+      rendered = formatDuration(value)
+    } else {
+      rendered = String(value)
+    }
+    rows.push([CONTEXT_LABELS[key] ?? key, rendered])
+  }
+  return rows
+}
 
 export const alertsRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -106,6 +134,7 @@ function Incidents() {
       /* keep list data */
     }
   }
+  const detailContext = detail ? contextRows(detail.context) : []
   if (query.isLoading) return <LoadingState label="Loading incidents" />
   if (query.error) return <ErrorState error={query.error} onRetry={() => query.refetch()} />
   const list = (query.data ?? []).filter(
@@ -250,6 +279,26 @@ function Incidents() {
                 <IncidentStatusBadge status={detail.status} />
                 <Badge variant="outline">{detail.kind}</Badge>
               </div>
+              {detailContext.length ? (
+                <div className="rounded-md border p-3">
+                  <div className="mb-2 text-xs font-medium">Detection details</div>
+                  <dl className="grid gap-x-4 gap-y-1 text-[11px] sm:grid-cols-2">
+                    {detailContext.map(([label, value]) => (
+                      <div key={label} className="flex justify-between gap-2">
+                        <dt className="text-muted-foreground">{label}</dt>
+                        <dd className="text-right font-mono text-[10px]">{value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  {detail.kind === 'machine-unavailable' ? (
+                    <p className="mt-2 text-[10px] text-muted-foreground">
+                      Availability incidents resolve automatically when the machine sends heartbeats
+                      again. Outages just past the standard resolution window open at warning
+                      severity; prolonged outages escalate to critical.
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
               <div className="text-xs text-muted-foreground">
                 Started {formatDate(detail.startedAt)} · Condition{' '}
                 <code className="font-mono text-[10px]">{detail.conditionKey}</code>

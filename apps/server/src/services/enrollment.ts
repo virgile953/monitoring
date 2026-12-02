@@ -2,7 +2,11 @@ import { randomUUID } from 'node:crypto'
 import type { AppDatabase } from '@monitoring/database'
 import { enrollmentTokens, machineCredentials, machines } from '@monitoring/database'
 import type { CollectorConfig } from '@monitoring/protocol'
-import { DEFAULT_COLLECTION_INTERVALS, PROTOCOL_VERSION } from '@monitoring/shared'
+import {
+  DEFAULT_AVAILABILITY,
+  DEFAULT_COLLECTION_INTERVALS,
+  PROTOCOL_VERSION,
+} from '@monitoring/shared'
 import { hashToken, randomToken, tokenPrefix } from '@monitoring/shared/crypto.ts'
 import { and, desc, eq, isNull, sql } from 'drizzle-orm'
 import type { AppConfig } from '../config.ts'
@@ -179,6 +183,9 @@ export class EnrollmentService {
             category: 'other',
             availabilityPolicy: 'on-demand',
             tags: [],
+            unreachableAfterSeconds: DEFAULT_AVAILABILITY.unreachableAfterSeconds,
+            offlineAfterSeconds: DEFAULT_AVAILABILITY.offlineAfterSeconds,
+            incidentGraceSeconds: DEFAULT_AVAILABILITY.incidentGraceSeconds,
             os: input.os,
             osVersion: input.osVersion,
             kernel: input.kernel,

@@ -101,7 +101,7 @@ export const INTERVAL_BOUNDS = {
 export const DEFAULT_AVAILABILITY = {
   unreachableAfterSeconds: 20,
   offlineAfterSeconds: 60,
-  incidentGraceSeconds: 120,
+  incidentGraceSeconds: 300,
 } as const
 
 export const ALERT_SEVERITIES = ['info', 'warning', 'critical'] as const

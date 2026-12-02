@@ -13,7 +13,7 @@ export const DEFAULT_SETTINGS: AppSettingsDTO = {
   monitoring: {
     unreachableAfterSeconds: 20,
     offlineAfterSeconds: 60,
-    incidentGraceSeconds: 120,
+    incidentGraceSeconds: 300,
     agentOutdatedAfterDays: 30,
     simulatorEnabled: false,
   },
