@@ -53,13 +53,22 @@ snapshot interval and heartbeat interval changes require an agent restart (known
 
 ## Availability and alerts
 
-- Unreachable after `UNREACHABLE_AFTER_SECONDS` (default 20 s), offline after
-  `OFFLINE_AFTER_SECONDS` (60 s), then an incident grace period.
+- Unreachable after `UNREACHABLE_AFTER_SECONDS` (default 20 s) and offline after
+  `OFFLINE_AFTER_SECONDS` (60 s) describe current presence. They do not by themselves open an
+  incident.
+- An availability incident opens only after authenticated heartbeat silence reaches the machine's
+  **Standard resolution time** (default 300 s, editable per machine). There is no second additive
+  grace period, so an outage that recovers inside the window does not alert.
+- A machine-unavailable incident opens at one severity below the configured rule severity until
+  silence reaches twice the standard window; it then escalates to the configured severity and adds an
+  `escalated` event to the timeline.
 - On-demand/development machines are expected to be offline and do not raise availability incidents.
 - Maintenance mode suppresses new incidents for that machine and is ended automatically when
   `maintenanceUntil` passes.
 - Acknowledge incidents to record operator awareness; resolve manually only when the condition is
-  genuinely gone. Automatic recovery resolves the same condition key.
+  genuinely gone. Automatic recovery resolves the same condition key. Resolved conditions are not
+  reused to reopen an incident; this prevents a manually resolved incident from returning while the
+  machine is online.
 - Notification jobs retry with backoff and retain delivery status. Test destinations before relying
   on them.
 

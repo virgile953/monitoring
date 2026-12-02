@@ -110,8 +110,11 @@ default.
 React 19 with TanStack Router, Query, Table and Charts, plus official shadcn/ui components. The
 dashboard receives an authoritative snapshot after each WebSocket reconnect, then applies incremental
 events. Historical queries use a resolution chosen from the requested range. Live samples are kept in
-bounded per-machine rings and rendered only by subscribed components. Missing samples are gaps, never
-zeroes. The machine Processes tab polls a bounded latest-process snapshot and loads one-minute
+bounded per-machine rings and rendered only by subscribed components. History responses bucket every
+series onto one shared timeline and insert null points for missing runs of three or more buckets, so
+charts show a line break for an unavailable period instead of joining across it. Missing samples are
+gaps, never zeroes. Leading and trailing absence is not invented. The machine Processes tab polls a
+bounded latest-process snapshot and loads one-minute
 per-process history on demand; it deliberately does not broadcast the full process list to every
 dashboard client. Chart x-axis labels use the browser's local timezone to match tooltips, percentage
 charts use an explicit 0-100 domain instead of autoscaling microscopic changes, percent values are
