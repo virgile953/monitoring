@@ -188,6 +188,8 @@ export class RealtimeHub {
           machineId: payload.machineId,
           receivedAt: payload.receivedAt,
           observedAt: payload.observedAt,
+          netRxBps: payload.netRxBps,
+          netTxBps: payload.netTxBps,
           snapshot: payload.snapshot,
         }
         for (const socket of this.dashboardSockets) {

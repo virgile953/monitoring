@@ -8,6 +8,8 @@ export interface EventMap {
     machineId: string
     receivedAt: number
     observedAt: number
+    netRxBps: number
+    netTxBps: number
     snapshot: TelemetrySnapshot
   }
   'incident.changed': { incidentId: string; created: boolean }

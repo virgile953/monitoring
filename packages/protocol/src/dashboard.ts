@@ -27,6 +27,8 @@ export interface DashboardTelemetry {
   machineId: string
   receivedAt: number
   observedAt: number
+  netRxBps: number
+  netTxBps: number
   snapshot: TelemetrySnapshot
 }
 

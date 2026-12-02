@@ -220,6 +220,60 @@ describe('telemetry ingestion and network accounting', () => {
     expect(result.reason).toBe('session_mismatch')
   })
 
+  test('broadcasts the authoritative accounting rates, not the sum of every interface', () => {
+    context = createTestContext()
+    const enrolled = enrollMachine(context)
+    const now = Date.now()
+    const base = {
+      machineId: enrolled.machineId,
+      bootId: 'boot-1',
+      sessionId: 'session-1',
+      receivedAt: now,
+      currentSessionId: null,
+    }
+    let payload: { netRxBps: number; netTxBps: number } | undefined
+    const unsubscribe = context.services.bus.on('telemetry.received', (event) => {
+      payload = event
+    })
+    const iface = (
+      name: string,
+      classification: 'ethernet' | 'tailscale' | 'docker',
+      rxBps: number,
+      txBps: number,
+    ) => ({
+      interface: name,
+      rxBytes: 1000,
+      txBytes: 500,
+      rxPackets: 10,
+      txPackets: 5,
+      rxErrors: 0,
+      txErrors: 0,
+      rxDropped: 0,
+      txDropped: 0,
+      rxBps,
+      txBps,
+      linkUp: true,
+      speedMbps: null,
+      addresses: [],
+      classification,
+    })
+    context.services.telemetry.ingest(
+      base,
+      1,
+      now,
+      snapshot({
+        network: [
+          iface('eth0', 'ethernet', 120, 80),
+          iface('tailscale0', 'tailscale', 900, 700),
+          iface('docker0', 'docker', 500, 400),
+        ],
+      }),
+    )
+    unsubscribe()
+    expect(payload?.netRxBps).toBe(120)
+    expect(payload?.netTxBps).toBe(80)
+  })
+
   test('persists process state, samples at most once per minute, and ignores stale reports', () => {
     context = createTestContext()
     const enrolled = enrollMachine(context)

@@ -308,6 +308,8 @@ export class TelemetryService {
       machineId: ctx.machineId,
       receivedAt: ctx.receivedAt,
       observedAt,
+      netRxBps: netRates.rx,
+      netTxBps: netRates.tx,
       snapshot,
     })
     return { accepted: true, sequence, duplicate: false }

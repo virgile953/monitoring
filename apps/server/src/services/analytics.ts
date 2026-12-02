@@ -16,6 +16,7 @@ import type {
   TelemetryHistoryDTO,
 } from '@monitoring/protocol'
 import type { Resolution } from '@monitoring/shared'
+import { bucketStart, resolutionSeconds } from '@monitoring/shared'
 import { and, asc, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm'
 import type { IncidentService } from './incidents.ts'
 import type { MachineService } from './machines.ts'
@@ -190,56 +191,41 @@ export class AnalyticsService {
         .orderBy(asc(telemetrySnapshots.observedAt))
         .limit(4000)
         .all()
+      const byBucket = new Map<number, (typeof rows)[number]>()
+      for (const row of rows) byBucket.set(bucketStart(row.observedAt, 5), row)
+      const timeline = historyTimeline([...byBucket.keys()], 5_000)
+      const memoryPct = (row: (typeof rows)[number]) =>
+        row.memoryTotalBytes > 0 ? (row.memoryUsedBytes / row.memoryTotalBytes) * 100 : 0
       return {
         machineId,
         resolution,
         from,
         to,
-        cpu: rows.map((row) =>
-          point(row.observedAt, row.cpuPct, row.cpuPct, row.cpuPct, row.cpuPct, 1),
+        cpu: mapHistory(timeline, byBucket, (row, bucket) =>
+          point(bucket, row.cpuPct, row.cpuPct, row.cpuPct, row.cpuPct, 1),
         ),
-        memory: rows.map((row) =>
+        memory: mapHistory(timeline, byBucket, (row, bucket) => {
+          const value = memoryPct(row)
+          return point(bucket, value, value, value, value, 1)
+        }),
+        storage: mapHistory(timeline, byBucket, (row, bucket) =>
+          point(bucket, row.storagePct, row.storagePct, row.storagePct, row.storagePct, 1),
+        ),
+        diskRead: mapHistory(timeline, byBucket, (row, bucket) =>
+          point(bucket, row.diskReadBps, row.diskReadBps, row.diskReadBps, row.diskReadBps, 1),
+        ),
+        diskWrite: mapHistory(timeline, byBucket, (row, bucket) =>
+          point(bucket, row.diskWriteBps, row.diskWriteBps, row.diskWriteBps, row.diskWriteBps, 1),
+        ),
+        netRx: mapHistory(timeline, byBucket, (row, bucket) =>
+          point(bucket, row.netRxBps, row.netRxBps, row.netRxBps, row.netRxBps, 1),
+        ),
+        netTx: mapHistory(timeline, byBucket, (row, bucket) =>
+          point(bucket, row.netTxBps, row.netTxBps, row.netTxBps, row.netTxBps, 1),
+        ),
+        temperature: mapHistory(timeline, byBucket, (row, bucket) =>
           point(
-            row.observedAt,
-            row.memoryTotalBytes > 0 ? (row.memoryUsedBytes / row.memoryTotalBytes) * 100 : 0,
-            row.memoryTotalBytes > 0 ? (row.memoryUsedBytes / row.memoryTotalBytes) * 100 : 0,
-            row.memoryTotalBytes > 0 ? (row.memoryUsedBytes / row.memoryTotalBytes) * 100 : 0,
-            row.memoryTotalBytes > 0 ? (row.memoryUsedBytes / row.memoryTotalBytes) * 100 : 0,
-            1,
-          ),
-        ),
-        storage: rows.map((row) =>
-          point(row.observedAt, row.storagePct, row.storagePct, row.storagePct, row.storagePct, 1),
-        ),
-        diskRead: rows.map((row) =>
-          point(
-            row.observedAt,
-            row.diskReadBps,
-            row.diskReadBps,
-            row.diskReadBps,
-            row.diskReadBps,
-            1,
-          ),
-        ),
-        diskWrite: rows.map((row) =>
-          point(
-            row.observedAt,
-            row.diskWriteBps,
-            row.diskWriteBps,
-            row.diskWriteBps,
-            row.diskWriteBps,
-            1,
-          ),
-        ),
-        netRx: rows.map((row) =>
-          point(row.observedAt, row.netRxBps, row.netRxBps, row.netRxBps, row.netRxBps, 1),
-        ),
-        netTx: rows.map((row) =>
-          point(row.observedAt, row.netTxBps, row.netTxBps, row.netTxBps, row.netTxBps, 1),
-        ),
-        temperature: rows.map((row) =>
-          point(
-            row.observedAt,
+            bucket,
             row.temperatureMaxC,
             row.temperatureMaxC,
             row.temperatureMaxC,
@@ -263,27 +249,23 @@ export class AnalyticsService {
       .orderBy(asc(telemetryRollups.bucketStart))
       .limit(4000)
       .all()
+    const byBucket = new Map<number, (typeof rows)[number]>()
+    for (const row of rows) byBucket.set(row.bucketStart, row)
+    const timeline = historyTimeline([...byBucket.keys()], resolutionSeconds(resolution) * 1000)
     return {
       machineId,
       resolution,
       from,
       to,
-      cpu: rows.map((row) =>
-        point(row.bucketStart, row.cpuMin, row.cpuMax, row.cpuAvg, row.cpuLast, row.sampleCount),
+      cpu: mapHistory(timeline, byBucket, (row, bucket) =>
+        point(bucket, row.cpuMin, row.cpuMax, row.cpuAvg, row.cpuLast, row.sampleCount),
       ),
-      memory: rows.map((row) =>
-        point(
-          row.bucketStart,
-          row.memoryMin,
-          row.memoryMax,
-          row.memoryAvg,
-          row.memoryLast,
-          row.sampleCount,
-        ),
+      memory: mapHistory(timeline, byBucket, (row, bucket) =>
+        point(bucket, row.memoryMin, row.memoryMax, row.memoryAvg, row.memoryLast, row.sampleCount),
       ),
-      storage: rows.map((row) =>
+      storage: mapHistory(timeline, byBucket, (row, bucket) =>
         point(
-          row.bucketStart,
+          bucket,
           row.storageAvg,
           row.storageMax,
           row.storageAvg,
@@ -291,9 +273,9 @@ export class AnalyticsService {
           row.sampleCount,
         ),
       ),
-      diskRead: rows.map((row) =>
+      diskRead: mapHistory(timeline, byBucket, (row, bucket) =>
         point(
-          row.bucketStart,
+          bucket,
           row.diskReadAvg,
           row.diskReadAvg,
           row.diskReadAvg,
@@ -301,9 +283,9 @@ export class AnalyticsService {
           row.sampleCount,
         ),
       ),
-      diskWrite: rows.map((row) =>
+      diskWrite: mapHistory(timeline, byBucket, (row, bucket) =>
         point(
-          row.bucketStart,
+          bucket,
           row.diskWriteAvg,
           row.diskWriteAvg,
           row.diskWriteAvg,
@@ -311,29 +293,15 @@ export class AnalyticsService {
           row.sampleCount,
         ),
       ),
-      netRx: rows.map((row) =>
-        point(
-          row.bucketStart,
-          row.netRxAvg,
-          row.netRxMax,
-          row.netRxAvg,
-          row.netRxAvg,
-          row.sampleCount,
-        ),
+      netRx: mapHistory(timeline, byBucket, (row, bucket) =>
+        point(bucket, row.netRxAvg, row.netRxMax, row.netRxAvg, row.netRxAvg, row.sampleCount),
       ),
-      netTx: rows.map((row) =>
-        point(
-          row.bucketStart,
-          row.netTxAvg,
-          row.netTxMax,
-          row.netTxAvg,
-          row.netTxAvg,
-          row.sampleCount,
-        ),
+      netTx: mapHistory(timeline, byBucket, (row, bucket) =>
+        point(bucket, row.netTxAvg, row.netTxMax, row.netTxAvg, row.netTxAvg, row.sampleCount),
       ),
-      temperature: rows.map((row) =>
+      temperature: mapHistory(timeline, byBucket, (row, bucket) =>
         point(
-          row.bucketStart,
+          bucket,
           row.temperatureAvg,
           row.temperatureMax,
           row.temperatureAvg,
@@ -431,6 +399,42 @@ function point(
   count: number,
 ): ChartPoint {
   return { t, min, max, avg, last, count }
+}
+
+const GAP_BUCKET_RUN = 3
+
+/**
+ * Keep the normal sampling grid, but make long missing runs explicit. Short gaps (one or two
+ * buckets) stay connected so ordinary collection jitter is not rendered as an outage.
+ */
+function historyTimeline(presentBuckets: number[], stepMs: number): number[] {
+  const present = [...new Set(presentBuckets)].sort((a, b) => a - b)
+  if (present.length === 0 || stepMs <= 0) return []
+  const timeline: number[] = [present[0] as number]
+  let previous = present[0] as number
+  for (let index = 1; index < present.length; index += 1) {
+    const bucket = present[index] as number
+    const missing = Math.max(0, Math.round((bucket - previous) / stepMs) - 1)
+    if (missing >= GAP_BUCKET_RUN) {
+      for (let offset = 1; offset <= missing; offset += 1) {
+        timeline.push(previous + offset * stepMs)
+      }
+    }
+    timeline.push(bucket)
+    previous = bucket
+  }
+  return timeline
+}
+
+function mapHistory<Row>(
+  timeline: number[],
+  byBucket: Map<number, Row>,
+  mapper: (row: Row, bucket: number) => ChartPoint,
+): ChartPoint[] {
+  return timeline.map((bucket) => {
+    const row = byBucket.get(bucket)
+    return row ? mapper(row, bucket) : point(bucket, null, null, null, null, 0)
+  })
 }
 
 function round(value: number): number {
