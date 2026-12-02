@@ -35,6 +35,7 @@ const navigation = [
   { label: 'General settings', to: '/settings/general', icon: SettingsIcon },
   { label: 'Authentication', to: '/settings/authentication', icon: ShieldCheckIcon },
   { label: 'Monitoring configuration', to: '/settings/monitoring', icon: ActivityIcon },
+  { label: 'Chart smoothing', to: '/settings/charts', icon: ActivityIcon },
   { label: 'Provider quotas', to: '/settings/provider-quotas', icon: GaugeIcon },
   { label: 'Notifications', to: '/settings/notifications', icon: SendIcon },
   { label: 'Data retention', to: '/settings/retention', icon: DatabaseIcon },
@@ -65,9 +66,8 @@ export function CommandPalette({
       open={open}
       onOpenChange={onOpenChange}
       label="Global search"
-      className="fixed inset-0 z-50"
       overlayClassName="fixed inset-0 z-50 bg-black/60 backdrop-blur-[1px]"
-      contentClassName="fixed top-[18%] left-1/2 z-50 w-[min(92vw,36rem)] -translate-x-1/2 overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-2xl"
+      contentClassName="fixed top-[18%] left-1/2 z-50 max-h-[min(70vh,32rem)] w-[min(92vw,36rem)] -translate-x-1/2 overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-2xl"
     >
       <div className="flex items-center border-b px-3">
         <TerminalIcon className="mr-2 size-4 text-muted-foreground" />
