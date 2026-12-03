@@ -1,0 +1,132 @@
+package agent
+
+import (
+	"context"
+	"time"
+
+	"github.com/virgile953/monitoring/apps/agent-go/internal/collectors"
+	"github.com/virgile953/monitoring/apps/agent-go/internal/protocol"
+	"github.com/virgile953/monitoring/apps/agent-go/internal/shared"
+)
+
+func (runtime *Runtime) startLoops() {
+	if runtime.stopping.Load() {
+		return
+	}
+	runtime.loopsMu.Lock()
+	if runtime.loopsCancel != nil {
+		runtime.loopsCancel()
+	}
+	ctx, cancel := context.WithCancel(runtime.rootCtx)
+	runtime.loopsCancel = cancel
+	generation := runtime.loopsGeneration.Add(1)
+	runtime.loopsMu.Unlock()
+
+	cfg := runtime.cfg.Load()
+	launch := func(name string, interval time.Duration, immediate bool, task func(context.Context) error) {
+		go runtime.runPeriodic(ctx, generation, name, interval, immediate, task)
+	}
+
+	launch("heartbeat", shared.HeartbeatInterval(cfg.Intervals), true, func(context.Context) error {
+		runtime.sendHeartbeat()
+		return nil
+	})
+	launch("snapshot", shared.SnapshotInterval(cfg.Intervals), true, func(context.Context) error {
+		runtime.emitSnapshot()
+		return nil
+	})
+	interval := func(key string) time.Duration {
+		return time.Duration(shared.CollectionInterval(cfg.Intervals, key)) * time.Millisecond
+	}
+	if runtime.isEnabled(protocol.CollectorCPU) {
+		launch("cpu", interval("cpu"), true, runtime.collectCPU)
+	}
+	if runtime.isEnabled(protocol.CollectorMemory) {
+		launch("memory", interval("memory"), true, runtime.collectMemory)
+	}
+	if runtime.isEnabled(protocol.CollectorNetwork) {
+		launch("network", interval("network"), true, runtime.collectNetwork)
+	}
+	if runtime.isEnabled(protocol.CollectorDiskIO) {
+		launch("diskio", interval("diskio"), true, runtime.collectDisks)
+	}
+	if runtime.isEnabled(protocol.CollectorFilesystem) {
+		launch("filesystem", interval("filesystem"), true, runtime.collectFilesystems)
+	}
+	if runtime.isEnabled(protocol.CollectorTemperature) {
+		launch("temperature", interval("temperature"), true, runtime.collectTemperatures)
+	}
+	if runtime.isEnabled(protocol.CollectorProcesses) {
+		launch("processes", interval("processes"), true, runtime.collectProcesses)
+	}
+	if runtime.isEnabled(protocol.CollectorGPU) {
+		launch("gpu", interval("gpu"), true, runtime.collectGPU)
+	}
+	if runtime.isEnabled(protocol.CollectorDocker) && cfg.DockerEnabled {
+		launch("docker", interval("docker"), true, runtime.collectContainers)
+	}
+	if runtime.isEnabled(protocol.CollectorSystemd) {
+		launch("systemd", interval("systemd"), true, runtime.collectServices)
+	}
+	if runtime.isEnabled(protocol.CollectorUpdates) && cfg.UpdatesEnabled {
+		launch("updates", interval("updates"), true, runtime.collectUpdates)
+	}
+	if runtime.isEnabled(protocol.CollectorHardware) {
+		launch("hardware", interval("hardware"), false, runtime.refreshInventory)
+	}
+	if runtime.isEnabled(protocol.CollectorTailscale) {
+		launch("tailscale", interval("tailscale"), false, runtime.refreshTailscale)
+	}
+	launch("latency", 5*time.Second, false, func(ctx context.Context) error {
+		runtime.runDueLatencyProbes(ctx, false)
+		return nil
+	})
+}
+
+func (runtime *Runtime) runPeriodic(ctx context.Context, generation int64, name string, interval time.Duration, immediate bool, task func(context.Context) error) {
+	if interval <= 0 {
+		interval = time.Second
+	}
+	run := func() {
+		if ctx.Err() != nil || runtime.stopping.Load() || runtime.loopsGeneration.Load() != generation {
+			return
+		}
+		if err := task(ctx); err != nil && ctx.Err() == nil && !runtime.stopping.Load() {
+			runtime.log.Debug("scheduled task failed", map[string]any{"task": name, "error": err.Error()})
+		}
+	}
+	if immediate {
+		run()
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if runtime.loopsGeneration.Load() != generation {
+				return
+			}
+			run()
+		}
+	}
+}
+
+func (runtime *Runtime) sendHeartbeat() {
+	uptime, err := collectors.ReadUptime(runtime.set.Root)
+	var uptimePointer *int64
+	if err == nil {
+		uptimePointer = &uptime
+	}
+	runtime.sendWithSeq(func(seq int64) any {
+		return protocol.HeartbeatMessage{
+			Type:          "heartbeat",
+			Seq:           seq,
+			BootID:        runtime.bootID,
+			SessionID:     runtime.sessionID,
+			SentAt:        runtime.nowMillis(),
+			UptimeSeconds: uptimePointer,
+		}
+	})
+}

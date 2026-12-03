@@ -18,6 +18,16 @@ that opens SSH connections.
 The monitoring host runs the same agent as every other machine; there is no special local-only
 telemetry path.
 
+### Parallel Go agent
+
+`apps/agent-go` contains a second, protocol-compatible agent implementation in Go. It is built
+separately, emits the same protocol v1 messages and reads the same `agent.json`, but is not the
+default deployment artifact and has no signed release entry. Collectors run in independent
+goroutines with hard deadlines, and filesystem collection filters `/proc/self/mounts` before statfs,
+skipping NFS/CIFS/SMB/FUSE-remote mounts. This keeps heartbeat and WebSocket handling alive when a
+NAS mount is unavailable; see [`apps/agent-go/README.md`](../apps/agent-go/README.md) for parity and
+remaining differences.
+
 ## Data flow
 
 ```text
