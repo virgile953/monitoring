@@ -15,7 +15,7 @@ import {
   wolTargets,
 } from '@monitoring/database'
 import type { ProvisioningJobDTO } from '@monitoring/protocol'
-import { ACTION_MAP } from '@monitoring/provisioning'
+import { ACTION_MAP, AGENT_COMMAND_ACTIONS } from '@monitoring/provisioning'
 import { DEFAULT_AVAILABILITY, PROTOCOL_VERSION } from '@monitoring/shared'
 import { and, desc, eq, gte, inArray, isNull, sql } from 'drizzle-orm'
 import type { AppConfig } from '../config.ts'
@@ -659,7 +659,11 @@ export class ProvisioningWorker {
       const job = candidates.find(
         (candidate) =>
           (!candidate.deferredUntil || candidate.deferredUntil <= now) &&
-          !(candidate.type === 'operation' && candidate.action?.startsWith('agent.')),
+          !(
+            candidate.type === 'operation' &&
+            candidate.action &&
+            AGENT_COMMAND_ACTIONS.has(candidate.action)
+          ),
       )
       if (!job) return
       const leased = this.db
