@@ -19,6 +19,18 @@ test('machine lifecycle tabs expose controlled actions and SSH management', asyn
   await expect(page.getByText('SSH host', { exact: true })).toBeVisible()
 })
 
+test('Go agent release is shown as stable', async ({ page }) => {
+  await openDashboard(page)
+  await page
+    .getByRole('navigation')
+    .getByRole('link', { name: 'Agent versions', exact: true })
+    .click()
+  const goRelease = page.locator('[data-slot="card"]').filter({ hasText: '0.4.0-go.1' }).first()
+  await expect(goRelease).toBeVisible()
+  await expect(goRelease.getByText('stable')).toBeVisible()
+  await expect(page.getByText('experimental')).toHaveCount(0)
+})
+
 test('agent fleet and distributed latency panels render', async ({ page }) => {
   await openDashboard(page)
   await page

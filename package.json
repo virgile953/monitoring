@@ -25,6 +25,7 @@
     "db:generate": "bunx drizzle-kit generate --config packages/database/drizzle.config.ts",
     "db:migrate": "bun run packages/database/src/migrate-cli.ts",
     "agent:build": "bun run scripts/build-agent.ts",
+    "agent:build:legacy": "bun run scripts/build-agent.ts --runtime=bun",
     "package:deploy": "bun run scripts/package-deploy.ts",
     "benchmark": "bun run scripts/benchmark.ts",
     "seed:simulator": "bun run scripts/seed-simulator.ts"

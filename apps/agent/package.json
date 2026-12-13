@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "bun --watch src/index.ts --config ../../agent.dev.json",
-    "build": "bun run ../../scripts/build-agent.ts"
+    "build": "bun run ../../scripts/build-agent.ts --runtime=bun"
   },
   "dependencies": {
     "@monitoring/collectors": "workspace:*",
