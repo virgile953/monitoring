@@ -38,7 +38,7 @@ export function requireAdmin() {
   })
 }
 
-const REAUTH_WINDOW_MS = 15 * 60 * 1000
+export const FRESH_SESSION_MAX_AGE_MS = 24 * 60 * 60 * 1000
 
 export function requireFreshSession() {
   return createMiddleware<AppEnv>(async (c, next) => {
@@ -47,12 +47,12 @@ export function requireFreshSession() {
       return c.json({ error: { code: 'unauthorized', message: 'Authentication required' } }, 401)
     }
     const createdAt = new Date(session.session.createdAt).getTime()
-    if (Number.isFinite(createdAt) && Date.now() - createdAt > REAUTH_WINDOW_MS) {
+    if (Number.isFinite(createdAt) && Date.now() - createdAt >= FRESH_SESSION_MAX_AGE_MS) {
       return c.json(
         {
           error: {
             code: 'reauth_required',
-            message: 'Sign in again before performing this sensitive operation',
+            message: 'Sign in again: this operation requires a session younger than 24 hours',
           },
         },
         403,
