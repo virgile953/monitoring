@@ -17,5 +17,5 @@ playwright-report/
 test-results/
 .DS_Store
 *.log
-
+.serena
 tests/e2e/.auth/
