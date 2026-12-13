@@ -5,7 +5,8 @@ One Bun process serves the REST API, two WebSocket endpoints and the compiled Re
 SQLite is the only datastore. Agents are standalone Go executables that push telemetry outbound
 over Tailscale or HTTPS.
 
-**Intended deployment:** `monitoring.vbarbera.com` (private by default, public HTTPS optional).
+**Deployment:** single self-hosted Bun process; dashboard and agent ingress are separate listeners that
+can be published under different hostnames. See [`docs/deployment.md`](docs/deployment.md).
 
 ## What is implemented
 
@@ -134,7 +135,6 @@ Private personal infrastructure project. No license is granted for redistributio
 ## Documentation
 
 - [Implementation report](docs/report.md)
-- [Live Oracle deployment record](docs/deployment-oracle-amd-2.md)
 - [Operations runbook](docs/operations.md)
 - [Deployment](docs/deployment.md)
 - [Architecture](docs/architecture.md)

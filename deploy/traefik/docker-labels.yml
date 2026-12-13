@@ -2,11 +2,11 @@
 # The dashboard and agent ingress intentionally use different hostnames.
 labels:
   - traefik.enable=true
-  - traefik.http.routers.monitoring.rule=Host(`monitoring.vbarbera.com`)
+  - traefik.http.routers.monitoring.rule=Host(`monitoring.example.com`)
   - traefik.http.routers.monitoring.entrypoints=websecure
   - traefik.http.routers.monitoring.tls.certresolver=letsencrypt
   - traefik.http.services.monitoring.loadbalancer.server.port=3000
-  - traefik.http.routers.monitoring-agents.rule=Host(`agents.vbarbera.com`)
+  - traefik.http.routers.monitoring-agents.rule=Host(`agents.example.com`)
   - traefik.http.routers.monitoring-agents.entrypoints=websecure
   - traefik.http.routers.monitoring-agents.tls.certresolver=letsencrypt
   - traefik.http.services.monitoring-agents.loadbalancer.server.port=3001

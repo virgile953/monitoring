@@ -1,6 +1,6 @@
 [Unit]
 Description=Infrastructure Monitoring central application
-Documentation=https://monitoring.vbarbera.com
+Documentation=https://monitoring.example.com
 After=network-online.target
 Wants=network-online.target
 

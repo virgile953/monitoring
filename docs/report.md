@@ -16,8 +16,8 @@
 Verification for the `0.6.0` release (2026-12-13): Biome lint (229 files), all eight workspace
 typechecks, `bun run test` (78 tests, 999 assertions), `bun run test:e2e` (20 Playwright tests) and
 `bun run build` pass; the Go agent's `go vet` and `go test ./...` pass. Migration `0009` and the
-11-server factory registry are applied on `oracle-amd-2`, and all seven online machines report the
-signed `0.6.0` agent with the `speedtest-fallback` capability.
+11-server factory registry were exercised on a private reference deployment where every online
+machine reported the signed `0.6.0` agent with the `speedtest-fallback` capability.
 
 ## Summary
 

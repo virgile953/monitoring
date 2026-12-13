@@ -1,6 +1,6 @@
 [Unit]
 Description=Infrastructure Monitoring restricted SSH provisioning worker
-Documentation=https://monitoring.vbarbera.com
+Documentation=https://monitoring.example.com
 After=network-online.target monitoring.service
 Wants=network-online.target
 Requires=monitoring.service

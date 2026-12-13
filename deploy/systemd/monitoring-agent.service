@@ -1,6 +1,6 @@
 [Unit]
 Description=Infrastructure Monitoring agent
-Documentation=https://monitoring.vbarbera.com/docs/agent
+Documentation=https://monitoring.example.com/docs/agent
 After=network-online.target
 Wants=network-online.target
 ConditionPathExists=/etc/monitoring-agent/agent.json

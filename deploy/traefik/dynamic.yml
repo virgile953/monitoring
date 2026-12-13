@@ -3,14 +3,14 @@
 http:
   routers:
     monitoring:
-      rule: Host(`monitoring.vbarbera.com`)
+      rule: Host(`monitoring.example.com`)
       entryPoints: [websecure]
       tls:
         certResolver: letsencrypt
       service: monitoring
       middlewares: [monitoring-headers]
     monitoring-agents:
-      rule: Host(`agents.vbarbera.com`)
+      rule: Host(`agents.example.com`)
       entryPoints: [websecure]
       tls:
         certResolver: letsencrypt

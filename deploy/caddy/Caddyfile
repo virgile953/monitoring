@@ -1,13 +1,13 @@
 # Public HTTPS deployment. Agents use a separate hostname served by the agent listener.
 # Replace the domain names and email. Do not proxy /ws/agent through the dashboard listener.
 {
-	email ops@vbarbera.com
+	email admin@example.com
 	servers {
 		protocols h1 h2
 	}
 }
 
-monitoring.vbarbera.com {
+monitoring.example.com {
 	encode zstd gzip
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
@@ -23,7 +23,7 @@ monitoring.vbarbera.com {
 	}
 }
 
-agents.vbarbera.com {
+agents.example.com {
 	# Machine ingress. Restrict this hostname with the provider firewall or Tailscale ACLs.
 	reverse_proxy 127.0.0.1:3001 {
 		header_up X-Real-IP {remote_host}
@@ -33,13 +33,13 @@ agents.vbarbera.com {
 
 # Private-only alternative: bind to the Tailscale address and use a private certificate.
 # Set the address with an environment variable or replace it literally.
-# monitoring.vbarbera.com {
+# monitoring.example.com {
 # 	bind 100.64.0.10
 # 	tls internal
 # 	reverse_proxy 127.0.0.1:3000
 # }
 #
-# agents.vbarbera.com {
+# agents.example.com {
 # 	bind 100.64.0.10
 # 	tls internal
 # 	reverse_proxy 127.0.0.1:3001

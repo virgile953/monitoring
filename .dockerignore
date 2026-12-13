@@ -1,0 +1,46 @@
+# Version control and local tooling
+.git
+.gitignore
+.serena
+.github
+.vscode
+.idea
+
+# Dependencies and build output
+node_modules
+**/node_modules
+dist
+**/dist
+build
+**/build
+coverage
+test-results
+playwright-report
+blob-report
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+!.env.production.example
+!.env.test.example
+*.pem
+*.key
+*.p12
+*.pfx
+.agent-data
+
+# Local data, backups and generated artifacts
+data
+artifacts
+backups
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.log
+
+# Documentation and tests are not needed at runtime
+docs
+tests
+scripts/benchmark.ts

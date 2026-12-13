@@ -12,6 +12,24 @@ The central process needs outbound network access for notifications and monitors
 on the dashboard and agent ports, and a persistent directory for SQLite, backups and artifacts.
 It does not require PostgreSQL, Redis, Kubernetes, Cloudflare or another SaaS.
 
+### Terminology
+
+| Term                     | Meaning                                                                                                      |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| Dashboard URL            | Externally advertised base URL of the web UI (`APP_URL`, also `BETTER_AUTH_URL`).                            |
+| Dashboard listener       | Local socket the Bun server binds for the UI and REST API (`APP_BIND_HOST:APP_PORT`).                        |
+| Agent public URL         | Externally advertised base URL agents enroll against and connect to (`AGENT_PUBLIC_URL`).                    |
+| Agent ingress listener   | Local socket the second Bun server binds for agent enrollment and WebSockets (`AGENT_BIND_HOST:AGENT_PORT`). |
+| Data directory           | Writable state root (`DATA_DIR`); contains the SQLite database and known-hosts state.                        |
+| Database path            | SQLite file (`DATABASE_PATH`), normally inside the data directory.                                           |
+| Backup directory         | Verified SQLite backups (`BACKUP_DIR`).                                                                      |
+| Agent artifact directory | Signed agent binaries and `manifest.json` (`AGENT_ARTIFACTS_DIR`).                                           |
+
+`*_BIND_HOST` values are internal addresses. `APP_URL` and `AGENT_PUBLIC_URL` are externally
+reachable origins; a reverse proxy terminates TLS and forwards to the bind addresses. Keep the
+dashboard and agent ingress on separate hostnames (or ports) so agent traffic can be firewalled
+independently.
+
 ## 2. Systemd installation (standalone VPS)
 
 Create service accounts and directories:
@@ -41,12 +59,12 @@ Create `/etc/monitoring/monitoring.env` from `.env.example`. At minimum:
 
 ```dotenv
 NODE_ENV=production
-APP_URL=https://monitoring.vbarbera.com
+APP_URL=https://monitoring.example.com
 APP_PORT=3000
 APP_BIND_HOST=127.0.0.1
 AGENT_PORT=3001
 AGENT_BIND_HOST=127.0.0.1
-AGENT_PUBLIC_URL=https://agents.vbarbera.com
+AGENT_PUBLIC_URL=https://agents.example.com
 DATA_DIR=/var/lib/monitoring
 DATABASE_PATH=/var/lib/monitoring/monitoring.sqlite
 BACKUP_DIR=/var/lib/monitoring/backups
@@ -54,7 +72,7 @@ AGENT_ARTIFACTS_DIR=/opt/monitoring/artifacts/agent
 AGENT_LATEST_VERSION=0.6.0
 STATIC_DIR=/opt/monitoring/apps/web/dist
 BETTER_AUTH_SECRET=<48+ random chars>
-BETTER_AUTH_URL=https://monitoring.vbarbera.com
+BETTER_AUTH_URL=https://monitoring.example.com
 MACHINE_TOKEN_PEPPER=<48+ random chars>
 ENCRYPTION_KEY=<48+ random chars>
 ADMIN_EMAIL=you@example.com
@@ -172,8 +190,8 @@ If provisioning is disabled, do not start the worker and leave `PROVISIONING_ENA
 Use the examples in `deploy/caddy/Caddyfile` or `deploy/traefik/`. The dashboard and agent ingress
 must use different hostnames or ports:
 
-- Dashboard: `monitoring.vbarbera.com` → `127.0.0.1:3000` (WebSocket `/ws/dashboard`).
-- Agents: `agents.vbarbera.com` → `127.0.0.1:3001` (WebSocket `/ws/agent`).
+- Dashboard: `monitoring.example.com` → `127.0.0.1:3000` (WebSocket `/ws/dashboard`).
+- Agents: `agents.example.com` → `127.0.0.1:3001` (WebSocket `/ws/agent`).
 
 Both need WebSocket upgrade support and timeouts of at least 60 seconds. Forward
 `X-Forwarded-Proto` and `X-Real-IP`, and list the proxy address in `TRUSTED_PROXIES`; do not trust
