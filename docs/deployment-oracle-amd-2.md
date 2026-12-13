@@ -45,7 +45,7 @@ is repurposed, keep these explicit records.
 
 ## Agent
 
-The central host monitors itself with the signed stable Go x64 agent (`0.5.0`):
+The central host monitors itself with the signed stable Go x64 agent (`0.6.0`):
 
 - Binary `/usr/local/bin/monitoring-agent` (checksum verified against the signed release manifest).
 - Config `/etc/monitoring-agent/agent.json`, owned by `monitoring-agent` (`0600`); its directory is

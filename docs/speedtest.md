@@ -1,192 +1,238 @@
 # Speedtests
 
-## What it measures
+## Overview
 
 A speedtest is started from a machine's **Speedtest** tab by an administrator. The selected **source
-machine's Go agent** runs an external [iperf3](https://iperf.fr/) test, not the browser. The dashboard
-receives latency, interval throughput and the final result over the existing authenticated dashboard
-WebSocket.
+machine's Go agent** runs the test, never the browser. External [iperf3](https://iperf.fr/) over
+**TCP** is the default provider; the original self-hosted **internal HTTP** transfer remains
+available as an alternative for the agent ↔ monitoring-server path.
 
-The default target is **Scaleway – Vitry**, `ping.online.net` on TCP port **5200**. It is an iperf3
-server, not an HTTP endpoint.
+Configuration lives in the database and is read for every newly requested test:
 
-| Provider | Location      | Advertised capacity | Hostname                             | Ports     | Default |
-| -------- | ------------- | ------------------- | ------------------------------------ | --------- | ------- |
-| Scaleway | Vitry         | 100 Gbps            | `ping.online.net`                    | 5200–5209 | 5200    |
-| Moji     | Île-de-France | 100 Gbps            | `iperf3.moji.fr`                     | 5200–5240 | 5200    |
-| MilkyWan | Croissy       | 40 Gbps             | `speedtest.milkywan.fr`              | 9200–9240 | 9200    |
-| Bouygues | Paris         | 10 Gbps             | `paris.bbr.iperf.bytel.fr`           | 9200–9240 | 9200    |
-| OVHcloud | Roubaix       | Unspecified         | `lil1-rbx.speedtest.network.ovh.net` | 5201      | 5201    |
+- **Settings → Speedtests → General configuration**
+- **Settings → Speedtests → Server and port selection**
+- **Settings → Speedtests → External server registry**
+- **Settings → Speedtests → Resource limits and safety**
 
-The advertised capacity is what the provider publishes. It is not a measurement, a reservation or a
-guarantee. A custom `host:port` target is also accepted.
+Global settings, optional per-machine overrides and explicit per-test overrides are resolved in that
+order. Built-in defaults are the last fallback. Safety limits always win.
 
-### Agent requirement
+## Defaults
 
-The source machine must have the `iperf3` binary installed and executable by the agent service
-account. The agent resolves it from `PATH`; for example:
+| Setting                       | Default                  |
+| ----------------------------- | ------------------------ |
+| Provider                      | External iPerf3          |
+| Transport                     | TCP                      |
+| Server selection              | Automatic (balanced)     |
+| Preferred region              | France                   |
+| Direction                     | Download and upload      |
+| Download / upload             | 10 s / 10 s              |
+| Warm-up                       | 2 s                      |
+| Parallel streams              | 4                        |
+| Reporting interval            | 500 ms                   |
+| IP version                    | Automatic                |
+| Network interface             | Automatic                |
+| Connection timeout            | 3000 ms                  |
+| Port strategy                 | Randomized               |
+| Retry on busy/refused/timeout | Enabled for each         |
+| Max port attempts/server      | 10                       |
+| Retry delay                   | 250–1000 ms, jittered    |
+| Server fallback               | Enabled, up to 3 servers |
+| Selection deadline            | 45 s                     |
+| Max duration / streams        | 30 s / 16                |
+| Max estimated traffic         | 400 GiB per test         |
+| Daily traffic budget          | Not enforced             |
+| Max concurrent tests          | 2                        |
+| Cooldown                      | 0 s                      |
+| High-bandwidth warning        | Above 50 GiB             |
 
-```bash
-apt install iperf3
-```
+UDP is only offered as an explicit transport. It requires a configured maximum aggregate bitrate,
+is always rate-limited, and never runs at line rate or by default. iperf3 transports are separate
+from the provider: `external-iperf3` and `internal-http` are providers, `tcp` and `udp` are
+transports.
 
-When it is missing, the test fails with a clear error such as:
+## External server registry
 
-```text
-iperf3 is not installed on this machine (not found in PATH); install iperf3 ...
-```
+The registry is persistent and admin-managed. Factory entries (all `external-iperf3`, TCP) are:
 
-The dashboard repeats the installation hint next to the error.
+| Priority | Name                | Hostname                             | Ports     | Capacity | Country | Region            |
+| -------: | ------------------- | ------------------------------------ | --------- | -------: | ------- | ----------------- |
+|       10 | Moji                | `iperf3.moji.fr`                     | 5200-5240 | 100 Gbps | FR      | Paris region      |
+|       20 | Scaleway IPv4       | `ping.online.net`                    | 5200-5209 | 100 Gbps | FR      | Vitry-sur-Seine   |
+|       30 | Scaleway IPv6       | `ping6.online.net`                   | 5200-5209 | 100 Gbps | FR      | Vitry-sur-Seine   |
+|       40 | MilkyWan            | `speedtest.milkywan.fr`              | 9200-9240 |  40 Gbps | FR      | Croissy-Beaubourg |
+|       50 | Sapinet             | `perf1.moji1.sapi.net`               | 5200-5209 |  40 Gbps | FR      | Nanterre          |
+|       60 | wilhelm.tel         | `speedtest.wtnet.de`                 | 5200-5209 |  40 Gbps | DE      | Norderstedt       |
+|       70 | Fiberby             | `speed2.fiberby.dk`                  | 9201-9240 |  25 Gbps | DK      | Copenhagen        |
+|       80 | Bouygues Telecom    | `bouygues.testdebit.info`            | 9200-9240 |  10 Gbps | FR      | Paris             |
+|       90 | OVHcloud Roubaix    | `lil1-rbx.speedtest.network.ovh.net` | 5201      |  Unknown | FR      | Roubaix           |
+|      100 | OVHcloud Gravelines | `lil2-gra.speedtest.network.ovh.net` | 5201      |  Unknown | FR      | Gravelines        |
+|      110 | OVHcloud Erith      | `lon1-eri.speedtest.network.ovh.net` | 5201      |  Unknown | GB      | Erith             |
 
-## Phases
+Advertised capacity is informational, not a reservation or a guarantee. IPv6 is marked only on the
+dedicated Scaleway IPv6 entry; UDP and extra directions are not assumed. Unknown duration, stream or
+bitrate restrictions stay `null` in the database and are bounded by the global safety limits.
 
-1. **Latency** — `6` TCP connection-establishment probes to the iperf3 control port (3–10 allowed).
-   The average is shown as latency and the mean absolute difference as jitter. This is a TCP
-   handshake time, not ICMP RTT; it includes DNS resolution when the hostname is not cached.
-2. **Download** — `iperf3 -c HOST -p PORT -t SECONDS -i 1 --forceflush -R`. Reverse mode makes the
-   public server send to the agent.
-3. **Upload** — the same command without `-R`.
+Registry entries can be added, edited, duplicated, deleted, enabled/disabled, reordered by
+drag/drop or arrows, probed from a selected agent, and inspected for recent results. Seeding is
+idempotent: deleted built-ins are **not** recreated at startup. **Restore built-ins** recreates only
+missing factory entries and never overwrites admin edits. **Reset registry** restores the factory
+list after explicit confirmation and leaves historical snapshots intact.
 
-Each phase emits progress events at roughly one per second, derived from iperf3's interval lines.
-The server appends chart points and relays `speedtest.updated` to dashboards, so the gauge and graph
-refresh while the test runs. The final sender/receiver summary line supplies the persisted Mbps and
-byte count.
+Every entry stores: stable id, name, provider, hostname/IP, port expression, transports, country,
+city/region, advertised bandwidth, IP versions, directions, maximum duration, maximum streams,
+maximum bitrate, priority, enabled flag, public/trusted-private classification, documentation URL,
+notes and timestamps.
 
-### Timeouts and cancellation
+## Port expressions
 
-- The server computes a total timeout from the requested duration: two directions plus the latency
-  phase, bounded to 180 seconds.
-- The agent gives iperf3 a context deadline and also enforces the server command deadline.
-- On cancellation the agent kills the **process group** (`SIGKILL`), then returns
-  `cancelled` (administrator cancel) or `timed_out` (deadline). A 5-second server watchdog finalizes
-  rows whose agent never reports back.
-- Target errors (DNS failure, refused TCP port, iperf3 protocol errors) are reported as `failed`
-  with the iperf3 stderr detail.
-- Old iperf3 builds without `--forceflush` are retried once without it.
-
-## Starting a test
-
-The **Run speedtest** button opens a confirmation dialog. It shows the selected source and target,
-and validates everything before enabling **Start speedtest**:
-
-- the source machine must be online/degraded, not disabled, and must advertise the `speedtest`
-  capability;
-- another source machine can be selected from the added machines list; offline machines and agents
-  without the capability are greyed out and disabled;
-- the target port must be within the provider's published range;
-- a custom target must be a valid `host:port`;
-- the duration must be a whole number between 3 and 30 seconds;
-- the selected machine must not already have an active test.
-
-The collapsible **Advanced options** section contains the provider dropdown, custom address or port,
-duration and source machine. Selecting another source starts the test on **that machine's agent** and
-stores the result for that machine. The dashboard then switches to the source machine's Speedtest tab.
-There is no agent-to-agent speedtest.
-
-## Flow
-
-1. `POST /api/v1/machines/:id/speedtests` (admin) validates the source machine and target. The `:id`
-   is the source machine.
-2. The server inserts a durable `speed_tests` row with the provider, host, port, duration and mode,
-   then enqueues an authenticated `speedtest_start` command for that machine's agent.
-3. The command payload contains `mode: "iperf3"`, `targetHost`, `targetPort`, `durationSeconds`,
-   `latencyProbes`, `totalTimeoutMs` and a display label.
-4. The agent runs the three phases and emits `speedtest_progress`.
-5. The server validates the agent boot/session identity, stores live chart points in memory and
-   broadcasts `speedtest.updated`.
-6. The terminal message (`complete`, `failed`, `cancelled`, `timed_out`) persists the final metrics
-   and the bounded sample timeline.
-7. A command-result listener is the fallback: an agent error or a command deadline finalizes the row
-   so the UI never stays in a running state.
-
-## Safety properties
-
-- **One test per machine.** The service checks active rows and the agent refuses a second concurrent
-  speedtest.
-- **Bounded.** Durations are 3–30 s per direction; total timeout is bounded to 180 s. Latency probes
-  are 3–10.
-- **Validated targets.** Known providers force the published hostname and port range. Custom targets
-  accept only a hostname/IP and a TCP port between 1 and 65535. Hosts are passed to `exec` as
-  separate arguments, never through a shell.
-- **Process cleanup.** iperf3 runs in its own process group; cancellation and timeout kill the whole
-  group.
-- **Does not block telemetry.** Speedtest runs on its own goroutine and context; progress uses the
-  existing serialized WebSocket writer.
-- **Rate-limited admin action.** Six starts per minute per administrator and three per minute per
-  machine (in-process fixed window), returning `429` with `retry-after`.
-- **Audited.** `speedtest.start` and `speedtest.cancel` include the machine, test ID and target
-  metadata. No credentials are logged.
-- **Graceful capability handling.** Older agents without the `speedtest` capability are rejected
-  with `422 unsupported_agent`. Offline agents are rejected before a command is queued.
-
-## Storage and API
-
-- `GET /api/v1/machines/:id/speedtests?limit=20` returns history (any authenticated user).
-- `POST /api/v1/machines/:id/speedtests` starts a test (admin, rate-limited, audited). Body:
-
-  ```json
-  {
-    "provider": "scaleway-vitry",
-    "port": 5200,
-    "durationSeconds": 10,
-    "mode": "iperf3"
-  }
-  ```
-
-  For a custom server, use `"provider": "custom"`, `"host": "speed.example.net"` and `"port": 5200`.
-- `POST /api/v1/machines/:id/speedtests/:testId/cancel` cancels an active test (admin, audited).
-
-`speed_tests` now stores `provider`, `target_host`, `target_port`, `duration_seconds` and `mode`
-alongside the existing status/result/samples columns. Migration `0008` adds these fields and
-backfills historical rows as the legacy HTTP target. Live samples exist only in memory until the
-terminal message.
-
-Dashboard message: `{ type: 'speedtest.updated', test: SpeedtestDTO }`. The UI refreshes history
-every second while `test.live` is true and every 15 seconds otherwise.
-
-## Configuration
-
-| Variable                         | Default            | Notes                                                       |
-| -------------------------------- | ------------------ | ----------------------------------------------------------- |
-| `SPEEDTEST_ENABLED`              | `true`             | Set false to disable the action (the API returns 503).      |
-| `SPEEDTEST_DURATION_SECONDS`     | `10`               | Default per-direction duration in the dialog, clamped 3–30. |
-| `SPEEDTEST_LATENCY_PROBES`       | `6`                | Clamped 3–10.                                               |
-| `SPEEDTEST_TIMEOUT_MS`           | `30000`            | Floor for the computed total timeout, clamped 10–60 s.      |
-| `SPEEDTEST_RETENTION_DAYS`       | `365`              | Clamped 1–3650; older results are pruned by retention.      |
-| `SPEEDTEST_BASE_URL`             | `AGENT_PUBLIC_URL` | Only used by the legacy HTTP mode.                          |
-| `SPEEDTEST_DOWNLOAD_DURATION_MS` | `6000`             | Legacy HTTP mode, clamped 2–12 s.                           |
-| `SPEEDTEST_UPLOAD_DURATION_MS`   | `5000`             | Legacy HTTP mode, clamped 2–12 s.                           |
-| `SPEEDTEST_MAX_DOWNLOAD_BYTES`   | `64 MiB`           | Legacy HTTP mode byte cap.                                  |
-| `SPEEDTEST_MAX_UPLOAD_BYTES`     | `8 MiB`            | Legacy HTTP mode byte cap.                                  |
-
-## Legacy self-hosted HTTP mode
-
-The previous ticket-gated HTTP path remains available for compatibility. It is **not** exposed in
-the UI; a caller must request it explicitly with `"mode": "http"`:
+The shared parser accepts single ports, comma lists, inclusive ranges and whitespace:
 
 ```text
-agent ──HTTPS──► /speedtest/latency   (HTTP time-to-first-byte)
-agent ──HTTPS──► /speedtest/download  (bounded stream)
-agent ──HTTPS──► /speedtest/upload    (bounded stream)
+5200-5209, 5215     -> 11 ports
+5202,5207,5204-5209 -> 9 ports after deduplication
 ```
 
-`SPEEDTEST_BASE_URL` must point at the agent ingress listener that routes `/speedtest/*`. The
-monitoring server labels that target `Monitoring server (agent ↔ server path)`. It measures the
-agent-to-server path and must not be read as the machine's internet bandwidth.
+Overlaps are deduplicated, the original expression is preserved, and the expanded list is validated
+against the configurable maximum expanded port count (128 by default). Invalid syntax, reversed
+ranges, empty entries and ports outside 1–65535 are rejected in the backend, the UI live preview and
+the Go agent. The launch dialog shows the valid port count before starting.
 
-## Caveats
+## Selection and fallback
 
-- **Public servers are shared infrastructure.** Repeated runs can be rate-limited or refused by the
-  provider. Use short tests and do not hammer them. The in-app rate limits are a second guard.
-- **Advertised capacity is not a guarantee.** A 100 Gbps server usually serves many clients; a
-  single-stream test may be limited by TCP, the server's scheduling policy, the agent host or the
-  path between them.
-- **Single TCP stream.** iperf3 runs with its default `-P 1`; it is not a multi-stream saturation
-  benchmark.
-- **iperf3 must be installed.** The agent does not bundle or download it, and `go install` alone is
-  not enough.
-- **TCP latency is not ICMP.** It measures handshake time to the iperf3 control port, including DNS
-  resolution on the first probe.
-- **Agent release identity is capability-gated.** Build and publish a new signed agent release
-  before relying on this in production. Older agents do not understand the iperf3 command payload
-  and will fail the test; upgrade them first.
+The backend validates and orders eligible registry servers using priority, advertised capacity,
+machine interface speed, preferred region, prior successes, recent failures/busy responses, IP
+version, transport, direction and private-target policy. Strategies are automatic (default),
+manual, highest advertised capacity, lowest measured latency and last successful server.
+
+The backend sends the complete ordered candidate list, validated port arrays and retry policy in one
+command. The Go agent then:
+
+1. Resolves each hostname once and verifies the resolved address against private/reserved ranges
+   (DNS rebinding protection).
+2. Orders ports with the configured strategy: randomized (default), sequential, round-robin or
+   last-successful-first.
+3. Runs no simultaneous attempts and never repeats a port in one pass.
+4. Performs a bounded TCP preflight, then an actual iperf3 negotiation. A successful TCP connect
+   does **not** prove iperf3 is available.
+5. Retries another port on `SERVER_BUSY`, `CONNECTION_REFUSED` or `CONNECTION_TIMEOUT` while
+   attempts remain, using bounded jittered delays.
+6. Moves to the next eligible server after exhausting the port attempts, within the overall
+   selection deadline and server limit.
+7. Stops immediately on cancellation. No server switch happens after measurement traffic starts.
+
+The live protocol carries the selected server, current port, attempt/max attempts, prior attempts
+and reasons, server fallback events, selection time, endpoint and current phase. The dashboard shows
+“Finding an available server…” plus an expandable attempt log such as `5204 Busy`, `5218 Busy`,
+`5231 Connected`. A busy port is not final while retries remain.
+
+## Error classification
+
+Structured codes are persisted and shown in the UI:
+
+`SERVER_BUSY`, `CONNECTION_REFUSED`, `CONNECTION_TIMEOUT`, `HOST_UNREACHABLE`, `DNS_FAILURE`,
+`PROTOCOL_MISMATCH`, `AUTHENTICATION_REQUIRED`, `SERVER_REJECTED_PARAMETERS`,
+`IPERF3_NOT_INSTALLED`, `UNSUPPORTED_IPERF3_VERSION`, `INVALID_CONFIGURATION`,
+`TRAFFIC_LIMIT_REACHED`, `CANCELLED`, `TEST_TIMEOUT`, `UNKNOWN_ERROR`.
+
+Busy, refused and timed-out connections are retryable on a port; server-level failures can trigger
+a server fallback. Authentication, unsupported versions, invalid configuration, traffic limits and
+cancellation are terminal. Retries never repeat a test after traffic has flowed. stderr and JSON
+errors are recognized, sanitized and bounded.
+
+## Download and upload ports
+
+Download uses `iperf3 -R`; upload uses the standard direction. The phases run sequentially. After a
+successful download the same server and preferred port are used for upload. If that port is busy
+before upload traffic starts, another permitted port on the **same server** is tried. A completed
+download is preserved when upload fails. Download and upload ports are stored separately, and a
+normal result is never assembled from two different servers.
+
+## Resource limits
+
+Before starting, the UI shows estimated payload including both directions and warm-up, based on the
+lower of advertised capacity, interface speed and configured bitrate. At 40 Gbps, 10 s per direction
+is roughly 100 GB before overhead; warm-up and retries can add more. Tests above the configured
+high-bandwidth threshold require explicit confirmation. Estimated traffic must fit the maximum
+per-test budget and the optional daily budget. Global concurrency and per-machine cooldown limits
+are enforced too.
+
+The Go agent receives the estimated cap and kills iperf3 if the cap is exceeded. No recurring
+high-bandwidth schedule is created automatically, and public infrastructure is never load-tested in
+a loop.
+
+## Per-machine defaults
+
+Machine-specific overrides are optional and inherit every untouched field from the global settings:
+provider, transport, server selection/preferred server, interface, IP version, streams, durations,
+warm-up, maximum bitrate and maximum traffic. For example, a low-bandwidth VPS can use 2 streams and
+5 s while a high-speed host uses 16 streams and a preferred 100 Gbps server. Interface capacity is
+used only for server preference and traffic estimation; it is **not** treated as measured internet
+bandwidth.
+
+## Persistence and snapshots
+
+Each test stores an effective configuration snapshot at start: provider, transport, selection
+strategy, candidate list, chosen server name/host/priority/capacity, port expression, direction,
+durations, warm-up, streams, reporting interval, IP version, interface, connection timeout, retry
+policy, selection deadline and limits. Later settings edits never alter it.
+
+The row also records server id/hostname/resolved IP, download/upload port, requested/effective
+streams, requested/actual durations, port strategy, connection attempts, server fallbacks, selection
+time, bytes transferred, final status and structured error code. Renaming or deleting a registry
+entry does not make history unreadable.
+
+## API
+
+- `GET/PATCH /api/v1/settings` / `/api/v1/settings/speedtest` — global configuration (admin to write).
+- `GET/POST /api/v1/speedtest/servers` — registry list/create.
+- `GET/PATCH/DELETE /api/v1/speedtest/servers/:id` — entry details/update/delete.
+- `PATCH /api/v1/speedtest/servers/:id/enabled` — enable/disable.
+- `POST /api/v1/speedtest/servers/:id/duplicate` — duplicate.
+- `PATCH /api/v1/speedtest/servers/reorder` — priority order.
+- `POST /api/v1/speedtest/servers/restore-builtins` — explicit restore.
+- `POST /api/v1/speedtest/servers/reset` with `{"confirm":"RESET"}` — factory reset.
+- `POST /api/v1/speedtest/servers/:id/probe` — TCP connectivity probe from an agent.
+- `GET /api/v1/speedtest/servers/:id/probes` / `/results` — recent probes/results.
+- `GET/PATCH /api/v1/machines/:id/speedtest-defaults` — per-machine overrides.
+- `POST /api/v1/machines/:id/speedtests/preview` — effective settings, candidates and estimate.
+- `GET/POST /api/v1/machines/:id/speedtests` — history/start.
+- `POST /api/v1/machines/:id/speedtests/:testId/cancel` — cancellation.
+
+Start body accepts legacy `provider`/`port`/`durationSeconds` values as well as the new
+`serverSelection`, `preferredServerId`, `portExpression`, `transport`, `direction`,
+`downloadDurationSeconds`, `uploadDurationSeconds`, `warmupSeconds`, `streams`,
+`reportingIntervalMs`, `ipVersion`, `interfaceName`, `connectionTimeoutMs` and
+`confirmHighBandwidth`.
+
+## Agent compatibility and upgrade
+
+The Go agent is the only runtime for new work. A Go agent that advertises
+`speedtest-fallback` (source version **0.6.0**) receives the candidate/retry payload and performs
+local port and server fallback. Older agents, including `0.5.0` builds, receive the legacy
+single-target payload and still run a test; they just cannot retry another port or server. No
+redeploy is required for settings changes, but the 0.6.0 agent build is required to gain automatic
+fallback.
+
+The agent needs the `iperf3` binary in `PATH`. Missing binaries produce `IPERF3_NOT_INSTALLED` with
+an installation hint.
+
+## Security
+
+- Hostnames are validated; values reach `exec` as separate arguments, never through a shell.
+- Frontends cannot supply arbitrary iperf3 flags; streams, durations, transport, bitrate and IP
+  version are bounded.
+- Loopback, private, link-local, CGNAT, multicast and cloud metadata ranges are blocked for custom
+  and registry targets unless the admin enables trusted private targets. Trusted private CIDRs can
+  further restrict the range.
+- Metadata hostnames (for example `metadata.google.internal`) are always rejected.
+- The backend resolves custom targets before starting, and the agent resolves again at execution
+  time, then connects to the verified address. This defeats DNS rebinding.
+- Cancellation kills the iperf3 process group and interrupts retry delays.
+- Admin actions are audited; no credentials or raw traffic are sent to the backend.
+
+## Storage and migration
+
+Migration `0009` adds `speedtest_servers`, `speedtest_machine_defaults` and the extended
+`speed_tests` columns. Migration `0008` (already deployed) added provider, host, port, duration and
+mode. Existing rows remain readable; missing snapshots are shown as legacy results.

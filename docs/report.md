@@ -3,7 +3,9 @@
 ## Current release status (2026-12-13)
 
 - The supported/default agent runtime is the Go implementation in `apps/agent-go`, version
-  `0.5.0`, published in the signed manifest as `stable` for `amd64` and `arm64`.
+  `0.6.0`, published in the signed manifest as `stable` for `amd64` and `arm64`.
+- The `0.6.0` release adds centralized speedtest settings, the external server registry, and
+  automatic port/server fallback (`speedtest-fallback`).
 - The signed `latestCompatible` release is the Go agent. Historical Bun releases `0.1.0` through
   `0.3.0` remain available in the production release history; `0.3.0` is also retained in the signed
   manifest.
@@ -35,7 +37,7 @@ Verified state at the original hand-off:
   network/filesystem/hardware/Tailscale telemetry, persisted history across queries, and reconnected
   as an auto-approved machine. The 0.3.0 x64/ARM64 artifacts are built and signed; a real agent was
   additionally exercised for remote commands, latency-plan execution and the process collector on a
-  Linux host with hundreds of running processes. The Go agent `0.5.0` is now the signed stable
+  Linux host with hundreds of running processes. The Go agent `0.6.0` is now the signed stable
   release for both architectures; the Bun 0.3.0 entries above remain historical.
 
 ## Architectural decisions

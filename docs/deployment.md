@@ -51,7 +51,7 @@ DATA_DIR=/var/lib/monitoring
 DATABASE_PATH=/var/lib/monitoring/monitoring.sqlite
 BACKUP_DIR=/var/lib/monitoring/backups
 AGENT_ARTIFACTS_DIR=/opt/monitoring/artifacts/agent
-AGENT_LATEST_VERSION=0.5.0
+AGENT_LATEST_VERSION=0.6.0
 STATIC_DIR=/opt/monitoring/apps/web/dist
 BETTER_AUTH_SECRET=<48+ random chars>
 BETTER_AUTH_URL=https://monitoring.vbarbera.com
@@ -105,7 +105,7 @@ available only through `bun run agent:build:legacy`; it is frozen at 0.3.0 and i
 default.
 
 Copy `artifacts/agent/` to `AGENT_ARTIFACTS_DIR` and set `AGENT_SIGNING_PUBLIC_KEY` to the public
-PEM and `AGENT_LATEST_VERSION=0.5.0`. Production release sync rejects unsigned or invalid
+PEM and `AGENT_LATEST_VERSION=0.6.0`. Production release sync rejects unsigned or invalid
 manifests. Keep the private key offline; it is only needed when publishing a release.
 
 ## 3. Restricted SSH provisioning worker (optional)
@@ -256,6 +256,21 @@ Reinstall or rotate credentials on a machine that cannot use SSH:
 3. Confirm the machine returns to **Online** and the old token is marked used.
 
 Existing machine credentials can also be revoked from the machine page (administrators only).
+
+## Speedtest rollout
+
+- Migration `0009` creates the external server registry, per-machine defaults and the extended
+  speedtest history columns. It is applied automatically at startup.
+- The factory registry is seeded once. Deleting a built-in is permanent until **Restore built-ins**
+  or **Reset registry** is used in **Settings → Speedtests**.
+- Global settings, per-machine overrides and the registry live in the database, not in environment
+  variables. They apply to newly requested tests without restarting the server.
+- Automatic port and server fallback requires a Go agent that advertises `speedtest-fallback`
+  (0.6.0). Agents still on `0.5.0` receive the legacy single-target payload and run the test
+  without fallback. The signed `0.6.0` release is published as `stable` for `amd64` and `arm64`;
+  set `AGENT_LATEST_VERSION=0.6.0` (the default in `.env.example`) and update the agents.
+- The factory registry is TCP-only. UDP requires an explicitly configured UDP server and a maximum
+  bitrate; never run recurring public bandwidth tests.
 
 ## Database and files
 

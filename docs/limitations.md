@@ -7,7 +7,7 @@ enabled or presented as complete.
 
 - **The legacy TypeScript agent is frozen.** `apps/agent` remains at 0.3.0 for historical reference
   and for the Bun releases already in the manifest. It is not updated or built by the default release
-  workflow; the Go agent in `apps/agent-go` (`0.5.0`) is the supported runtime for both
+  workflow; the Go agent in `apps/agent-go` (`0.6.0`) is the supported runtime for both
   architectures.
 - **Docker monitoring is optional and not provisioned by default.** The agent can read the Docker
   API over a Unix socket, but a read-only socket mount is not truly read-only. The shipped systemd
@@ -45,9 +45,13 @@ enabled or presented as complete.
   the `iperf3` binary installed. Public providers are shared infrastructure and may rate-limit
   repeated runs, and advertised capacity is not a guarantee. The legacy self-hosted HTTP target
   remains available via `mode=http` but is not exposed in the UI. See
-  [`speedtest.md`](speedtest.md) for targets and caveats.
+  Multiple registry servers, port fallback and server fallback require a Go agent that advertises
+  `speedtest-fallback` (source 0.6.0). Older agents receive a single-target payload. UDP is only
+  available for explicitly configured UDP servers with a bitrate limit; the factory registry is TCP
+  only. Lowest-latency selection uses stored history, not a pre-selection latency sweep across every
+  candidate. See [`speedtest.md`](speedtest.md) for targets and caveats.
 - **The process view is deliberately bounded and Linux-specific.** It requires agent 0.3.0 or newer
-  (the current Go agent is `0.5.0`), shows up to 160 live processes, and persists at most 48
+  (the current Go agent is `0.6.0`), shows up to 160 live processes, and persists at most 48
   processes per machine per minute for the raw-retention window. It is an operational top view, not a complete process audit or per-thread
   breakdown. Processes owned by other users may expose only their `/proc` comm name when the agent
   cannot read the executable link. CPU is top-style (100% = one logical core) and CPU-lazy is a
