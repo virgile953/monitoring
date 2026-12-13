@@ -45,6 +45,8 @@ const definitions = [
     memory: 16 * 1024 ** 3,
     storage: 160 * 1024 ** 3,
     baseCpu: 25,
+    capabilities: ['commands', 'latency', 'speedtest'],
+    offline: false,
   },
   {
     name: 'SIM-OCI-Free',
@@ -56,6 +58,8 @@ const definitions = [
     memory: 24 * 1024 ** 3,
     storage: 200 * 1024 ** 3,
     baseCpu: 12,
+    capabilities: ['commands', 'latency', 'speedtest'],
+    offline: false,
   },
   {
     name: 'SIM-Homelab',
@@ -67,6 +71,8 @@ const definitions = [
     memory: 32 * 1024 ** 3,
     storage: 8 * 1024 ** 4,
     baseCpu: 35,
+    capabilities: ['commands', 'latency', 'speedtest'],
+    offline: false,
   },
   {
     name: 'SIM-Workstation',
@@ -78,6 +84,22 @@ const definitions = [
     memory: 32 * 1024 ** 3,
     storage: 2 * 1024 ** 4,
     baseCpu: 18,
+    // Online but deliberately old: it does not advertise speedtest support.
+    capabilities: ['commands', 'latency'],
+    offline: false,
+  },
+  {
+    name: 'SIM-Offline-Backup',
+    host: 'sim-offline-backup',
+    provider: 'Homelab',
+    category: 'homelab',
+    policy: 'on-demand',
+    cores: 4,
+    memory: 8 * 1024 ** 3,
+    storage: 4 * 1024 ** 4,
+    baseCpu: 0,
+    capabilities: ['commands', 'latency', 'speedtest'],
+    offline: true,
   },
 ] as const
 
@@ -118,9 +140,16 @@ for (const definition of definitions) {
       cpuCores: definition.cores,
       memoryTotalBytes: definition.memory,
       storageTotalBytes: definition.storage,
+      capabilities: [...definition.capabilities],
+      ...(definition.offline ? { status: 'offline' } : {}),
     })
     .where(eq(machines.id, enrolled.machineId))
     .run()
+
+  if (definition.offline) {
+    console.log(`Seeded ${definition.name} (${enrolled.machineId}) as offline`)
+    continue
+  }
 
   const sessionId = randomUUID()
   const points = 24 * 60

@@ -59,6 +59,7 @@ type Runtime struct {
 	latency        latencyState
 	speedtestID    string
 	speedtestStop  context.CancelCauseFunc
+	iperf3Path     string
 }
 
 type runtimeState struct {

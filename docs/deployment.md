@@ -51,7 +51,7 @@ DATA_DIR=/var/lib/monitoring
 DATABASE_PATH=/var/lib/monitoring/monitoring.sqlite
 BACKUP_DIR=/var/lib/monitoring/backups
 AGENT_ARTIFACTS_DIR=/opt/monitoring/artifacts/agent
-AGENT_LATEST_VERSION=0.4.0-go.1
+AGENT_LATEST_VERSION=0.5.0
 STATIC_DIR=/opt/monitoring/apps/web/dist
 BETTER_AUTH_SECRET=<48+ random chars>
 BETTER_AUTH_URL=https://monitoring.vbarbera.com
@@ -105,7 +105,7 @@ available only through `bun run agent:build:legacy`; it is frozen at 0.3.0 and i
 default.
 
 Copy `artifacts/agent/` to `AGENT_ARTIFACTS_DIR` and set `AGENT_SIGNING_PUBLIC_KEY` to the public
-PEM and `AGENT_LATEST_VERSION=0.4.0-go.1`. Production release sync rejects unsigned or invalid
+PEM and `AGENT_LATEST_VERSION=0.5.0`. Production release sync rejects unsigned or invalid
 manifests. Keep the private key offline; it is only needed when publishing a release.
 
 ## 3. Restricted SSH provisioning worker (optional)

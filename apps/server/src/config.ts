@@ -55,6 +55,7 @@ export interface AppConfig {
   speedtestMaxDownloadBytes: number
   speedtestMaxUploadBytes: number
   speedtestLatencyProbes: number
+  speedtestDefaultDurationSeconds: number
   speedtestTimeoutMs: number
   speedtestRetentionDays: number
   backupRetentionDays: number
@@ -187,6 +188,7 @@ export function createConfig(overrides: Partial<AppConfig> = {}): AppConfig {
       64 * 1024 * 1024,
     ),
     speedtestLatencyProbes: clampInt(envInt('SPEEDTEST_LATENCY_PROBES', 6), 3, 10),
+    speedtestDefaultDurationSeconds: clampInt(envInt('SPEEDTEST_DURATION_SECONDS', 10), 3, 30),
     speedtestTimeoutMs: clampInt(envInt('SPEEDTEST_TIMEOUT_MS', 30_000), 10_000, 60_000),
     speedtestRetentionDays: clampInt(envInt('SPEEDTEST_RETENTION_DAYS', 365), 1, 3650),
     backupRetentionDays: envInt('BACKUP_RETENTION_DAYS', 14),
@@ -194,7 +196,7 @@ export function createConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     adminEmail: optionalEnv('ADMIN_EMAIL'),
     adminPassword: optionalEnv('ADMIN_PASSWORD'),
     agentSigningPublicKey: optionalEnv('AGENT_SIGNING_PUBLIC_KEY'),
-    agentLatestVersion: optionalEnv('AGENT_LATEST_VERSION') ?? '0.4.0-go.1',
+    agentLatestVersion: optionalEnv('AGENT_LATEST_VERSION') ?? '0.5.0',
     metrics: envBool('METRICS_ENABLED', false),
   }
 

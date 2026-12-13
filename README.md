@@ -22,8 +22,9 @@ over Tailscale or HTTPS.
   Telegram, SMTP) and synthetic HTTP/TCP/DNS/TLS monitors.
 - Restricted SSH provisioning worker with host-key approval and a separate process.
 - Controlled SSH machine actions with exact allowlists and typed confirmation.
-- Manual per-machine self-hosted speedtests (agent → monitoring server path) with live progress and
-  persisted history; see [`docs/speedtest.md`](docs/speedtest.md).
+- Manual per-machine iperf3 speedtests against external providers (default Scaleway Vitry) with
+  live progress, source-machine selection and persisted history; see
+  [`docs/speedtest.md`](docs/speedtest.md).
 - Signed agent updates, explicit rollback and canary fleet rollouts.
 - Distributed agent-to-agent latency matrix with Tailscale defaults.
 - Local SQLite verified backups, agent releases, audit log, admin/viewer roles and TOTP 2FA.
@@ -36,7 +37,7 @@ The detailed architecture, security boundaries and limitations are in [`docs/`](
 ```text
 apps/server        Hono API, WebSocket hub, dashboard/agent listeners, provisioning worker
 apps/web           React + Vite + TanStack frontend (shadcn/ui)
-apps/agent-go      Go agent: supported/default runtime (`0.4.0-go.1`, stable, signed)
+apps/agent-go      Go agent: supported/default runtime (`0.5.0`, stable, signed)
 apps/agent         Legacy TypeScript agent (frozen, not updated or released by default)
 packages/protocol  Shared Zod protocol and DTO contracts
 packages/database  Drizzle SQLite schema and migrations

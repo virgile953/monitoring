@@ -35,7 +35,7 @@ sudo journalctl -u monitoring-agent -f
   installer, and confirm the new session replaces the old one.
 - **Version update:** a controlled update is initiated per machine, verifies the artifact checksum,
   atomically replaces the binary, restarts and verifies heartbeat/version; failure restores the
-  `.previous` binary. The signed `stable` release is the Go agent `0.4.0-go.1`; the Bun `0.3.0`
+  `.previous` binary. The signed `stable` release is the Go agent `0.5.0`; the Bun `0.3.0`
   entries remain available only as history.
 
 Agent config changes for collector intervals and monitored services can be applied live. CPU/memory
@@ -44,7 +44,7 @@ snapshot interval and heartbeat interval changes require an agent restart (known
 ### Process view
 
 - The machine **Processes** tab requires agent 0.3.0 or newer (the current signed Go release is
-  `0.4.0-go.1`). If it is empty on an older agent, update the agent; the rest of the machine telemetry
+  `0.5.0`). If it is empty on an older agent, update the agent; the rest of the machine telemetry
   remains valid.
 - Verify the agent reports the `processes` collector as available. Linux hides some other users'
   executable links; the UI then shows the `/proc` comm name instead.

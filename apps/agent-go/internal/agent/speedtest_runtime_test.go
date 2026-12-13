@@ -4,8 +4,12 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,6 +22,7 @@ import (
 func validSpeedtestPayload() map[string]any {
 	return map[string]any{
 		"testId":             "12345678-1234-4234-8234-123456789012",
+		"mode":               "http",
 		"latencyUrl":         "http://127.0.0.1:3001/speedtest/latency?test=t&token=a",
 		"downloadUrl":        "http://127.0.0.1:3001/speedtest/download?test=t&token=a",
 		"uploadUrl":          "http://127.0.0.1:3001/speedtest/upload?test=t&token=a",
@@ -29,6 +34,52 @@ func validSpeedtestPayload() map[string]any {
 		"totalTimeoutMs":     float64(30000),
 		"target":             "Monitoring server",
 	}
+}
+
+func validIperf3Payload() map[string]any {
+	return map[string]any{
+		"testId":          "12345678-1234-4234-8234-123456789012",
+		"mode":            "iperf3",
+		"targetHost":      "127.0.0.1",
+		"targetPort":      float64(5200),
+		"durationSeconds": float64(3),
+		"latencyProbes":   float64(3),
+		"totalTimeoutMs":  float64(30000),
+		"target":          "Scaleway – Vitry · ping.online.net:5200",
+	}
+}
+
+func fakeIperf3Binary(t *testing.T, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "iperf3")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+		t.Fatalf("write fake iperf3: %v", err)
+	}
+	return path
+}
+
+func tcpTestPort(t *testing.T) int {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			connection, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			_ = connection.Close()
+		}
+	}()
+	t.Cleanup(func() {
+		_ = listener.Close()
+		<-done
+	})
+	return listener.Addr().(*net.TCPAddr).Port
 }
 
 func TestParseSpeedtestPayload(t *testing.T) {
@@ -62,6 +113,47 @@ func TestParseSpeedtestPayload(t *testing.T) {
 	shortID["testId"] = "short"
 	if _, err := parseSpeedtestPayload(shortID); err == nil {
 		t.Fatal("expected invalid test id")
+	}
+}
+
+func TestParseSpeedtestIperf3Payload(t *testing.T) {
+	parsed, err := parseSpeedtestPayload(validIperf3Payload())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if parsed.Mode != "iperf3" || parsed.TargetHost != "127.0.0.1" || parsed.TargetPort != 5200 {
+		t.Fatalf("unexpected parsed payload: %+v", parsed)
+	}
+
+	invalidHost := validIperf3Payload()
+	invalidHost["targetHost"] = "bad host"
+	if _, err := parseSpeedtestPayload(invalidHost); err == nil {
+		t.Fatal("expected invalid target host")
+	}
+
+	invalidPort := validIperf3Payload()
+	invalidPort["targetPort"] = float64(70000)
+	if _, err := parseSpeedtestPayload(invalidPort); err == nil {
+		t.Fatal("expected invalid target port")
+	}
+
+	shortDuration := validIperf3Payload()
+	shortDuration["durationSeconds"] = float64(2)
+	if _, err := parseSpeedtestPayload(shortDuration); err == nil {
+		t.Fatal("expected invalid duration")
+	}
+
+	invalidMode := validIperf3Payload()
+	invalidMode["mode"] = "ftp"
+	if _, err := parseSpeedtestPayload(invalidMode); err == nil {
+		t.Fatal("expected invalid mode")
+	}
+
+	legacy := validSpeedtestPayload()
+	delete(legacy, "mode")
+	parsedLegacy, err := parseSpeedtestPayload(legacy)
+	if err != nil || parsedLegacy.Mode != "http" {
+		t.Fatalf("legacy payload mode = %q (%v)", parsedLegacy.Mode, err)
 	}
 }
 
@@ -121,6 +213,46 @@ func TestRunSpeedtestCommandCompletesAgainstLocalServer(t *testing.T) {
 	}
 	if elapsed := time.Since(started); elapsed > 8*time.Second {
 		t.Fatalf("speedtest took too long: %s", elapsed)
+	}
+}
+
+func TestRunSpeedtestCommandRunsIperf3(t *testing.T) {
+	port := tcpTestPort(t)
+	runtime := New(config.Config{}, logging.New("error"))
+	runtime.iperf3Path = fakeIperf3Binary(t, `printf '[  5]   0.00-1.00   sec  12.5 MBytes  105 Mbits/sec    0   1.00 MBytes\n'
+printf '[  5]   0.00-3.00   sec  37.5 MBytes  105 Mbits/sec    0   1.00 MBytes\n'
+`)
+	payload := validIperf3Payload()
+	payload["targetPort"] = float64(port)
+	result, err := runtime.runSpeedtestCommand(context.Background(), protocol.AgentCommand{
+		Payload:  payload,
+		Deadline: time.Now().Add(20 * time.Second).UnixMilli(),
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if result["status"] != "complete" || result["mode"] != "iperf3" {
+		t.Fatalf("unexpected result: %#v", result)
+	}
+	if result["downloadMbps"] == nil || result["uploadMbps"] == nil {
+		t.Fatalf("missing metrics: %#v", result)
+	}
+}
+
+func TestRunSpeedtestCommandReportsMissingIperf3(t *testing.T) {
+	runtime := New(config.Config{}, logging.New("error"))
+	runtime.iperf3Path = filepath.Join(t.TempDir(), "missing-iperf3")
+	payload := validIperf3Payload()
+	payload["targetPort"] = float64(tcpTestPort(t))
+	_, err := runtime.runSpeedtestCommand(context.Background(), protocol.AgentCommand{
+		Payload:  payload,
+		Deadline: time.Now().Add(20 * time.Second).UnixMilli(),
+	})
+	if err == nil {
+		t.Fatal("expected missing iperf3 error")
+	}
+	if !strings.Contains(err.Error(), "iperf3") || !strings.Contains(err.Error(), "install") {
+		t.Fatalf("unclear missing iperf3 error: %v", err)
 	}
 }
 

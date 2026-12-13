@@ -1,14 +1,26 @@
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { isIP } from 'node:net'
 import type { AppDatabase } from '@monitoring/database'
 import { machines, speedTests } from '@monitoring/database'
 import type {
   SpeedtestDTO,
+  SpeedtestMode,
   SpeedtestPhase,
   SpeedtestPoint,
   SpeedtestProgressMessage,
+  SpeedtestProviderId,
   SpeedtestStatus,
+  SpeedtestTargetKind,
 } from '@monitoring/protocol'
-import { isSpeedtestActiveStatus, isSpeedtestTerminalPhase } from '@monitoring/protocol'
+import {
+  DEFAULT_SPEEDTEST_PROVIDER_ID,
+  isSpeedtestActiveStatus,
+  isSpeedtestTerminalPhase,
+  SPEEDTEST_DURATION_MAX_SECONDS,
+  SPEEDTEST_DURATION_MIN_SECONDS,
+  speedtestProvider,
+  speedtestTargetLabel,
+} from '@monitoring/protocol'
 import { and, desc, eq, inArray, lt } from 'drizzle-orm'
 import type { AppConfig } from '../config.ts'
 import type { EventBus } from '../events.ts'
@@ -17,6 +29,7 @@ import type { AgentCommandService } from './agent-commands.ts'
 
 const ACTIVE_STATUSES = ['queued', 'running', 'cancel_requested'] as const
 const MAX_POINTS = 600
+const MAX_TARGET_HOST_LENGTH = 253
 
 type TransferKind = 'latency' | 'download' | 'upload'
 
@@ -42,6 +55,27 @@ interface LiveState {
   updatedAt: number
 }
 
+export interface SpeedtestStartOptions {
+  provider?: string
+  host?: string
+  port?: number
+  durationSeconds?: number
+  mode?: string
+}
+
+interface ResolvedTarget {
+  mode: SpeedtestMode
+  provider: SpeedtestProviderId
+  host: string
+  port: number
+  durationSeconds: number
+  targetKind: SpeedtestTargetKind
+  target: string
+  timeoutMs: number
+  /** Present for the legacy self-hosted HTTP transfer mode. */
+  base?: string
+}
+
 export class SpeedtestError extends Error {
   constructor(
     readonly code: string,
@@ -54,12 +88,13 @@ export class SpeedtestError extends Error {
 }
 
 /**
- * Owns manual speedtests: durable result rows, one-time transfer tickets, live
- * progress relayed to dashboards, and the command timeout fallback.
+ * Owns manual speedtests: durable result rows, live progress relayed to
+ * dashboards, external iperf3 target validation, and the legacy self-hosted
+ * HTTP transfer path.
  *
- * The measured path is the agent -> monitoring server path, not the public
- * internet. The transfer endpoints live on the agent ingress listener, so an
- * agent can always reach them with the same network path it already uses.
+ * By default the source machine's Go agent measures the path to an external
+ * iperf3 server (Scaleway Vitry). The monitoring-server HTTP path remains
+ * available only when a caller explicitly asks for `mode: "http"`.
  */
 export class SpeedtestService {
   private readonly tickets = new Map<string, TransferTicket>()
@@ -88,7 +123,7 @@ export class SpeedtestService {
     this.timer = null
   }
 
-  begin(input: { machineId: string; actor: string }): SpeedtestDTO {
+  begin(input: { machineId: string; actor: string } & SpeedtestStartOptions): SpeedtestDTO {
     if (!this.config.speedtestEnabled) {
       throw new SpeedtestError('speedtest_disabled', 'Speedtests are disabled on this server', 503)
     }
@@ -126,41 +161,55 @@ export class SpeedtestService {
       )
     }
 
+    const target = this.resolveTarget(input)
     const id = randomUUID()
-    const token = randomBytes(24).toString('base64url')
-    const expiresAt = now + this.config.speedtestTimeoutMs + 5_000
-    const base = this.transferBase()
-    const baseHost = new URL(base).host
-    const knownHosts = new Set(
-      [this.config.appUrl, this.config.agentPublicUrl]
-        .map((value) => {
-          try {
-            return new URL(value).host
-          } catch {
-            return ''
-          }
-        })
-        .filter(Boolean),
-    )
-    const monitoringServer = knownHosts.has(baseHost)
-    const target = monitoringServer
-      ? 'Monitoring server (agent ↔ server path)'
-      : `Custom transfer endpoint (${baseHost})`
-    const targetKind = monitoringServer ? 'monitoring-server' : 'custom'
-    const at = (kind: string) =>
-      `${base}/speedtest/${kind}?test=${encodeURIComponent(id)}&token=${encodeURIComponent(token)}`
-    const ticket: TransferTicket = {
-      testId: id,
-      machineId: input.machineId,
-      token,
-      expiresAt,
-      remaining: {
-        latency: this.config.speedtestLatencyProbes + 4,
-        download: 2,
-        upload: 2,
-      },
+    const expiresAt = now + target.timeoutMs + 10_000
+    let ticket: TransferTicket | null = null
+    let payload: Record<string, unknown>
+    if (target.mode === 'http') {
+      const base = target.base ?? this.transferBase()
+      const token = randomBytes(24).toString('base64url')
+      const at = (kind: string) =>
+        `${base}/speedtest/${kind}?test=${encodeURIComponent(id)}&token=${encodeURIComponent(token)}`
+      ticket = {
+        testId: id,
+        machineId: input.machineId,
+        token,
+        expiresAt,
+        remaining: {
+          latency: this.config.speedtestLatencyProbes + 4,
+          download: 2,
+          upload: 2,
+        },
+      }
+      this.tickets.set(id, ticket)
+      payload = {
+        testId: id,
+        mode: 'http',
+        latencyUrl: at('latency'),
+        downloadUrl: at('download'),
+        uploadUrl: at('upload'),
+        latencyProbes: this.config.speedtestLatencyProbes,
+        downloadDurationMs: this.config.speedtestDownloadDurationMs,
+        uploadDurationMs: this.config.speedtestUploadDurationMs,
+        maxDownloadBytes: this.config.speedtestMaxDownloadBytes,
+        maxUploadBytes: this.config.speedtestMaxUploadBytes,
+        totalTimeoutMs: target.timeoutMs,
+        target: target.target,
+      }
+    } else {
+      payload = {
+        testId: id,
+        mode: 'iperf3',
+        targetHost: target.host,
+        targetPort: target.port,
+        durationSeconds: target.durationSeconds,
+        latencyProbes: this.config.speedtestLatencyProbes,
+        totalTimeoutMs: target.timeoutMs,
+        target: target.target,
+      }
     }
-    this.tickets.set(id, ticket)
+
     try {
       this.db.transaction((tx) => {
         const conflict = tx
@@ -187,8 +236,13 @@ export class SpeedtestService {
             commandId: id,
             status: 'queued',
             phase: 'queued',
-            target,
-            targetKind,
+            target: target.target,
+            targetKind: target.targetKind,
+            provider: target.provider,
+            targetHost: target.host,
+            targetPort: target.port,
+            durationSeconds: target.durationSeconds,
+            mode: target.mode,
             requestedBy: input.actor,
             createdAt: now,
             expiresAt,
@@ -200,24 +254,12 @@ export class SpeedtestService {
         id,
         machineId: input.machineId,
         kind: 'speedtest_start',
-        payload: {
-          testId: id,
-          latencyUrl: at('latency'),
-          downloadUrl: at('download'),
-          uploadUrl: at('upload'),
-          latencyProbes: this.config.speedtestLatencyProbes,
-          downloadDurationMs: this.config.speedtestDownloadDurationMs,
-          uploadDurationMs: this.config.speedtestUploadDurationMs,
-          maxDownloadBytes: this.config.speedtestMaxDownloadBytes,
-          maxUploadBytes: this.config.speedtestMaxUploadBytes,
-          totalTimeoutMs: this.config.speedtestTimeoutMs,
-          target,
-        },
+        payload,
         expiresAt,
       })
       void this.commands.dispatch()
     } catch (error) {
-      this.tickets.delete(id)
+      if (ticket) this.tickets.delete(id)
       this.db.delete(speedTests).where(eq(speedTests.id, id)).run()
       throw error
     }
@@ -238,7 +280,9 @@ export class SpeedtestService {
     this.logger.info('speedtest.started', {
       testId: id,
       machineId: input.machineId,
-      target,
+      mode: target.mode,
+      provider: target.provider,
+      target: target.target,
       requestedBy: input.actor,
     })
     const dto = this.toDto(row)
@@ -438,6 +482,144 @@ export class SpeedtestService {
     return rows.length
   }
 
+  private resolveTarget(input: SpeedtestStartOptions): ResolvedTarget {
+    const mode = input.mode ?? 'iperf3'
+    if (mode !== 'iperf3' && mode !== 'http') {
+      throw new SpeedtestError('invalid_mode', 'Speedtest mode must be "iperf3" or "http"', 422)
+    }
+    const durationSeconds = input.durationSeconds ?? this.config.speedtestDefaultDurationSeconds
+    if (
+      !Number.isInteger(durationSeconds) ||
+      durationSeconds < SPEEDTEST_DURATION_MIN_SECONDS ||
+      durationSeconds > SPEEDTEST_DURATION_MAX_SECONDS
+    ) {
+      throw new SpeedtestError(
+        'invalid_duration',
+        `Test duration must be a whole number between ${SPEEDTEST_DURATION_MIN_SECONDS} and ${SPEEDTEST_DURATION_MAX_SECONDS} seconds`,
+        422,
+      )
+    }
+    if (mode === 'http') return this.resolveHttpTarget(durationSeconds)
+
+    const providerId = input.provider ?? DEFAULT_SPEEDTEST_PROVIDER_ID
+    if (providerId === 'monitoring-server') {
+      throw new SpeedtestError(
+        'invalid_provider',
+        'The monitoring server is only available with the legacy HTTP mode',
+        422,
+      )
+    }
+    if (providerId === 'custom') {
+      const host = input.host?.trim() ?? ''
+      if (!validHost(host)) {
+        throw new SpeedtestError(
+          'invalid_target',
+          'Custom target requires a valid hostname or IP address',
+          422,
+        )
+      }
+      const port = input.port
+      if (!validPort(port)) {
+        throw new SpeedtestError(
+          'invalid_target',
+          'Custom target requires a TCP port between 1 and 65535',
+          422,
+        )
+      }
+      return {
+        mode,
+        provider: 'custom',
+        host,
+        port,
+        durationSeconds,
+        targetKind: 'custom',
+        target: speedtestTargetLabel('custom', host, port),
+        timeoutMs: this.iperf3Timeout(durationSeconds),
+      }
+    }
+
+    const provider = speedtestProvider(providerId)
+    if (!provider) {
+      throw new SpeedtestError('invalid_provider', 'Unknown speedtest provider', 422)
+    }
+    const port = input.port ?? provider.defaultPort
+    if (
+      !validPort(port) ||
+      port < provider.portMin ||
+      port > provider.portMax ||
+      !Number.isInteger(port)
+    ) {
+      const range =
+        provider.portMin === provider.portMax
+          ? String(provider.portMin)
+          : `${provider.portMin}–${provider.portMax}`
+      throw new SpeedtestError(
+        'invalid_port',
+        `${provider.displayName} supports TCP ports ${range}`,
+        422,
+      )
+    }
+    if (input.host && input.host.trim().toLowerCase() !== provider.host.toLowerCase()) {
+      throw new SpeedtestError(
+        'invalid_target',
+        'Select the custom provider to target a different hostname',
+        422,
+      )
+    }
+    return {
+      mode,
+      provider: provider.id as SpeedtestProviderId,
+      host: provider.host,
+      port,
+      durationSeconds,
+      targetKind: 'external-iperf3',
+      target: speedtestTargetLabel(provider.id, provider.host, port),
+      timeoutMs: this.iperf3Timeout(durationSeconds),
+    }
+  }
+
+  private resolveHttpTarget(durationSeconds: number): ResolvedTarget {
+    const base = this.transferBase()
+    const parsed = new URL(base)
+    const baseHost = parsed.host
+    const knownHosts = new Set(
+      [this.config.appUrl, this.config.agentPublicUrl]
+        .map((value) => {
+          try {
+            return new URL(value).host
+          } catch {
+            return ''
+          }
+        })
+        .filter(Boolean),
+    )
+    const monitoringServer = knownHosts.has(baseHost)
+    const port = parsed.port ? Number(parsed.port) : parsed.protocol === 'https:' ? 443 : 80
+    return {
+      mode: 'http',
+      provider: monitoringServer ? 'monitoring-server' : 'custom',
+      host: parsed.hostname,
+      port,
+      durationSeconds,
+      targetKind: monitoringServer ? 'monitoring-server' : 'custom',
+      target: monitoringServer
+        ? 'Monitoring server (agent ↔ server path)'
+        : `Custom transfer endpoint (${baseHost})`,
+      timeoutMs: this.config.speedtestTimeoutMs,
+      base,
+    }
+  }
+
+  private iperf3Timeout(durationSeconds: number): number {
+    // Two transfer directions plus the worst-case TCP latency probe budget,
+    // bounded for the agent's 180 s maximum.
+    const latencyBudget = this.config.speedtestLatencyProbes * 5_000
+    return Math.min(
+      180_000,
+      Math.max(this.config.speedtestTimeoutMs, 10_000 + durationSeconds * 2_000 + latencyBudget),
+    )
+  }
+
   private onCommandComplete(input: {
     machineId: string
     requestId: string
@@ -492,7 +674,7 @@ export class SpeedtestService {
       return
     }
     const state = this.live.get(input.requestId)
-    const timedOut = /deadline|expired|timeout/i.test(input.error ?? '')
+    const timedOut = /deadline|expired|timeout|timed out/i.test(input.error ?? '')
     this.finalize(row, {
       status: timedOut ? 'timed_out' : row.status === 'cancel_requested' ? 'cancelled' : 'failed',
       phase: timedOut ? 'timed_out' : row.status === 'cancel_requested' ? 'cancelled' : 'failed',
@@ -570,6 +752,11 @@ export class SpeedtestService {
         (isSpeedtestTerminalPhase(row.phase) ? 1 : row.phase === 'queued' ? 0 : 0.01),
       target: row.target,
       targetKind: row.targetKind as SpeedtestDTO['targetKind'],
+      provider: row.provider as SpeedtestDTO['provider'],
+      targetHost: row.targetHost,
+      targetPort: row.targetPort,
+      durationSeconds: row.durationSeconds,
+      mode: row.mode as SpeedtestDTO['mode'],
       requestedBy: row.requestedBy,
       createdAt: row.createdAt,
       startedAt: row.startedAt,
@@ -587,8 +774,12 @@ export class SpeedtestService {
         uploadDurationMs: this.config.speedtestUploadDurationMs,
         maxDownloadBytes: this.config.speedtestMaxDownloadBytes,
         maxUploadBytes: this.config.speedtestMaxUploadBytes,
-        totalTimeoutMs: this.config.speedtestTimeoutMs,
+        totalTimeoutMs:
+          row.mode === 'iperf3'
+            ? this.iperf3Timeout(row.durationSeconds)
+            : this.config.speedtestTimeoutMs,
         latencyProbes: this.config.speedtestLatencyProbes,
+        defaultDurationSeconds: this.config.speedtestDefaultDurationSeconds,
       },
       live: active,
     }
@@ -637,4 +828,20 @@ function tokensMatch(expected: string, provided: string): boolean {
   const left = Buffer.from(expected)
   const right = Buffer.from(provided)
   return left.length === right.length && timingSafeEqual(left, right)
+}
+
+function validPort(port: number | undefined): port is number {
+  return typeof port === 'number' && Number.isInteger(port) && port >= 1 && port <= 65535
+}
+
+function validHost(host: string): boolean {
+  if (!host || host.length > MAX_TARGET_HOST_LENGTH) return false
+  if (host !== host.trim() || /\s/.test(host)) return false
+  if (isIP(host)) return true
+  if (host.startsWith('-') || host.endsWith('.')) return false
+  return host.split('.').every((label) => {
+    if (!label || label.length > 63) return false
+    if (label.startsWith('-') || label.endsWith('-')) return false
+    return /^[a-zA-Z0-9-]+$/.test(label)
+  })
 }

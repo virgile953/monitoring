@@ -1,6 +1,6 @@
-// Package speedtest performs a bounded, self-hosted HTTP speedtest from the
-// agent to the monitoring server. It measures the agent -> server path (not the
-// public internet) using one-time ticket URLs supplied by the server.
+// Package speedtest performs bounded speedtests from the agent: either the
+// self-hosted HTTP transfer path or an external iperf3 server. It measures the
+// path from the machine running the agent, never from the browser.
 package speedtest
 
 import (

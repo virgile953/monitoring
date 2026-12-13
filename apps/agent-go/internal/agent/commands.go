@@ -34,6 +34,10 @@ func (runtime *Runtime) handleCommand(command protocol.AgentCommand) {
 	}()
 
 	timeout := 60 * time.Second
+	if command.Command == "speedtest_start" {
+		// External iperf3 runs two directions and a latency phase.
+		timeout = 180 * time.Second
+	}
 	if remaining := time.Duration(command.Deadline-now) * time.Millisecond; remaining > 0 && remaining < timeout {
 		timeout = remaining
 	}

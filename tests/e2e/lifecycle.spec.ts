@@ -25,7 +25,7 @@ test('Go agent release is shown as stable', async ({ page }) => {
     .getByRole('navigation')
     .getByRole('link', { name: 'Agent versions', exact: true })
     .click()
-  const goRelease = page.locator('[data-slot="card"]').filter({ hasText: '0.4.0-go.1' }).first()
+  const goRelease = page.locator('[data-slot="card"]').filter({ hasText: '0.5.0' }).first()
   await expect(goRelease).toBeVisible()
   await expect(goRelease.getByText('stable')).toBeVisible()
   await expect(page.getByText('experimental')).toHaveCount(0)

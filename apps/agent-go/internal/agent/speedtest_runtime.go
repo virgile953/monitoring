@@ -14,26 +14,32 @@ import (
 )
 
 const (
-	speedtestMinBytes    = 1 << 20
-	speedtestMaxBytes    = 256 << 20
-	speedtestMinDuration = 1000
-	speedtestMaxDuration = 15000
-	speedtestMinTimeout  = 5000
-	speedtestMaxTimeout  = 60000
+	speedtestMinBytes           = 1 << 20
+	speedtestMaxBytes           = 256 << 20
+	speedtestMinDurationMs      = 1000
+	speedtestMaxDurationMs      = 15000
+	speedtestMinDurationSeconds = 3
+	speedtestMaxDurationSeconds = 30
+	speedtestMinTimeout         = 5000
+	speedtestMaxTimeout         = 180000
 )
 
 type speedtestPayload struct {
 	TestID             string `json:"testId"`
+	Mode               string `json:"mode"`
+	Target             string `json:"target"`
+	TargetHost         string `json:"targetHost"`
+	TargetPort         int    `json:"targetPort"`
+	DurationSeconds    int    `json:"durationSeconds"`
+	LatencyProbes      int    `json:"latencyProbes"`
+	TotalTimeoutMs     int64  `json:"totalTimeoutMs"`
 	LatencyURL         string `json:"latencyUrl"`
 	DownloadURL        string `json:"downloadUrl"`
 	UploadURL          string `json:"uploadUrl"`
-	LatencyProbes      int    `json:"latencyProbes"`
 	DownloadDurationMs int64  `json:"downloadDurationMs"`
 	UploadDurationMs   int64  `json:"uploadDurationMs"`
 	MaxDownloadBytes   int64  `json:"maxDownloadBytes"`
 	MaxUploadBytes     int64  `json:"maxUploadBytes"`
-	TotalTimeoutMs     int64  `json:"totalTimeoutMs"`
-	Target             string `json:"target"`
 }
 
 func parseSpeedtestPayload(payload map[string]any) (speedtestPayload, error) {
@@ -50,35 +56,82 @@ func parseSpeedtestPayload(payload map[string]any) (speedtestPayload, error) {
 	if len(parsed.TestID) < 8 || len(parsed.TestID) > 128 {
 		return parsed, fmt.Errorf("invalid speedtest testId")
 	}
-	for name, value := range map[string]string{
-		"latencyUrl":  parsed.LatencyURL,
-		"downloadUrl": parsed.DownloadURL,
-		"uploadUrl":   parsed.UploadURL,
-	} {
-		parsedURL, err := url.Parse(value)
-		if err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") || parsedURL.Host == "" {
-			return parsed, fmt.Errorf("invalid speedtest %s", name)
+	if parsed.Mode == "" {
+		// Older server payloads only carried the self-hosted HTTP URLs.
+		if parsed.TargetHost != "" || parsed.TargetPort != 0 || parsed.DurationSeconds != 0 {
+			parsed.Mode = "iperf3"
+		} else {
+			parsed.Mode = "http"
 		}
+	}
+	switch parsed.Mode {
+	case "iperf3":
+		if err := speedtest.ValidateTarget(parsed.TargetHost, parsed.TargetPort); err != nil {
+			return parsed, fmt.Errorf("invalid speedtest target: %w", err)
+		}
+		if parsed.DurationSeconds < speedtestMinDurationSeconds ||
+			parsed.DurationSeconds > speedtestMaxDurationSeconds {
+			return parsed, fmt.Errorf(
+				"speedtest durationSeconds must be between %d and %d",
+				speedtestMinDurationSeconds,
+				speedtestMaxDurationSeconds,
+			)
+		}
+	case "http":
+		for name, value := range map[string]string{
+			"latencyUrl":  parsed.LatencyURL,
+			"downloadUrl": parsed.DownloadURL,
+			"uploadUrl":   parsed.UploadURL,
+		} {
+			parsedURL, err := url.Parse(value)
+			if err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") || parsedURL.Host == "" {
+				return parsed, fmt.Errorf("invalid speedtest %s", name)
+			}
+		}
+		if parsed.DownloadDurationMs < speedtestMinDurationMs ||
+			parsed.DownloadDurationMs > speedtestMaxDurationMs {
+			return parsed, fmt.Errorf(
+				"speedtest downloadDurationMs must be between %d and %d",
+				speedtestMinDurationMs,
+				speedtestMaxDurationMs,
+			)
+		}
+		if parsed.UploadDurationMs < speedtestMinDurationMs ||
+			parsed.UploadDurationMs > speedtestMaxDurationMs {
+			return parsed, fmt.Errorf(
+				"speedtest uploadDurationMs must be between %d and %d",
+				speedtestMinDurationMs,
+				speedtestMaxDurationMs,
+			)
+		}
+		if parsed.MaxDownloadBytes < speedtestMinBytes || parsed.MaxDownloadBytes > speedtestMaxBytes {
+			return parsed, fmt.Errorf(
+				"speedtest maxDownloadBytes must be between %d and %d",
+				speedtestMinBytes,
+				speedtestMaxBytes,
+			)
+		}
+		if parsed.MaxUploadBytes < speedtestMinBytes || parsed.MaxUploadBytes > speedtestMaxBytes {
+			return parsed, fmt.Errorf(
+				"speedtest maxUploadBytes must be between %d and %d",
+				speedtestMinBytes,
+				speedtestMaxBytes,
+			)
+		}
+	default:
+		return parsed, fmt.Errorf("speedtest mode must be iperf3 or http")
 	}
 	if parsed.LatencyProbes < 3 || parsed.LatencyProbes > 10 {
 		return parsed, fmt.Errorf("speedtest latencyProbes must be between 3 and 10")
 	}
-	if parsed.DownloadDurationMs < speedtestMinDuration || parsed.DownloadDurationMs > speedtestMaxDuration {
-		return parsed, fmt.Errorf("speedtest downloadDurationMs must be between %d and %d", speedtestMinDuration, speedtestMaxDuration)
-	}
-	if parsed.UploadDurationMs < speedtestMinDuration || parsed.UploadDurationMs > speedtestMaxDuration {
-		return parsed, fmt.Errorf("speedtest uploadDurationMs must be between %d and %d", speedtestMinDuration, speedtestMaxDuration)
-	}
-	if parsed.MaxDownloadBytes < speedtestMinBytes || parsed.MaxDownloadBytes > speedtestMaxBytes {
-		return parsed, fmt.Errorf("speedtest maxDownloadBytes must be between %d and %d", speedtestMinBytes, speedtestMaxBytes)
-	}
-	if parsed.MaxUploadBytes < speedtestMinBytes || parsed.MaxUploadBytes > speedtestMaxBytes {
-		return parsed, fmt.Errorf("speedtest maxUploadBytes must be between %d and %d", speedtestMinBytes, speedtestMaxBytes)
-	}
 	if parsed.TotalTimeoutMs < speedtestMinTimeout || parsed.TotalTimeoutMs > speedtestMaxTimeout {
-		return parsed, fmt.Errorf("speedtest totalTimeoutMs must be between %d and %d", speedtestMinTimeout, speedtestMaxTimeout)
+		return parsed, fmt.Errorf(
+			"speedtest totalTimeoutMs must be between %d and %d",
+			speedtestMinTimeout,
+			speedtestMaxTimeout,
+		)
 	}
-	if len(parsed.Target) > 255 {
+	if len(parsed.Target) > 320 {
 		return parsed, fmt.Errorf("speedtest target is too long")
 	}
 	return parsed, nil
@@ -119,18 +172,6 @@ func (runtime *Runtime) runSpeedtestCommand(ctx context.Context, command protoco
 		runtime.speedtestMu.Unlock()
 	}()
 
-	options := speedtest.Options{
-		LatencyURL:       payload.LatencyURL,
-		DownloadURL:      payload.DownloadURL,
-		UploadURL:        payload.UploadURL,
-		LatencyProbes:    payload.LatencyProbes,
-		DownloadDuration: time.Duration(payload.DownloadDurationMs) * time.Millisecond,
-		UploadDuration:   time.Duration(payload.UploadDurationMs) * time.Millisecond,
-		MaxDownloadBytes: payload.MaxDownloadBytes,
-		MaxUploadBytes:   payload.MaxUploadBytes,
-		InsecureTLS:      runtime.cfg.Load().AllowInsecureTLS,
-	}
-
 	emit := func(event speedtest.Event) {
 		progress := event.Progress
 		if progress < 0 {
@@ -158,7 +199,28 @@ func (runtime *Runtime) runSpeedtestCommand(ctx context.Context, command protoco
 		})
 	}
 
-	result := speedtest.Run(timeoutCtx, options, emit)
+	var result speedtest.Result
+	if payload.Mode == "iperf3" {
+		result = speedtest.RunIperf3(timeoutCtx, speedtest.Iperf3Options{
+			Host:          payload.TargetHost,
+			Port:          payload.TargetPort,
+			Duration:      time.Duration(payload.DurationSeconds) * time.Second,
+			LatencyProbes: payload.LatencyProbes,
+			Binary:        runtime.iperf3Path,
+		}, emit)
+	} else {
+		result = speedtest.Run(timeoutCtx, speedtest.Options{
+			LatencyURL:       payload.LatencyURL,
+			DownloadURL:      payload.DownloadURL,
+			UploadURL:        payload.UploadURL,
+			LatencyProbes:    payload.LatencyProbes,
+			DownloadDuration: time.Duration(payload.DownloadDurationMs) * time.Millisecond,
+			UploadDuration:   time.Duration(payload.UploadDurationMs) * time.Millisecond,
+			MaxDownloadBytes: payload.MaxDownloadBytes,
+			MaxUploadBytes:   payload.MaxUploadBytes,
+			InsecureTLS:      runtime.cfg.Load().AllowInsecureTLS,
+		}, emit)
+	}
 	var errorPointer *string
 	if result.Error != "" {
 		value := shared.TruncateBytes(result.Error, 500)
@@ -184,15 +246,19 @@ func (runtime *Runtime) runSpeedtestCommand(ctx context.Context, command protoco
 	runtime.sendRaw(terminal)
 
 	summary := map[string]any{
-		"testId":       payload.TestID,
-		"status":       result.Status,
-		"latencyMs":    result.LatencyMs,
-		"jitterMs":     result.JitterMs,
-		"downloadMbps": result.DownloadMbps,
-		"uploadMbps":   result.UploadMbps,
-		"bytes":        result.Bytes,
-		"elapsedMs":    result.Elapsed.Milliseconds(),
-		"target":       payload.Target,
+		"testId":          payload.TestID,
+		"mode":            payload.Mode,
+		"status":          result.Status,
+		"latencyMs":       result.LatencyMs,
+		"jitterMs":        result.JitterMs,
+		"downloadMbps":    result.DownloadMbps,
+		"uploadMbps":      result.UploadMbps,
+		"bytes":           result.Bytes,
+		"elapsedMs":       result.Elapsed.Milliseconds(),
+		"target":          payload.Target,
+		"targetHost":      payload.TargetHost,
+		"targetPort":      payload.TargetPort,
+		"durationSeconds": payload.DurationSeconds,
 	}
 	if result.Status != speedtest.StatusComplete {
 		message := result.Error

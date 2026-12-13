@@ -6,7 +6,7 @@ so it works with the existing server and fleet tooling. The TypeScript implement
 `apps/agent` is legacy, frozen at `0.3.0`, and is no longer updated or built by the default release
 workflow.
 
-Current Go-agent version: **0.4.0-go.1**, published in the signed manifest as `stable` for
+Current Go-agent version: **0.5.0**, published in the signed manifest as `stable` for
 `linux/amd64` and `linux/arm64`.
 
 ## Requirements and layout
@@ -15,6 +15,8 @@ Current Go-agent version: **0.4.0-go.1**, published in the signed manifest as `s
 - No CGO, Node, Bun or shared workspace build is required.
 - The implementation only targets `linux/amd64` and `linux/arm64`.
 - The only external Go module is `github.com/gorilla/websocket`; it is pinned in `go.sum`.
+- External speedtests require the `iperf3` binary (`apt install iperf3`) on the monitored host.
+  The agent resolves it from `PATH` and reports a clear error when it is missing.
 
 ```text
 cmd/monitoring-agent     entrypoint, signals, enrollment startup
@@ -36,14 +38,14 @@ Local development binaries:
 cd apps/agent-go
 make build
 # or
-VERSION=0.4.0-go.1 ./scripts/build.sh
+VERSION=0.5.0 ./scripts/build.sh
 ```
 
 The build uses `CGO_ENABLED=0`, `GOOS=linux`, `-trimpath`, and writes:
 
 ```text
-dist/monitoring-agent-go-0.4.0-go.1-linux-amd64
-dist/monitoring-agent-go-0.4.0-go.1-linux-arm64
+dist/monitoring-agent-go-0.5.0-linux-amd64
+dist/monitoring-agent-go-0.5.0-linux-arm64
 dist/SHA256SUMS
 ```
 
@@ -235,28 +237,30 @@ killed), not a statfs call from the agent.
 
 ## Commands
 
-| Command              | Result                                                                                                                 |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `refresh_inventory`  | Recollect hardware + system inventory, send `inventory`.                                                               |
-| `refresh_collectors` | Send `collector_status`; result contains collector count.                                                              |
-| `refresh_services`   | Recollect systemd units, send `services`.                                                                              |
-| `refresh_containers` | Recollect Docker containers, send `containers`; reports `dockerEnabled`.                                               |
-| `refresh_updates`    | Recollect apt status, optionally send `updates`.                                                                       |
-| `latency_refresh`    | Force up to 16 due latency targets; result contains target count.                                                      |
-| `speedtest_start`    | Run a bounded HTTP latency/download/upload test against ticket URLs; emits `speedtest_progress` and a terminal result. |
-| `speedtest_cancel`   | Cancel the matching active speedtest by `testId`.                                                                      |
+| Command              | Result                                                                                                                          |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `refresh_inventory`  | Recollect hardware + system inventory, send `inventory`.                                                                        |
+| `refresh_collectors` | Send `collector_status`; result contains collector count.                                                                       |
+| `refresh_services`   | Recollect systemd units, send `services`.                                                                                       |
+| `refresh_containers` | Recollect Docker containers, send `containers`; reports `dockerEnabled`.                                                        |
+| `refresh_updates`    | Recollect apt status, optionally send `updates`.                                                                                |
+| `latency_refresh`    | Force up to 16 due latency targets; result contains target count.                                                               |
+| `speedtest_start`    | Run TCP latency plus external iperf3 download/upload (or legacy HTTP phases); emits `speedtest_progress` and a terminal result. |
+| `speedtest_cancel`   | Cancel the matching active speedtest by `testId`.                                                                               |
 
 At most four commands run concurrently; duplicate request ids are ignored while in flight; expired
 deadlines get an explicit failed `command_result`. Command work is asynchronous and bounded by the
-server deadline (capped at 60 s), so the WebSocket reader stays responsive.
+server deadline (capped at 60 s, or 180 s for speedtests), so the WebSocket reader stays responsive.
 
 Speedtest work runs on its own goroutine and its own context, so it never blocks heartbeat, collector
-or other command loops. It validates that every target is an absolute `http(s)` URL, clamps probes to
-3–10, phases to 1–15 s and byte caps to 1–256 MiB, and enforces a 5–60 s total timeout. The agent
-also refuses to run two speedtests at once. Progress is emitted at roughly 5 Hz. The agent advertises
-the `speedtest` capability only in builds that contain this code; older binaries do not and the
-server rejects starts for them. See [`docs/speedtest.md`](../../docs/speedtest.md) for the target
-choice and caveats.
+or other command loops. The default mode validates an external iperf3 host/port, runs TCP
+connection-establishment probes, then `iperf3 -R` download and upload at `-i 1`, streaming one
+progress event per interval line. It enforces a 5–180 s total timeout, kills the whole iperf3
+process group on cancellation or timeout, and retries once without `--forceflush` for old iperf3
+builds. The legacy `http` mode still accepts absolute `http(s)` ticket URLs and the previous byte
+caps. The agent refuses to run two speedtests at once and advertises the `speedtest` capability only
+in builds that contain this code. See [`docs/speedtest.md`](../../docs/speedtest.md) for targets,
+provider ports and caveats.
 
 ## Latency parity
 
@@ -276,7 +280,7 @@ Unsupported tools/methods produce an explicit error with null RTT where no measu
 
 ## Remaining differences and limitations
 
-- **Release identity:** the Go agent reports `0.4.0-go.1` and is published in the signed manifest as
+- **Release identity:** the Go agent reports `0.5.0` and is published in the signed manifest as
   `stable`; `latestCompatible` selects it over the historical Bun `0.3.0` release. The legacy
   TypeScript source remains at 0.3.0 for history and is not updated.
 - **Disk field mapping correction:** the legacy Bun collector reads `reads completed` as sectors

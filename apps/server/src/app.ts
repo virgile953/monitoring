@@ -19,7 +19,13 @@ import {
   telemetrySnapshots,
 } from '@monitoring/database'
 import type { AppSettingsDTO } from '@monitoring/protocol'
-import { type EnrollmentRequest, EnrollmentRequestSchema } from '@monitoring/protocol'
+import {
+  type EnrollmentRequest,
+  EnrollmentRequestSchema,
+  SPEEDTEST_DURATION_MAX_SECONDS,
+  SPEEDTEST_DURATION_MIN_SECONDS,
+  SPEEDTEST_SELECTABLE_PROVIDER_IDS,
+} from '@monitoring/protocol'
 import {
   AVAILABILITY_POLICIES,
   MACHINE_CATEGORIES,
@@ -82,6 +88,21 @@ function normalizedArch(input: string | null): 'amd64' | 'arm64' {
 function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`
 }
+
+const speedtestStartSchema = z
+  .object({
+    provider: z.enum(SPEEDTEST_SELECTABLE_PROVIDER_IDS).optional(),
+    host: z.string().trim().min(1).max(253).optional(),
+    port: z.number().int().min(1).max(65535).optional(),
+    durationSeconds: z
+      .number()
+      .int()
+      .min(SPEEDTEST_DURATION_MIN_SECONDS)
+      .max(SPEEDTEST_DURATION_MAX_SECONDS)
+      .optional(),
+    mode: z.enum(['iperf3', 'http']).optional(),
+  })
+  .strict()
 
 export function createApp(input: {
   config: AppConfig
@@ -1383,7 +1404,7 @@ export function createApp(input: {
   app.post('/api/v1/machines/:id/speedtests', requireAdmin(), async (c) => {
     const id = c.req.param('id')
     const actor = actorOf(c)
-    parseBody(z.object({}).strict(), await c.req.json().catch(() => ({})))
+    const body = parseBody(speedtestStartSchema, await c.req.json().catch(() => ({})))
     const actorLimit = speedtestLimiter.check(`speedtest:actor:${actor}`, {
       limit: 6,
       windowMs: 60_000,
@@ -1400,12 +1421,21 @@ export function createApp(input: {
       c.header('retry-after', String(machineLimit.retryAfterSeconds))
       throw new ApiError(429, 'rate_limited', 'Too many speedtests for this machine')
     }
-    const test = services.speedtests.begin({ machineId: id, actor })
+    const test = services.speedtests.begin({ machineId: id, actor, ...body })
     services.audit.log(
       { type: 'user', id: actor, ip: c.get('clientIp') },
       'speedtest.start',
       { type: 'machine', id },
-      { testId: test.id, target: test.target, targetKind: test.targetKind },
+      {
+        testId: test.id,
+        target: test.target,
+        targetKind: test.targetKind,
+        provider: test.provider,
+        targetHost: test.targetHost,
+        targetPort: test.targetPort,
+        durationSeconds: test.durationSeconds,
+        mode: test.mode,
+      },
     )
     return c.json(test, 202)
   })

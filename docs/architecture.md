@@ -4,10 +4,10 @@
 
 Two listeners run from one Bun process:
 
-| Listener      |          Default | Purpose                                                                        |
-| ------------- | ---------------: | ------------------------------------------------------------------------------ |
-| Application   | `127.0.0.1:3000` | React frontend, `/api/v1`, Better Auth, `/ws/dashboard`                        |
-| Agent ingress | `127.0.0.1:3001` | authenticated enrollment proxy, `/ws/agent`, one-time `/speedtest/*` transfers |
+| Listener      |          Default | Purpose                                                                               |
+| ------------- | ---------------: | ------------------------------------------------------------------------------------- |
+| Application   | `127.0.0.1:3000` | React frontend, `/api/v1`, Better Auth, `/ws/dashboard`                               |
+| Agent ingress | `127.0.0.1:3001` | authenticated enrollment proxy, `/ws/agent`, legacy one-time `/speedtest/*` transfers |
 
 The dashboard listener never accepts agent sockets and the agent listener serves no dashboard
 assets. A reverse proxy maps them to separate hostnames; Tailscale ACLs can restrict agent ingress
@@ -23,7 +23,7 @@ telemetry path.
 `apps/agent-go` is the supported agent runtime. It is a protocol-compatible Go implementation of the
 original TypeScript agent, is built as a static Linux binary for `amd64` and `arm64`, speaks protocol
 v1, and reads the same `agent.json` format. The signed release manifest marks the Go agent
-(`0.4.0-go.1`) `stable`; `latestCompatible` therefore selects it for both architectures.
+(`0.5.0`) `stable`; `latestCompatible` therefore selects it for both architectures.
 
 Collectors run in independent goroutines with hard deadlines, and filesystem collection filters
 `/proc/self/mounts` before statfs, skipping NFS/CIFS/SMB/FUSE-remote mounts. This keeps heartbeat and

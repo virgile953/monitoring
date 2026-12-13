@@ -96,7 +96,7 @@ func TestSingleTelemetryShape(t *testing.T) {
 
 func TestAnnouncementShape(t *testing.T) {
 	message := Announcement{
-		Type: "announce", Seq: 1, ProtocolVersion: 1, AgentVersion: "0.4.0-go.1",
+		Type: "announce", Seq: 1, ProtocolVersion: 1, AgentVersion: "0.5.0",
 		MachineID: "machine-123", BootID: "boot", SessionID: "session-123",
 		Hostname: "host", StartedAt: 1,
 		OS:              AnnouncementOS{Distribution: "Debian", Arch: "x86_64"},
