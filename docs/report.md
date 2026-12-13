@@ -13,9 +13,11 @@
   the default `bun run agent:build` workflow.
 - Sensitive dashboard operations require a session younger than 24 hours (previously 15 minutes).
 
-Current verification (2026-12-13): Biome lint and all workspace typechecks pass, `bun run test`
-passes 57 unit/integration tests, `bun run test:e2e` passes 17 Playwright tests, `bun run build`
-passes, and the Go agent's `go vet`/`go test ./...` pass.
+Verification for the `0.6.0` release (2026-12-13): Biome lint (229 files), all eight workspace
+typechecks, `bun run test` (78 tests, 999 assertions), `bun run test:e2e` (20 Playwright tests) and
+`bun run build` pass; the Go agent's `go vet` and `go test ./...` pass. Migration `0009` and the
+11-server factory registry are applied on `oracle-amd-2`, and all seven online machines report the
+signed `0.6.0` agent with the `speedtest-fallback` capability.
 
 ## Summary
 
