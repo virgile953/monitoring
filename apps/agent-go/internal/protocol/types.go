@@ -509,6 +509,25 @@ type LatencyReportMessage struct {
 	Measurements []LatencyMeasurement `json:"measurements"`
 }
 
+// SpeedtestProgressMessage mirrors SpeedtestProgressMessageSchema.
+type SpeedtestProgressMessage struct {
+	Type         string   `json:"type"`
+	BootID       string   `json:"bootId"`
+	SessionID    string   `json:"sessionId"`
+	TestID       string   `json:"testId"`
+	ObservedAt   int64    `json:"observedAt"`
+	Phase        string   `json:"phase"`
+	Progress     float64  `json:"progress"`
+	CurrentMbps  *float64 `json:"currentMbps"`
+	LatencyMs    *float64 `json:"latencyMs"`
+	JitterMs     *float64 `json:"jitterMs"`
+	DownloadMbps *float64 `json:"downloadMbps"`
+	UploadMbps   *float64 `json:"uploadMbps"`
+	Bytes        int64    `json:"bytes"`
+	ElapsedMs    int64    `json:"elapsedMs"`
+	Error        *string  `json:"error"`
+}
+
 // AgentCommand is a server command.
 type AgentCommand struct {
 	Type      string         `json:"type"`

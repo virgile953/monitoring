@@ -79,6 +79,7 @@ export const queryKeys = {
   processHistory: (id: string, pid: number, startedAt: number) =>
     ['machine', id, 'processes', pid, startedAt] as const,
   networkUsage: (id: string, range: string) => ['machine', id, 'network-usage', range] as const,
+  speedtests: (id: string) => ['machine', id, 'speedtests'] as const,
   interfaces: (id: string) => ['machine', id, 'interfaces'] as const,
   incidents: (status?: string) => ['incidents', status ?? 'all'] as const,
   incident: (id: string) => ['incident', id] as const,

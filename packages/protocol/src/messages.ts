@@ -5,6 +5,7 @@ import {
   ServerCommandSchema,
   ServerLatencyPlanSchema,
 } from './latency.ts'
+import { SpeedtestProgressMessageSchema } from './speedtest.ts'
 import {
   AnnouncementSchema,
   CollectorStateSchema,
@@ -150,6 +151,7 @@ export const AgentMessageSchema = z.discriminatedUnion('type', [
   ProcessesMessageSchema,
   AgentCommandResultMessageSchema,
   LatencyReportMessageSchema,
+  SpeedtestProgressMessageSchema,
 ])
 export type AgentMessage = z.infer<typeof AgentMessageSchema>
 

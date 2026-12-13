@@ -1,6 +1,11 @@
 import type { Database } from 'bun:sqlite'
 import type { AppDatabase } from '@monitoring/database'
-import { availabilityEvents, monitorChecks, telemetryRollups } from '@monitoring/database'
+import {
+  availabilityEvents,
+  monitorChecks,
+  speedTests,
+  telemetryRollups,
+} from '@monitoring/database'
 import type { Resolution } from '@monitoring/shared'
 import { HOUR } from '@monitoring/shared'
 import { and, eq, lt, sql } from 'drizzle-orm'
@@ -20,6 +25,7 @@ export interface RetentionReport {
   checksDeleted: number
   tokensDeleted: number
   auditDeleted: number
+  speedtestsDeleted: number
 }
 
 export class RetentionService {
@@ -57,6 +63,7 @@ export class RetentionService {
         checksDeleted: 0,
         tokensDeleted: 0,
         auditDeleted: 0,
+        speedtestsDeleted: 0,
       }
     }
     this.running = true
@@ -69,6 +76,7 @@ export class RetentionService {
         checksDeleted: 0,
         tokensDeleted: 0,
         auditDeleted: 0,
+        speedtestsDeleted: 0,
       }
 
       const rawCutoff = now - config.rawRetentionHours * HOUR
@@ -105,6 +113,10 @@ export class RetentionService {
       )
       report.tokensDeleted = this.enrollment.pruneExpiredTokens()
       report.auditDeleted = this.audit.prune(365)
+      const speedtestCutoff = now - config.speedtestRetentionDays * 86_400_000
+      report.speedtestsDeleted = changesOf(
+        this.db.delete(speedTests).where(lt(speedTests.createdAt, speedtestCutoff)).run(),
+      )
 
       try {
         this.sqlite.exec('PRAGMA incremental_vacuum')

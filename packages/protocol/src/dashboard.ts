@@ -6,6 +6,7 @@ import type {
   MachineSummary,
   ProvisioningJobDTO,
 } from './dto.ts'
+import type { SpeedtestDTO } from './speedtest.ts'
 import type { TelemetrySnapshot } from './telemetry.ts'
 
 export interface DashboardHello {
@@ -57,6 +58,11 @@ export interface DashboardLatencyUpdate {
   cell: LatencyCellDTO
 }
 
+export interface DashboardSpeedtestUpdate {
+  type: 'speedtest.updated'
+  test: SpeedtestDTO
+}
+
 export interface DashboardPong {
   type: 'pong'
   serverTime: number
@@ -76,6 +82,7 @@ export type ServerToDashboardMessage =
   | DashboardIncidentUpdate
   | DashboardProvisioningUpdate
   | DashboardLatencyUpdate
+  | DashboardSpeedtestUpdate
   | DashboardEvent
   | DashboardPong
   | DashboardError

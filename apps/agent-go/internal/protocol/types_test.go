@@ -200,6 +200,25 @@ func TestParseServerMessages(t *testing.T) {
 				}
 			},
 		},
+		{
+			name:  "speedtest start",
+			input: `{"type":"command","requestId":"request-123","command":"speedtest_start","payload":{"testId":"test-1234"},"deadline":9999999999999}`,
+			check: func(t *testing.T, value any) {
+				command := value.(*AgentCommand)
+				if command.Command != "speedtest_start" || command.Payload["testId"] != "test-1234" {
+					t.Fatal("speedtest command mismatch")
+				}
+			},
+		},
+		{
+			name:  "speedtest cancel",
+			input: `{"type":"command","requestId":"request-123","command":"speedtest_cancel","payload":{"testId":"test-1234"},"deadline":9999999999999}`,
+			check: func(t *testing.T, value any) {
+				if value.(*AgentCommand).Command != "speedtest_cancel" {
+					t.Fatal("speedtest cancel mismatch")
+				}
+			},
+		},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {

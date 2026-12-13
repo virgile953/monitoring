@@ -93,6 +93,7 @@ export function createApp(input: {
   const app = new Hono<AppEnv>()
   const enrollmentLimiter = new RateLimiter()
   const downloadLimiter = new RateLimiter()
+  const speedtestLimiter = new RateLimiter()
 
   const enrichedMachineDetail = (id: string) => {
     const row = services.machines.requireRow(id)
@@ -1371,6 +1372,58 @@ export function createApp(input: {
   })
 
   // -----------------------------------------------------------------------
+  // Manual speedtests (agent -> monitoring server transfer path)
+  // -----------------------------------------------------------------------
+
+  app.get('/api/v1/machines/:id/speedtests', (c) => {
+    const requested = Number(c.req.query('limit') ?? 20)
+    return c.json(services.speedtests.recent(c.req.param('id'), requested))
+  })
+
+  app.post('/api/v1/machines/:id/speedtests', requireAdmin(), async (c) => {
+    const id = c.req.param('id')
+    const actor = actorOf(c)
+    parseBody(z.object({}).strict(), await c.req.json().catch(() => ({})))
+    const actorLimit = speedtestLimiter.check(`speedtest:actor:${actor}`, {
+      limit: 6,
+      windowMs: 60_000,
+    })
+    if (!actorLimit.allowed) {
+      c.header('retry-after', String(actorLimit.retryAfterSeconds))
+      throw new ApiError(429, 'rate_limited', 'Too many speedtest requests; try again shortly')
+    }
+    const machineLimit = speedtestLimiter.check(`speedtest:machine:${id}`, {
+      limit: 3,
+      windowMs: 60_000,
+    })
+    if (!machineLimit.allowed) {
+      c.header('retry-after', String(machineLimit.retryAfterSeconds))
+      throw new ApiError(429, 'rate_limited', 'Too many speedtests for this machine')
+    }
+    const test = services.speedtests.begin({ machineId: id, actor })
+    services.audit.log(
+      { type: 'user', id: actor, ip: c.get('clientIp') },
+      'speedtest.start',
+      { type: 'machine', id },
+      { testId: test.id, target: test.target, targetKind: test.targetKind },
+    )
+    return c.json(test, 202)
+  })
+
+  app.post('/api/v1/machines/:id/speedtests/:testId/cancel', requireAdmin(), async (c) => {
+    const id = c.req.param('id')
+    const actor = actorOf(c)
+    const test = services.speedtests.cancel(id, c.req.param('testId'), actor)
+    services.audit.log(
+      { type: 'user', id: actor, ip: c.get('clientIp') },
+      'speedtest.cancel',
+      { type: 'machine', id },
+      { testId: test.id },
+    )
+    return c.json(test)
+  })
+
+  // -----------------------------------------------------------------------
   // Settings, retention, backups, audit
   // -----------------------------------------------------------------------
 
@@ -1526,6 +1579,7 @@ export function createApp(input: {
       (error.name === 'ProvisioningError' ||
         error.name === 'OperationsError' ||
         error.name === 'LatencyError' ||
+        error.name === 'SpeedtestError' ||
         error.name === 'RolloutError')
     ) {
       const known = error as Error & { code: string; status: number }

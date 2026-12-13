@@ -48,6 +48,15 @@ export interface AppConfig {
   latencyFiveMinuteRetentionDays: number
   latencyHourlyRetentionDays: number
   latencyDailyRetentionDays: number
+  speedtestEnabled: boolean
+  speedtestBaseUrl: string
+  speedtestDownloadDurationMs: number
+  speedtestUploadDurationMs: number
+  speedtestMaxDownloadBytes: number
+  speedtestMaxUploadBytes: number
+  speedtestLatencyProbes: number
+  speedtestTimeoutMs: number
+  speedtestRetentionDays: number
   backupRetentionDays: number
   backupScheduleHours: number
   adminEmail?: string
@@ -59,6 +68,17 @@ export interface AppConfig {
 
 function repoRoot(): string {
   return path.resolve(import.meta.dir, '..', '..', '..')
+}
+
+function clampInt(value: number, minimum: number, maximum: number): number {
+  return Math.max(minimum, Math.min(Math.trunc(value), maximum))
+}
+
+function toHttpBase(value: string): string {
+  return value
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/^ws(s?):\/\//, 'http$1://')
 }
 
 export function createConfig(overrides: Partial<AppConfig> = {}): AppConfig {
@@ -142,6 +162,33 @@ export function createConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     latencyFiveMinuteRetentionDays: Math.max(1, envInt('LATENCY_5M_RETENTION_DAYS', 30)),
     latencyHourlyRetentionDays: Math.max(1, envInt('LATENCY_HOURLY_RETENTION_DAYS', 90)),
     latencyDailyRetentionDays: Math.max(1, envInt('LATENCY_DAILY_RETENTION_DAYS', 365)),
+    speedtestEnabled: envBool('SPEEDTEST_ENABLED', true),
+    speedtestBaseUrl: toHttpBase(
+      optionalEnv('SPEEDTEST_BASE_URL') ?? optionalEnv('AGENT_PUBLIC_URL') ?? defaultAgentUrl,
+    ),
+    speedtestDownloadDurationMs: clampInt(
+      envInt('SPEEDTEST_DOWNLOAD_DURATION_MS', 6_000),
+      2_000,
+      12_000,
+    ),
+    speedtestUploadDurationMs: clampInt(
+      envInt('SPEEDTEST_UPLOAD_DURATION_MS', 5_000),
+      2_000,
+      12_000,
+    ),
+    speedtestMaxDownloadBytes: clampInt(
+      envInt('SPEEDTEST_MAX_DOWNLOAD_BYTES', 64 * 1024 * 1024),
+      1024 * 1024,
+      256 * 1024 * 1024,
+    ),
+    speedtestMaxUploadBytes: clampInt(
+      envInt('SPEEDTEST_MAX_UPLOAD_BYTES', 8 * 1024 * 1024),
+      1024 * 1024,
+      64 * 1024 * 1024,
+    ),
+    speedtestLatencyProbes: clampInt(envInt('SPEEDTEST_LATENCY_PROBES', 6), 3, 10),
+    speedtestTimeoutMs: clampInt(envInt('SPEEDTEST_TIMEOUT_MS', 30_000), 10_000, 60_000),
+    speedtestRetentionDays: clampInt(envInt('SPEEDTEST_RETENTION_DAYS', 365), 1, 3650),
     backupRetentionDays: envInt('BACKUP_RETENTION_DAYS', 14),
     backupScheduleHours: envInt('BACKUP_SCHEDULE_HOURS', 24),
     adminEmail: optionalEnv('ADMIN_EMAIL'),

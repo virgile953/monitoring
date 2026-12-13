@@ -1,4 +1,4 @@
-import type { ServerToDashboardMessage } from '@monitoring/protocol'
+import type { ServerToDashboardMessage, SpeedtestDTO } from '@monitoring/protocol'
 import { useQueryClient } from '@tanstack/react-query'
 import {
   createContext,
@@ -18,6 +18,8 @@ export type ConnectionStatus = 'connecting' | 'connected' | 'disconnected'
 const EMPTY: LivePoint[] = []
 const buffers = new Map<string, LivePoint[]>()
 const listeners = new Map<string, Set<() => void>>()
+const speedtestByMachine = new Map<string, SpeedtestDTO>()
+const speedtestListeners = new Map<string, Set<() => void>>()
 const statusListeners = new Set<() => void>()
 let status: ConnectionStatus = 'disconnected'
 
@@ -54,6 +56,21 @@ function subscribeMachine(machineId: string, listener: () => void): () => void {
   }
 }
 
+function publishSpeedtest(test: SpeedtestDTO): void {
+  speedtestByMachine.set(test.machineId, test)
+  for (const listener of speedtestListeners.get(test.machineId) ?? []) listener()
+}
+
+function subscribeSpeedtest(machineId: string, listener: () => void): () => void {
+  const set = speedtestListeners.get(machineId) ?? new Set()
+  set.add(listener)
+  speedtestListeners.set(machineId, set)
+  return () => {
+    set.delete(listener)
+    if (set.size === 0) speedtestListeners.delete(machineId)
+  }
+}
+
 export function useLiveTelemetry(machineId: string | undefined, limit = 120): LivePoint[] {
   const buffer = useSyncExternalStore(
     (listener) => (machineId ? subscribeMachine(machineId, listener) : () => undefined),
@@ -64,6 +81,14 @@ export function useLiveTelemetry(machineId: string | undefined, limit = 120): Li
     () => EMPTY,
   )
   return useMemo(() => (buffer.length > limit ? buffer.slice(-limit) : buffer), [buffer, limit])
+}
+
+export function useLiveSpeedtest(machineId: string | undefined): SpeedtestDTO | null {
+  return useSyncExternalStore(
+    (listener) => (machineId ? subscribeSpeedtest(machineId, listener) : () => undefined),
+    () => (machineId ? (speedtestByMachine.get(machineId) ?? null) : null),
+    () => null,
+  )
 }
 
 export function useConnectionStatus(): ConnectionStatus {
@@ -143,6 +168,15 @@ export function LiveProvider({ children }: { children: ReactNode }): ReactNode {
             void queryClient.invalidateQueries({ queryKey: queryKeys.provisioningJobs })
             void queryClient.invalidateQueries({ queryKey: queryKeys.machines })
             break
+          case 'speedtest.updated': {
+            publishSpeedtest(message.test)
+            if (!message.test.live) {
+              void queryClient.invalidateQueries({
+                queryKey: queryKeys.speedtests(message.test.machineId),
+              })
+            }
+            break
+          }
           case 'error':
             break
           default:

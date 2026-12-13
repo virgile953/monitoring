@@ -136,7 +136,7 @@ legacy Bun agent; live configuration arrives in `hello_ok`/`config`.
 Implemented agent messages:
 
 `announce`, `heartbeat`, `telemetry_batch`, `inventory`, `containers`, `services`, `updates`,
-`collector_status`, `processes`, `command_result`, `latency_report`, `shutdown`.
+`collector_status`, `processes`, `command_result`, `latency_report`, `speedtest_progress`, `shutdown`.
 
 Implemented server messages:
 
@@ -235,18 +235,28 @@ killed), not a statfs call from the agent.
 
 ## Commands
 
-| Command              | Result                                                                   |
-| -------------------- | ------------------------------------------------------------------------ |
-| `refresh_inventory`  | Recollect hardware + system inventory, send `inventory`.                 |
-| `refresh_collectors` | Send `collector_status`; result contains collector count.                |
-| `refresh_services`   | Recollect systemd units, send `services`.                                |
-| `refresh_containers` | Recollect Docker containers, send `containers`; reports `dockerEnabled`. |
-| `refresh_updates`    | Recollect apt status, optionally send `updates`.                         |
-| `latency_refresh`    | Force up to 16 due latency targets; result contains target count.        |
+| Command              | Result                                                                                                                 |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `refresh_inventory`  | Recollect hardware + system inventory, send `inventory`.                                                               |
+| `refresh_collectors` | Send `collector_status`; result contains collector count.                                                              |
+| `refresh_services`   | Recollect systemd units, send `services`.                                                                              |
+| `refresh_containers` | Recollect Docker containers, send `containers`; reports `dockerEnabled`.                                               |
+| `refresh_updates`    | Recollect apt status, optionally send `updates`.                                                                       |
+| `latency_refresh`    | Force up to 16 due latency targets; result contains target count.                                                      |
+| `speedtest_start`    | Run a bounded HTTP latency/download/upload test against ticket URLs; emits `speedtest_progress` and a terminal result. |
+| `speedtest_cancel`   | Cancel the matching active speedtest by `testId`.                                                                      |
 
 At most four commands run concurrently; duplicate request ids are ignored while in flight; expired
 deadlines get an explicit failed `command_result`. Command work is asynchronous and bounded by the
 server deadline (capped at 60 s), so the WebSocket reader stays responsive.
+
+Speedtest work runs on its own goroutine and its own context, so it never blocks heartbeat, collector
+or other command loops. It validates that every target is an absolute `http(s)` URL, clamps probes to
+3–10, phases to 1–15 s and byte caps to 1–256 MiB, and enforces a 5–60 s total timeout. The agent
+also refuses to run two speedtests at once. Progress is emitted at roughly 5 Hz. The agent advertises
+the `speedtest` capability only in builds that contain this code; older binaries do not and the
+server rejects starts for them. See [`docs/speedtest.md`](../../docs/speedtest.md) for the target
+choice and caveats.
 
 ## Latency parity
 

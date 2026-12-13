@@ -35,6 +35,7 @@ import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { MetricChart } from '@/components/charts/metric-chart'
 import { EmptyState, ErrorState, LoadingState, PageHeader } from '@/components/page'
+import { SpeedtestPanel } from '@/components/speedtest-panel'
 import { MachineStatusBadge, SeverityBadge, StatusDot } from '@/components/status'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -379,6 +380,7 @@ function MachineDetailPage() {
               ['processes', 'Processes'],
               ['storage', 'Storage'],
               ['network', 'Network'],
+              ['speedtest', 'Speedtest'],
               ['hardware', 'Hardware'],
               ['containers', 'Containers'],
               ['services', 'Services'],
@@ -800,6 +802,10 @@ function MachineDetailPage() {
               ) : null}
             </CardContent>
           </Card>
+        </TabsContent>
+
+        <TabsContent value="speedtest">
+          <SpeedtestPanel machine={machine} isAdmin={isAdmin} />
         </TabsContent>
 
         <TabsContent value="hardware">

@@ -45,6 +45,7 @@ type Runtime struct {
 	sendMu       sync.Mutex
 	flushMu      sync.Mutex
 	latencyRunMu sync.Mutex
+	speedtestMu  sync.Mutex
 
 	mu             sync.Mutex
 	seq            int64
@@ -56,6 +57,8 @@ type Runtime struct {
 	queue          *telemetryQueue
 	commands       map[string]struct{}
 	latency        latencyState
+	speedtestID    string
+	speedtestStop  context.CancelCauseFunc
 }
 
 type runtimeState struct {

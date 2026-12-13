@@ -42,6 +42,7 @@ export interface MachineSummary {
   kernel: string | null
   agentVersion: string | null
   protocolVersion: number | null
+  capabilities: string[]
   bootId: string | null
   sessionId: string | null
   lastSeenAt: number | null

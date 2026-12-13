@@ -341,6 +341,6 @@ func (runtime *Runtime) buildAnnouncement() protocol.Announcement {
 		Collectors:      runtime.collectorsSnapshot(),
 		Interfaces:      interfaces,
 		Tailscale:       tailscale,
-		Capabilities:    []string{"commands", "latency", "wol-relay"},
+		Capabilities:    []string{"commands", "latency", "speedtest", "wol-relay"},
 	}
 }

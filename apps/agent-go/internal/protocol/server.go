@@ -14,6 +14,8 @@ var commandKinds = map[string]bool{
 	"refresh_containers": true,
 	"refresh_updates":    true,
 	"latency_refresh":    true,
+	"speedtest_start":    true,
+	"speedtest_cancel":   true,
 }
 
 var errorCodes = map[string]bool{

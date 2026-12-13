@@ -4,10 +4,10 @@
 
 Two listeners run from one Bun process:
 
-| Listener      |          Default | Purpose                                                 |
-| ------------- | ---------------: | ------------------------------------------------------- |
-| Application   | `127.0.0.1:3000` | React frontend, `/api/v1`, Better Auth, `/ws/dashboard` |
-| Agent ingress | `127.0.0.1:3001` | authenticated enrollment proxy and `/ws/agent`          |
+| Listener      |          Default | Purpose                                                                        |
+| ------------- | ---------------: | ------------------------------------------------------------------------------ |
+| Application   | `127.0.0.1:3000` | React frontend, `/api/v1`, Better Auth, `/ws/dashboard`                        |
+| Agent ingress | `127.0.0.1:3001` | authenticated enrollment proxy, `/ws/agent`, one-time `/speedtest/*` transfers |
 
 The dashboard listener never accepts agent sockets and the agent listener serves no dashboard
 assets. A reverse proxy maps them to separate hostnames; Tailscale ACLs can restrict agent ingress

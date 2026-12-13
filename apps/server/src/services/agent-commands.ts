@@ -12,6 +12,16 @@ import type { EventBus } from '../events.ts'
 import type { Logger } from '../logger.ts'
 
 type Sender = (machineId: string, message: unknown) => boolean
+export interface AgentCommandCompletion {
+  machineId: string
+  requestId: string
+  kind: string
+  payload: Record<string, unknown>
+  ok: boolean
+  result: Record<string, unknown> | null
+  error: string | null
+}
+type CompletionListener = (completion: AgentCommandCompletion) => void
 type Step = {
   key: string
   label: string
@@ -26,6 +36,7 @@ const SENT_RETRY_MS = 15_000
 /** Durable bridge between HTTP operations and unprivileged agent WebSockets. */
 export class AgentCommandService {
   private sender: Sender | null = null
+  private completionListener: CompletionListener | null = null
   private timer: ReturnType<typeof setInterval> | null = null
   private busy = false
 
@@ -39,6 +50,14 @@ export class AgentCommandService {
     this.sender = sender
   }
 
+  /**
+   * Observes terminal command outcomes (success, agent error or deadline). The
+   * listener must not throw; failures are logged and never block the queue.
+   */
+  onComplete(listener: CompletionListener): void {
+    this.completionListener = listener
+  }
+
   start(): void {
     if (this.timer) return
     this.timer = setInterval(() => void this.dispatch(), 2_000)
@@ -50,13 +69,14 @@ export class AgentCommandService {
   }
 
   enqueue(input: {
+    id?: string
     machineId: string
     kind: AgentCommandKind
     payload?: Record<string, unknown>
     jobId?: string | null
     expiresAt?: number
   }): string {
-    const id = randomUUID()
+    const id = input.id ?? randomUUID()
     const now = Date.now()
     this.db
       .insert(agentCommands)
@@ -238,5 +258,23 @@ export class AgentCommandService {
       }
     }
     this.logger.info('agent_command.finished', { commandId, ok, error })
+    if (this.completionListener) {
+      try {
+        this.completionListener({
+          machineId: command.machineId,
+          requestId: command.id,
+          kind: command.kind,
+          payload: (command.payload ?? {}) as Record<string, unknown>,
+          ok,
+          result,
+          error,
+        })
+      } catch (listenerError) {
+        this.logger.error('agent_command.completion_listener_failed', {
+          commandId,
+          error: listenerError instanceof Error ? listenerError.message : String(listenerError),
+        })
+      }
+    }
   }
 }

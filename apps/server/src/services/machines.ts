@@ -88,6 +88,7 @@ export class MachineService {
       kernel: row.kernel,
       agentVersion: row.agentVersion,
       protocolVersion: row.protocolVersion,
+      capabilities: row.capabilities ?? [],
       bootId: row.bootId,
       sessionId: row.sessionId,
       lastSeenAt: row.lastSeenAt,
@@ -380,6 +381,7 @@ export class MachineService {
       hostname: string
       agentVersion: string
       protocolVersion: number
+      capabilities?: string[]
       os: { distribution: string; distributionVersion: string; kernel: string; arch: string }
     },
     at: number,
@@ -395,6 +397,7 @@ export class MachineService {
         hostname: announcement.hostname,
         agentVersion: announcement.agentVersion,
         protocolVersion: announcement.protocolVersion,
+        capabilities: (announcement.capabilities ?? []).slice(0, 64),
         os: announcement.os.distribution,
         osVersion: announcement.os.distributionVersion,
         kernel: announcement.os.kernel,

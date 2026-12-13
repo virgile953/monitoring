@@ -40,6 +40,9 @@ enabled or presented as complete.
 - **No arbitrary remote execution or interactive terminal.** Service/container restart, package
   upgrade, reboot, backup and Wake-on-LAN actions exist only through the typed registry and exact
   per-machine allowlists. There is no free-form command field.
+- **Speedtests measure the agent → monitoring-server path, not the internet.** The transfer endpoints
+  are self-hosted, ticket-gated and byte-capped. A fast tailnet or a slow VPS uplink is reflected in
+  the result. See [`speedtest.md`](speedtest.md) for the target choice and caveats.
 - **The process view is deliberately bounded and Linux-specific.** It requires agent 0.3.0 or newer
   (the current Go agent is `0.4.0-go.1`), shows up to 160 live processes, and persists at most 48
   processes per machine per minute for the raw-retention window. It is an operational top view, not a complete process audit or per-thread
@@ -50,9 +53,10 @@ enabled or presented as complete.
   Arguments and environment variables are not read, so two processes with the same executable name
   cannot be distinguished by their full command line.
 - **The tests cover critical domain behavior, not every UI path.** Playwright covers login, overview,
-  machine detail and the process dialog, lifecycle actions/SSH tabs, fleet/latency surfaces,
-  navigation, settings and mobile; destructive provisioning against real remote hosts is not part of
-  CI.
+  machine detail and the process dialog, lifecycle actions/SSH tabs, fleet/latency surfaces, the
+  speedtest panel, navigation, settings and mobile; destructive provisioning against real remote hosts
+  is not part of CI. The Go agent also has a local WebSocket integration test that runs a real
+  speedtest command against bounded HTTP endpoints.
 
 ## Post-MVP backlog
 

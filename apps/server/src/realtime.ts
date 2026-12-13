@@ -22,6 +22,7 @@ import type { IncidentService } from './services/incidents.ts'
 import type { LatencyService } from './services/latency.ts'
 import type { MachineService } from './services/machines.ts'
 import type { ProvisioningService } from './services/provisioning.ts'
+import type { SpeedtestService } from './services/speedtest.ts'
 import type { TelemetryService } from './services/telemetry.ts'
 
 export interface AgentSocketData {
@@ -67,6 +68,7 @@ export class RealtimeHub {
     private readonly provisioning: ProvisioningService | null,
     private readonly commands: AgentCommandService,
     private readonly latency: LatencyService,
+    private readonly speedtests: SpeedtestService,
     private readonly bus: EventBus,
     private readonly logger: Logger,
   ) {
@@ -241,6 +243,12 @@ export class RealtimeHub {
       this.bus.on('latency.changed', ({ cell }) => {
         for (const socket of this.dashboardSockets) {
           this.sendDashboard(socket, { type: 'latency.updated', cell })
+        }
+      }),
+      this.bus.on('speedtest.updated', ({ test }) => {
+        for (const socket of this.dashboardSockets) {
+          if (socket.data.subscriptions && !socket.data.subscriptions.has(test.machineId)) continue
+          this.sendDashboard(socket, { type: 'speedtest.updated', test })
         }
       }),
       this.bus.on('provisioning.changed', ({ jobId }) => {
@@ -433,6 +441,19 @@ export class RealtimeHub {
         this.latency.ingest(ws.data.machineId, message, ws.data.sessionId)
         break
       }
+      case 'speedtest_progress': {
+        if (message.bootId !== ws.data.bootId || message.sessionId !== ws.data.sessionId) {
+          this.sendAgent(ws, {
+            type: 'error',
+            code: 'machine_mismatch',
+            message: 'Speedtest progress session does not match the authenticated agent',
+            fatal: false,
+          })
+          break
+        }
+        this.speedtests.ingest(ws.data.machineId, message)
+        break
+      }
       case 'inventory': {
         this.telemetry.recordInventory(
           ws.data.machineId,
@@ -561,6 +582,7 @@ export class RealtimeHub {
         hostname: message.hostname,
         agentVersion: message.agentVersion,
         protocolVersion: message.protocolVersion,
+        capabilities: message.capabilities ?? [],
         os: message.os,
       },
       now,

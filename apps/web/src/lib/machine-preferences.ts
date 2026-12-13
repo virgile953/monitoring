@@ -104,6 +104,7 @@ export const MACHINE_TAB_VALUES = [
   'processes',
   'storage',
   'network',
+  'speedtest',
   'hardware',
   'containers',
   'services',

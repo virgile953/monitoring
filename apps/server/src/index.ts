@@ -11,6 +11,7 @@ import { initDatabase } from './database.ts'
 import { createLogger } from './logger.ts'
 import type { DashboardSocketData, SocketData } from './realtime.ts'
 import { RealtimeHub } from './realtime.ts'
+import { createSpeedtestTransferHandler } from './speedtest-transfer.ts'
 
 const config = createConfig()
 const logger = createLogger(config.logLevel)
@@ -29,11 +30,13 @@ const hub = new RealtimeHub(
   services.provisioning,
   services.commands,
   services.latency,
+  services.speedtests,
   services.bus,
   logger,
 )
 services.commands.attach((machineId, message) => hub.sendToAgent(machineId, message))
 const wsHandlers = hub.handlers()
+const speedtestTransfer = createSpeedtestTransferHandler(services.speedtests, logger)
 const app = createApp({ config, services, auth, logger })
 
 function remoteAddressOf(server: Server<SocketData>, request: Request): string | null {
@@ -82,7 +85,9 @@ const appServer = Bun.serve<SocketData>({
 const agentServer = Bun.serve<SocketData>({
   hostname: config.agentHost,
   port: config.agentPort,
-  maxRequestBodySize: 64 * 1024,
+  // Enrollment bodies are small. The only large body accepted on this listener
+  // is the ticket-gated speedtest upload, capped by the agent and the handler.
+  maxRequestBodySize: Math.max(64 * 1024, config.speedtestMaxUploadBytes + 1024 * 1024),
   websocket: {
     ...wsHandlers,
     maxPayloadLength: 1024 * 1024,
@@ -91,6 +96,9 @@ const agentServer = Bun.serve<SocketData>({
   },
   fetch(request, server) {
     const url = new URL(request.url)
+    if (url.pathname.startsWith('/speedtest/')) {
+      return speedtestTransfer(request)
+    }
     if (url.pathname === '/api/v1/health' || url.pathname === '/health') {
       return Response.json({
         status: 'ok',
@@ -152,6 +160,7 @@ services.notifications.start()
 services.monitors.start()
 services.commands.start()
 services.latency.start()
+services.speedtests.startWorker()
 services.backups.start()
 services.notifications.recoverInterrupted()
 void services.alerts.evaluate()
@@ -199,6 +208,7 @@ async function shutdown(signal: string) {
   services.monitors.stop()
   services.commands.stop()
   services.latency.stop()
+  services.speedtests.stopWorker()
   services.backups.stop()
   hub.stop()
   appServer.stop(true)

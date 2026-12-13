@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -111,6 +112,15 @@ echo '{"BackendState":"Running","Self":{"ID":"node-1","HostName":"test","DNSName
 	if !ok || len(capabilities) == 0 {
 		t.Fatalf("capabilities = %#v", announcement["capabilities"])
 	}
+	hasSpeedtest := false
+	for _, capability := range capabilities {
+		if capability == "speedtest" {
+			hasSpeedtest = true
+		}
+	}
+	if !hasSpeedtest {
+		t.Fatalf("speedtest capability missing: %#v", capabilities)
+	}
 	if err := connection.WriteJSON(map[string]any{
 		"type": "hello_ok", "protocolVersion": 1, "serverTime": time.Now().UnixMilli(),
 		"machineId": "machine-integration", "config": map[string]any{},
@@ -165,6 +175,81 @@ echo '{"BackendState":"Running","Self":{"ID":"node-1","HostName":"test","DNSName
 	if !ok || result["collectors"] == nil {
 		t.Fatalf("command result payload = %#v", commandResult["result"])
 	}
+
+	transfer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/latency":
+			_, _ = writer.Write([]byte("ok\n"))
+		case "/download":
+			chunk := make([]byte, 32*1024)
+			deadline := time.Now().Add(1200 * time.Millisecond)
+			for time.Now().Before(deadline) {
+				if _, err := writer.Write(chunk); err != nil {
+					return
+				}
+				if flusher, ok := writer.(http.Flusher); ok {
+					flusher.Flush()
+				}
+			}
+		case "/upload":
+			_, _ = io.Copy(io.Discard, request.Body)
+			writer.WriteHeader(http.StatusOK)
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	defer transfer.Close()
+	testID := "speedtest-integration-1"
+	if err := connection.WriteJSON(map[string]any{
+		"type": "command", "requestId": testID, "command": "speedtest_start",
+		"payload": map[string]any{
+			"testId":             testID,
+			"latencyUrl":         transfer.URL + "/latency",
+			"downloadUrl":        transfer.URL + "/download",
+			"uploadUrl":          transfer.URL + "/upload",
+			"latencyProbes":      3,
+			"downloadDurationMs": 1000,
+			"uploadDurationMs":   1000,
+			"maxDownloadBytes":   1 << 20,
+			"maxUploadBytes":     1 << 20,
+			"totalTimeoutMs":     10000,
+			"target":             "integration",
+		},
+		"deadline": time.Now().Add(15 * time.Second).UnixMilli(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	progressCount := 0
+	terminalPhase := ""
+	var speedtestResult map[string]any
+	for {
+		message := readServerMessage(t, connection)
+		if message["type"] == "speedtest_progress" {
+			progressCount++
+			phase, _ := message["phase"].(string)
+			switch phase {
+			case "complete", "failed", "cancelled", "timed_out":
+				terminalPhase = phase
+			}
+		}
+		if message["type"] == "command_result" && message["requestId"] == testID {
+			if message["ok"] != true {
+				t.Fatalf("speedtest command result = %#v", message)
+			}
+			speedtestResult, _ = message["result"].(map[string]any)
+			break
+		}
+	}
+	if progressCount < 3 || terminalPhase != "complete" {
+		t.Fatalf("speedtest progress = %d, terminal = %q", progressCount, terminalPhase)
+	}
+	if speedtestResult == nil || speedtestResult["status"] != "complete" {
+		t.Fatalf("speedtest result = %#v", speedtestResult)
+	}
+	if speedtestResult["downloadMbps"] == nil || speedtestResult["uploadMbps"] == nil {
+		t.Fatalf("speedtest metrics = %#v", speedtestResult)
+	}
+
 	runtime.Stop("signal")
 	for {
 		message := readServerMessage(t, connection)

@@ -46,6 +46,8 @@ export const AgentCommandKinds = [
   'refresh_containers',
   'refresh_updates',
   'latency_refresh',
+  'speedtest_start',
+  'speedtest_cancel',
 ] as const
 export type AgentCommandKind = (typeof AgentCommandKinds)[number]
 

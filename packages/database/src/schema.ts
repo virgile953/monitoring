@@ -175,6 +175,7 @@ export const machines = sqliteTable(
     sshLastCheckedAt: ms('ssh_last_checked_at'),
     sshLastSuccessAt: ms('ssh_last_success_at'),
     managementCapabilities: json<Record<string, unknown> | null>('management_capabilities'),
+    capabilities: json<string[]>('capabilities').notNull().default(sql`'[]'`),
     createdBy: text('created_by'),
     createdAt: ms('created_at').notNull().default(nowSql),
     updatedAt: ms('updated_at').notNull().default(nowSql),
@@ -1114,6 +1115,44 @@ export const latencyRollups = sqliteTable(
       columns: [t.sourceMachineId, t.targetMachineId, t.method, t.resolution, t.bucket],
     }),
     index('latency_rollups_bucket_idx').on(t.resolution, t.bucket),
+  ],
+)
+
+export interface StoredSpeedtestPoint {
+  t: number
+  mbps: number
+  phase: string
+}
+
+export const speedTests = sqliteTable(
+  'speed_tests',
+  {
+    id: text('id').primaryKey(),
+    machineId: text('machine_id')
+      .notNull()
+      .references(() => machines.id, { onDelete: 'cascade' }),
+    commandId: text('command_id'),
+    status: text('status').notNull().default('queued'),
+    phase: text('phase').notNull().default('queued'),
+    target: text('target').notNull(),
+    targetKind: text('target_kind').notNull().default('monitoring-server'),
+    requestedBy: text('requested_by'),
+    latencyMs: real('latency_ms'),
+    jitterMs: real('jitter_ms'),
+    downloadMbps: real('download_mbps'),
+    uploadMbps: real('upload_mbps'),
+    bytesTransferred: integer('bytes_transferred').notNull().default(0),
+    error: text('error'),
+    samples: json<StoredSpeedtestPoint[]>('samples').notNull().default(sql`'[]'`),
+    createdAt: ms('created_at').notNull().default(nowSql),
+    startedAt: ms('started_at'),
+    finishedAt: ms('finished_at'),
+    expiresAt: ms('expires_at').notNull(),
+    updatedAt: ms('updated_at').notNull().default(nowSql),
+  },
+  (t) => [
+    index('speed_tests_machine_time_idx').on(t.machineId, t.createdAt),
+    index('speed_tests_active_idx').on(t.status, t.expiresAt),
   ],
 )
 

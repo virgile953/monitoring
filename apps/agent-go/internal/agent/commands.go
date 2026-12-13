@@ -80,6 +80,19 @@ func (runtime *Runtime) handleCommand(command protocol.AgentCommand) {
 	case "latency_refresh":
 		count := runtime.runDueLatencyProbes(ctx, true)
 		result = map[string]any{"targets": count}
+	case "speedtest_start":
+		result, commandErr = runtime.runSpeedtestCommand(ctx, command)
+	case "speedtest_cancel":
+		testID, ok := command.Payload["testId"].(string)
+		if !ok || testID == "" {
+			commandErr = fmt.Errorf("speedtest_cancel requires a testId")
+			break
+		}
+		if !runtime.cancelSpeedtest(testID) {
+			commandErr = fmt.Errorf("no matching speedtest is running")
+			break
+		}
+		result = map[string]any{"testId": testID, "cancelled": true}
 	default:
 		commandErr = fmt.Errorf("unsupported command %q", command.Command)
 	}

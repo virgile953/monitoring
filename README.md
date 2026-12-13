@@ -22,6 +22,8 @@ over Tailscale or HTTPS.
   Telegram, SMTP) and synthetic HTTP/TCP/DNS/TLS monitors.
 - Restricted SSH provisioning worker with host-key approval and a separate process.
 - Controlled SSH machine actions with exact allowlists and typed confirmation.
+- Manual per-machine self-hosted speedtests (agent → monitoring server path) with live progress and
+  persisted history; see [`docs/speedtest.md`](docs/speedtest.md).
 - Signed agent updates, explicit rollback and canary fleet rollouts.
 - Distributed agent-to-agent latency matrix with Tailscale defaults.
 - Local SQLite verified backups, agent releases, audit log, admin/viewer roles and TOTP 2FA.
