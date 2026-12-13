@@ -219,6 +219,16 @@ func TestParseServerMessages(t *testing.T) {
 				}
 			},
 		},
+		{
+			name:  "speedtest probe",
+			input: `{"type":"command","requestId":"request-123","command":"speedtest_probe","payload":{"serverId":"scaleway-vitry","host":"ping.online.net","ports":[5200],"timeoutMs":5000},"deadline":9999999999999}`,
+			check: func(t *testing.T, value any) {
+				command := value.(*AgentCommand)
+				if command.Command != "speedtest_probe" || command.Payload["serverId"] != "scaleway-vitry" {
+					t.Fatal("speedtest probe mismatch")
+				}
+			},
+		},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
