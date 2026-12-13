@@ -13,15 +13,23 @@ export interface ChartSeries {
   label: string
   color: string
   format?: (value: number) => string
+  /**
+   * Optional independent observations for series that do not share the common
+   * `data` timeline. Rows use the same `t` (epoch milliseconds) convention.
+   */
+  data?: Array<Record<string, number | null>>
+  /** Draw a marker at every sample. */
+  points?: boolean
 }
 
 export interface MetricChartProps {
-  data: Array<Record<string, number | null>>
+  data?: Array<Record<string, number | null>>
   series: ChartSeries[]
   height?: number
   xWindowMs?: number
   xDomain?: [number, number]
   yDomain?: [number, number]
+  xLabel?: string
   yLabel?: string
   className?: string
   ariaLabel: string
@@ -29,15 +37,18 @@ export interface MetricChartProps {
   tooltip?: boolean
   smoothing?: boolean
   smoothingStrength?: SmoothingStrength
+  xTickFormat?: (value: Date) => string
+  xTooltipFormat?: (value: Date) => string
 }
 
 export function MetricChart({
-  data,
+  data = [],
   series,
   height = 220,
   xWindowMs,
   xDomain,
   yDomain,
+  xLabel,
   yLabel,
   className,
   ariaLabel,
@@ -45,12 +56,25 @@ export function MetricChart({
   tooltip: showTooltip,
   smoothing = false,
   smoothingStrength = 'light',
+  xTickFormat,
+  xTooltipFormat,
 }: MetricChartProps) {
   type ChartRow = { x: Date } & Record<string, number | Date | null>
-  const chartData = useMemo<ChartRow[]>(
-    () => data.map(({ t, ...rest }) => ({ ...rest, x: new Date(t ?? Date.now()) })),
-    [data],
+  const preparedSeries = useMemo(
+    () =>
+      series.map((item) => {
+        const source = item.data ?? data
+        return {
+          item,
+          rows: source.map(({ t, ...rest }) => ({ ...rest, x: new Date(t ?? Date.now()) })),
+        }
+      }),
+    [data, series],
   )
+  const allRows = useMemo(
+    () => preparedSeries.flatMap((entry) => entry.rows),
+    [preparedSeries],
+  ) as ChartRow[]
   const curve = useMemo(
     () => (smoothing ? chartCurveFor(smoothingStrength) : undefined),
     [smoothing, smoothingStrength],
@@ -58,9 +82,7 @@ export function MetricChart({
   const tooltipEnabled = showTooltip ?? guides
   const definition = useMemo(() => {
     const latest =
-      xWindowMs && chartData.length
-        ? Math.max(...chartData.map((row) => row.x.getTime()))
-        : undefined
+      xWindowMs && allRows.length ? Math.max(...allRows.map((row) => row.x.getTime())) : undefined
     const validLatest = latest !== undefined && Number.isFinite(latest) ? latest : undefined
     const validXDomain =
       xDomain && Number.isFinite(xDomain[0]) && Number.isFinite(xDomain[1]) ? xDomain : undefined
@@ -80,23 +102,24 @@ export function MetricChart({
       domainStart !== undefined && domainEnd !== undefined
         ? scaleUtc().domain([new Date(domainStart), new Date(domainEnd)])
         : scaleUtc
-    const visibleData =
+    const inDomain = (rows: ChartRow[]) =>
       domainStart !== undefined && domainEnd !== undefined
-        ? chartData.filter((row) => {
+        ? rows.filter((row) => {
             const timestamp = row.x.getTime()
             return timestamp >= domainStart && timestamp <= domainEnd
           })
-        : chartData
+        : rows
+    const visibleData = inDomain(allRows)
 
     return defineChart({
-      marks: series.map((item) =>
-        lineY(visibleData, {
+      marks: preparedSeries.map(({ item, rows }) =>
+        lineY(inDomain(rows), {
           id: item.key,
           x: 'x',
           y: (row) => row[item.key] as number | null | undefined,
           stroke: item.color,
           strokeWidth: 1.5,
-          points: false,
+          points: item.points ?? false,
           curve,
         }),
       ),
@@ -104,7 +127,14 @@ export function MetricChart({
         x: {
           scale: xScale,
           nice: !hasExplicitDomain,
-          axis: guides ? { ticks: { format: createAxisTimeFormatter(visibleData) } } : false,
+          axis: guides
+            ? {
+                label: xLabel,
+                ticks: {
+                  format: xTickFormat ?? createAxisTimeFormatter(visibleData),
+                },
+              }
+            : false,
         },
         y: {
           scale: yDomain ? scaleLinear().domain(yDomain) : scaleLinear,
@@ -124,7 +154,7 @@ export function MetricChart({
               return {
                 title:
                   value instanceof Date
-                    ? formatChartTimestamp(value.getTime())
+                    ? (xTooltipFormat?.(value) ?? formatChartTimestamp(value.getTime()))
                     : value === undefined
                       ? undefined
                       : String(value),
@@ -145,7 +175,21 @@ export function MetricChart({
         : false,
       margin: guides ? { top: 12, right: 12, bottom: 24, left: 64 } : 2,
     })
-  }, [chartData, curve, series, xWindowMs, xDomain, yDomain, yLabel, guides, tooltipEnabled])
+  }, [
+    allRows,
+    preparedSeries,
+    curve,
+    series,
+    xWindowMs,
+    xDomain,
+    yDomain,
+    xLabel,
+    yLabel,
+    guides,
+    tooltipEnabled,
+    xTickFormat,
+    xTooltipFormat,
+  ])
 
   return (
     <div className={cn('w-full', className)}>
@@ -228,6 +272,7 @@ function formatChartValue(value: number, yLabel?: string): string {
   if (yLabel === 'Bytes/s') return formatBytesPerSecond(value)
   if (yLabel === '°C') return `${formatNumber(value, 1)} °C`
   if (yLabel === 'GiB') return `${formatNumber(value, 2)} GiB`
+  if (yLabel === 'Mbps') return `${formatNumber(value, 1)} Mbps`
   return formatNumber(value, 2)
 }
 

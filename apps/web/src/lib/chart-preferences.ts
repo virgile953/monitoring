@@ -1,7 +1,7 @@
 import { isTimeRangeKey, TIME_RANGES, type TimeRangeKey } from '@monitoring/shared'
 import type { SmoothingStrength } from './chart-curve.ts'
 
-export type ChartArea = 'cpuMemory' | 'storage' | 'network'
+export type ChartArea = 'cpuMemory' | 'storage' | 'network' | 'speedtest'
 
 export interface ChartPreferences {
   cards: boolean
@@ -14,7 +14,7 @@ export interface ChartPreferences {
 export const DEFAULT_CHART_PREFERENCES: ChartPreferences = {
   cards: true,
   detail: true,
-  areas: { cpuMemory: true, storage: false, network: false },
+  areas: { cpuMemory: true, storage: false, network: false, speedtest: false },
   ranges: ['1h', '6h', '24h', '7d', '30d', '1y'],
   strength: 'light',
 }
@@ -52,6 +52,7 @@ export function normalizeChartPreferences(value: unknown): ChartPreferences {
       cpuMemory: boolean(areas.cpuMemory, DEFAULT_CHART_PREFERENCES.areas.cpuMemory),
       storage: boolean(areas.storage, DEFAULT_CHART_PREFERENCES.areas.storage),
       network: boolean(areas.network, DEFAULT_CHART_PREFERENCES.areas.network),
+      speedtest: boolean(areas.speedtest, DEFAULT_CHART_PREFERENCES.areas.speedtest),
     },
     ranges,
     strength: record.strength === 'strong' ? 'strong' : 'light',
@@ -146,6 +147,14 @@ export function resetChartPreferences(): ChartPreferences {
 
 export function cardSmoothingEnabled(preferences: ChartPreferences): boolean {
   return preferences.cards
+}
+
+/**
+ * Speedtest graphs use phase-relative elapsed time rather than a machine time
+ * range, so they intentionally ignore the detail/range switches.
+ */
+export function speedtestSmoothingEnabled(preferences: ChartPreferences): boolean {
+  return preferences.areas.speedtest
 }
 
 export function detailSmoothingEnabled(

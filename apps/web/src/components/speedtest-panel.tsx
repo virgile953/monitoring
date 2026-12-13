@@ -36,6 +36,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
+import { MetricChart } from '@/components/charts/metric-chart'
 import { EmptyState } from '@/components/page'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -57,9 +58,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { useChartPreferences } from '@/hooks/use-chart-preferences'
 import { useLiveSpeedtest } from '@/hooks/use-live'
 import { api, type MachineListResponse, queryKeys } from '@/lib/api'
+import { speedtestSmoothingEnabled } from '@/lib/chart-preferences'
 import { writeMachineTab } from '@/lib/machine-preferences'
+import { buildSpeedtestChartSeries, speedtestChartDomain } from '@/lib/speedtest-chart'
 import { cn } from '@/lib/utils'
 
 const ACTIVE_STATUSES = new Set(['queued', 'running', 'cancel_requested'])
@@ -330,7 +334,7 @@ export function SpeedtestPanel({ machine, isAdmin }: { machine: MachineDetail; i
                   </div>
                 ))}
               </div>
-              <SpeedChart points={points} maximum={maximum} />
+              <SpeedChart points={displayed?.points ?? []} />
             </div>
           </div>
 
@@ -1709,60 +1713,50 @@ function SpeedGauge({
   )
 }
 
-function SpeedChart({ points, maximum }: { points: SpeedtestDTO['points']; maximum: number }) {
-  const width = 600
-  const height = 120
-  const padding = 6
-  if (points.length < 2) {
+function SpeedChart({ points }: { points: SpeedtestDTO['points'] }) {
+  const preferences = useChartPreferences()
+  const series = useMemo(() => buildSpeedtestChartSeries(points), [points])
+  const chartSeries = useMemo(
+    () =>
+      series.map((item) => ({
+        key: item.phase,
+        label: item.label,
+        color: phaseColor(item.phase),
+        points: true,
+        format: (mbps: number) => `${mbps.toFixed(1)} Mbps`,
+        data: item.rows.map((row) => ({ t: row.elapsedMs, [item.phase]: row.mbps })),
+      })),
+    [series],
+  )
+  const xDomain = useMemo(() => speedtestChartDomain(series), [series])
+  if (!series.length) {
     return (
-      <div className="flex h-[120px] items-center justify-center rounded-md border border-dashed border-border/60 text-[10px] text-muted-foreground">
+      <div
+        data-testid="speedtest-chart"
+        className="flex h-[140px] items-center justify-center rounded-md border border-dashed border-border/60 text-[10px] text-muted-foreground"
+      >
         The live graph appears after the first measurements.
       </div>
     )
   }
-  const first = points[0]?.t ?? 0
-  const last = points.at(-1)?.t ?? first + 1
-  const span = Math.max(1, last - first)
-  const plotted = points.map((point) => ({
-    phase: point.phase,
-    x: padding + ((point.t - first) / span) * (width - padding * 2),
-    y: height - padding - Math.min(1, point.mbps / maximum) * (height - padding * 2),
-  }))
-  const segments: Array<{ phase: SpeedtestPhase; coords: string }> = []
-  for (const point of plotted) {
-    const current = segments.at(-1)
-    const coordinate = `${point.x.toFixed(1)},${point.y.toFixed(1)}`
-    if (current && current.phase === point.phase) {
-      current.coords += ` ${coordinate}`
-    } else {
-      segments.push({ phase: point.phase, coords: coordinate })
-    }
-  }
   return (
-    <svg
-      viewBox={`0 0 ${width} ${height}`}
-      className="h-[120px] w-full rounded-md border border-border/60"
-      role="img"
-      aria-label="Live speed graph"
-      preserveAspectRatio="none"
-    >
-      {segments.map((segment, index) =>
-        segment.coords.includes(' ') ? (
-          <polyline
-            key={`${segment.phase}-${index}`}
-            points={segment.coords}
-            fill="none"
-            stroke={phaseColor(segment.phase)}
-            strokeWidth={2}
-            strokeLinejoin="round"
-            strokeLinecap="round"
-          />
-        ) : null,
-      )}
-      {plotted.map((point, index) => (
-        <circle key={index} cx={point.x} cy={point.y} r={2.5} fill={phaseColor(point.phase)} />
-      ))}
-    </svg>
+    <div data-testid="speedtest-chart">
+      <MetricChart
+        series={chartSeries}
+        height={140}
+        xDomain={xDomain}
+        xLabel="Phase elapsed (s)"
+        yLabel="Mbps"
+        ariaLabel="Speedtest download and upload by phase-relative elapsed time"
+        smoothing={speedtestSmoothingEnabled(preferences)}
+        smoothingStrength={preferences.strength}
+        xTickFormat={(value) => {
+          const seconds = value.getTime() / 1_000
+          return Number.isInteger(seconds) ? `${seconds}s` : `${seconds.toFixed(1)}s`
+        }}
+        xTooltipFormat={(value) => `Elapsed ${(value.getTime() / 1_000).toFixed(1)}s`}
+      />
+    </div>
   )
 }
 

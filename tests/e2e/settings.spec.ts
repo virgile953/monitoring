@@ -38,10 +38,13 @@ test('chart smoothing settings persist in this browser', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Chart smoothing' })).toBeVisible()
 
   const storage = page.getByRole('switch', { name: 'Storage', exact: true })
+  const speedtest = page.getByRole('switch', { name: 'Speedtest', exact: true })
   const fiveMinutes = page.getByRole('switch', { name: '5 minutes', exact: true })
   await expect(storage).not.toBeChecked()
+  await expect(speedtest).not.toBeChecked()
   await expect(fiveMinutes).not.toBeChecked()
   await storage.click()
+  await speedtest.click()
   await fiveMinutes.click()
 
   await page.getByLabel('Curve style').click()
@@ -50,11 +53,13 @@ test('chart smoothing settings persist in this browser', async ({ page }) => {
   await page.reload()
   await expect(page.getByRole('heading', { name: 'Chart smoothing' })).toBeVisible()
   await expect(page.getByRole('switch', { name: 'Storage', exact: true })).toBeChecked()
+  await expect(page.getByRole('switch', { name: 'Speedtest', exact: true })).toBeChecked()
   await expect(page.getByRole('switch', { name: '5 minutes', exact: true })).toBeChecked()
   await expect(page.getByLabel('Curve style')).toContainText('Strong curve')
 
   await page.getByRole('button', { name: 'Reset defaults' }).click()
   await expect(page.getByRole('switch', { name: 'Storage', exact: true })).not.toBeChecked()
+  await expect(page.getByRole('switch', { name: 'Speedtest', exact: true })).not.toBeChecked()
   await expect(page.getByRole('switch', { name: '5 minutes', exact: true })).not.toBeChecked()
 })
 

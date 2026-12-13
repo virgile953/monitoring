@@ -74,7 +74,9 @@ function ChartSmoothingSettings() {
                 <CardTitle>Where curves apply</CardTitle>
                 <CardDescription>
                   Machine-card sparklines use a fixed recent window. Machine-detail charts follow
-                  the selected time range below. Curves are rendering only.
+                  the selected time range below. The speedtest graph uses phase-relative elapsed
+                  time, so it has its own switch and ignores machine time ranges. Curves are
+                  rendering only.
                 </CardDescription>
               </div>
               <Badge variant="outline">Saved in this browser</Badge>
@@ -109,6 +111,15 @@ function ChartSmoothingSettings() {
                 className="pl-7"
               />
             ))}
+            <PreferenceRow
+              id="chart-smoothing-speedtest"
+              label="Speedtest"
+              description="Live download and upload graph in the machine Speedtest tab. Both phases start at zero and share an elapsed-time axis."
+              checked={preferences.areas.speedtest}
+              onCheckedChange={(checked) =>
+                updateChartPreferences({ areas: { speedtest: checked } })
+              }
+            />
           </CardContent>
         </Card>
 
@@ -151,7 +162,8 @@ function ChartSmoothingSettings() {
             <CardTitle>Curve style</CardTitle>
             <CardDescription>
               Light uses a monotone curve that stays close to every sample. Strong uses a smoother
-              spline. Neither setting fills gaps or changes the raw figures shown in tooltips.
+              Catmull-Rom spline. Both pass through every recorded sample; neither setting fills
+              gaps or changes the raw figures shown in tooltips.
             </CardDescription>
           </CardHeader>
           <CardContent>

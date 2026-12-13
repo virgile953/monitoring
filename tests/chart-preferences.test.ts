@@ -6,6 +6,7 @@ import {
   getChartPreferences,
   normalizeChartPreferences,
   resetChartPreferences,
+  speedtestSmoothingEnabled,
   updateChartPreferences,
 } from '../apps/web/src/lib/chart-preferences.ts'
 
@@ -78,7 +79,7 @@ describe('chart preferences', () => {
   test('gates detail curves by area and range', () => {
     const preferences = {
       ...DEFAULT_CHART_PREFERENCES,
-      areas: { cpuMemory: true, storage: true, network: false },
+      areas: { cpuMemory: true, storage: true, network: false, speedtest: false },
     }
     expect(detailSmoothingEnabled(preferences, '24h', 'cpuMemory')).toBe(true)
     expect(detailSmoothingEnabled(preferences, '1h', 'storage')).toBe(true)
@@ -88,6 +89,22 @@ describe('chart preferences', () => {
     expect(detailSmoothingEnabled({ ...preferences, detail: false }, '24h', 'cpuMemory')).toBe(
       false,
     )
+  })
+
+  test('gates speedtest curves independently of detail ranges', () => {
+    const enabled = {
+      ...DEFAULT_CHART_PREFERENCES,
+      detail: false,
+      ranges: [],
+      areas: { ...DEFAULT_CHART_PREFERENCES.areas, speedtest: true },
+    }
+    expect(speedtestSmoothingEnabled(enabled)).toBe(true)
+    expect(
+      speedtestSmoothingEnabled({
+        ...enabled,
+        areas: { ...enabled.areas, speedtest: false },
+      }),
+    ).toBe(false)
   })
 
   test('persists, merges areas, and resets preferences', () => {
@@ -101,11 +118,16 @@ describe('chart preferences', () => {
     })
     expect(updated.cards).toBe(false)
     expect(updated.ranges).toEqual([])
-    expect(updated.areas).toEqual({ cpuMemory: true, storage: true, network: false })
+    expect(updated.areas).toEqual({
+      cpuMemory: true,
+      storage: true,
+      network: false,
+      speedtest: false,
+    })
     expect(JSON.parse(store.getItem(STORAGE_KEY) ?? '{}')).toMatchObject({
       cards: false,
       ranges: [],
-      areas: { cpuMemory: true, storage: true, network: false },
+      areas: { cpuMemory: true, storage: true, network: false, speedtest: false },
     })
 
     const reset = resetChartPreferences()
