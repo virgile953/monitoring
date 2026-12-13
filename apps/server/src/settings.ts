@@ -1,6 +1,7 @@
 import type { AppDatabase } from '@monitoring/database'
 import { appSettings } from '@monitoring/database'
 import type { AppSettingsDTO } from '@monitoring/protocol'
+import { DEFAULT_SPEEDTEST_SETTINGS } from '@monitoring/protocol'
 import { eq } from 'drizzle-orm'
 
 export const DEFAULT_SETTINGS: AppSettingsDTO = {
@@ -29,6 +30,7 @@ export const DEFAULT_SETTINGS: AppSettingsDTO = {
     twoFactorRequiredForAdmins: false,
     sessionExpiryDays: 7,
   },
+  speedtest: DEFAULT_SPEEDTEST_SETTINGS,
 }
 
 type Section = keyof AppSettingsDTO
@@ -40,11 +42,20 @@ function rowValue<T>(db: AppDatabase, key: string, fallback: T): T {
 }
 
 export function getSettings(db: AppDatabase): AppSettingsDTO {
+  const storedSpeedtest = rowValue<Partial<AppSettingsDTO['speedtest']>>(db, 'speedtest', {})
   return {
     general: { ...DEFAULT_SETTINGS.general, ...rowValue(db, 'general', {}) },
     monitoring: { ...DEFAULT_SETTINGS.monitoring, ...rowValue(db, 'monitoring', {}) },
     retention: { ...DEFAULT_SETTINGS.retention, ...rowValue(db, 'retention', {}) },
     authentication: { ...DEFAULT_SETTINGS.authentication, ...rowValue(db, 'authentication', {}) },
+    speedtest: {
+      ...DEFAULT_SETTINGS.speedtest,
+      ...storedSpeedtest,
+      retry: {
+        ...DEFAULT_SETTINGS.speedtest.retry,
+        ...(storedSpeedtest.retry ?? {}),
+      },
+    },
   }
 }
 

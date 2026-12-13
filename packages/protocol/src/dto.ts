@@ -10,6 +10,7 @@ import type {
   Resolution,
   UserRole,
 } from '@monitoring/shared'
+import type { SpeedtestSettingsDTO } from './speedtest.ts'
 import type {
   HardwareInventory,
   Inventory,
@@ -475,6 +476,7 @@ export interface AppSettingsDTO {
     twoFactorRequiredForAdmins: boolean
     sessionExpiryDays: number
   }
+  speedtest: SpeedtestSettingsDTO
 }
 
 export interface EnrollmentTokenDTO {

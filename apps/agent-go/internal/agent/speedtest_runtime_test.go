@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -277,5 +278,154 @@ func TestCancelSpeedtestOnlyMatchesActiveID(t *testing.T) {
 	}
 	if runtime.cancelSpeedtest("test-1234") {
 		t.Fatal("second cancel call should not match after the run has ended")
+	}
+}
+
+func validExternalSpeedtestPayload() map[string]any {
+	port := float64(5200)
+	return map[string]any{
+		"testId":    "12345678-1234-4234-8234-123456789012",
+		"mode":      "iperf3",
+		"provider":  "external-iperf3",
+		"transport": "tcp",
+		"candidates": []any{
+			map[string]any{
+				"serverId":           "moji",
+				"name":               "Moji",
+				"host":               "iperf3.moji.fr",
+				"transport":          "tcp",
+				"ports":              []any{port, float64(5201)},
+				"maxDurationSeconds": nil,
+				"maxStreams":         nil,
+				"maxBitrateMbps":     nil,
+				"directions":         []any{"download", "upload"},
+			},
+		},
+		"lastSuccessfulPorts":     map[string]any{"moji": float64(5201)},
+		"portStrategy":            "sequential",
+		"retry":                   map[string]any{"onBusy": true, "onRefused": true, "onTimeout": true, "maxPortAttempts": float64(3), "minDelayMs": float64(1), "maxDelayMs": float64(2)},
+		"serverFallbackEnabled":   true,
+		"maxServersAttempted":     float64(1),
+		"selectionDeadlineMs":     float64(45000),
+		"downloadDurationSeconds": float64(1),
+		"uploadDurationSeconds":   float64(1),
+		"warmupSeconds":           float64(0),
+		"streams":                 float64(2),
+		"reportingIntervalMs":     float64(500),
+		"ipVersion":               "auto",
+		"interfaceName":           "",
+		"connectionTimeoutMs":     float64(1000),
+		"direction":               "both",
+		"latencyProbes":           float64(3),
+		"totalTimeoutMs":          float64(30000),
+		"maxTestBytes":            float64(0),
+		"maxAggregateBitrateMbps": nil,
+		"allowPrivateTargets":     false,
+		"trustedPrivateCidrs":     []any{},
+		"target":                  "Moji · iperf3.moji.fr:5200",
+	}
+}
+
+func TestParseExternalSpeedtestPayload(t *testing.T) {
+	parsed, err := parseSpeedtestPayload(validExternalSpeedtestPayload())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(parsed.Candidates) != 1 || len(parsed.Candidates[0].Ports) != 2 {
+		t.Fatalf("candidates = %+v", parsed.Candidates)
+	}
+	if parsed.DownloadDurationSecs != 1 || parsed.Streams != 2 {
+		t.Fatalf("parsed = %+v", parsed)
+	}
+
+	unknown := validExternalSpeedtestPayload()
+	unknown["unexpected"] = true
+	if _, err := parseSpeedtestPayload(unknown); err == nil {
+		t.Fatal("expected unknown field rejection")
+	}
+
+	udp := validExternalSpeedtestPayload()
+	udp["transport"] = "udp"
+	for _, candidate := range udp["candidates"].([]any) {
+		candidate.(map[string]any)["transport"] = "udp"
+	}
+	if _, err := parseSpeedtestPayload(udp); err == nil {
+		t.Fatal("expected UDP without bitrate to fail")
+	}
+
+	invalidPort := validExternalSpeedtestPayload()
+	invalidPort["candidates"].([]any)[0].(map[string]any)["ports"] = []any{float64(70000)}
+	if _, err := parseSpeedtestPayload(invalidPort); err == nil {
+		t.Fatal("expected invalid port to fail")
+	}
+}
+
+func TestRunSpeedtestCommandRunsExternalFallback(t *testing.T) {
+	busyPort := tcpTestPort(t)
+	successPort := tcpTestPort(t)
+	runtime := New(config.Config{}, logging.New("error"))
+	runtime.iperf3Path = fakeIperf3Binary(t, `case " $* " in
+  *" -p `+strconv.Itoa(busyPort)+` "*) echo "iperf3: error - the server is busy running a test. try again later" >&2; exit 1;;
+esac
+printf '[  5]   0.00-0.50   sec  6.25 MBytes  105 Mbits/sec    0   1.00 MBytes\n'
+printf '[  5]   0.00-1.00   sec  12.5 MBytes  105 Mbits/sec    0   1.00 MBytes\n'
+`)
+	payload := validExternalSpeedtestPayload()
+	candidates := payload["candidates"].([]any)
+	candidates[0].(map[string]any)["host"] = "127.0.0.1"
+	candidates[0].(map[string]any)["ports"] = []any{float64(busyPort), float64(successPort)}
+	payload["allowPrivateTargets"] = true
+	payload["maxTestBytes"] = float64(0)
+	result, err := runtime.runSpeedtestCommand(context.Background(), protocol.AgentCommand{
+		Payload:  payload,
+		Deadline: time.Now().Add(20 * time.Second).UnixMilli(),
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if result["status"] != "complete" {
+		t.Fatalf("result = %#v", result)
+	}
+	if result["downloadPort"] != successPort {
+		t.Fatalf("downloadPort = %#v", result["downloadPort"])
+	}
+	attempts, ok := result["attempts"].([]protocol.SpeedtestAttempt)
+	if !ok || len(attempts) < 2 {
+		t.Fatalf("attempts = %#v", result["attempts"])
+	}
+}
+
+func TestRunSpeedtestProbeCommand(t *testing.T) {
+	openPort := tcpTestPort(t)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closedPort := listener.Addr().(*net.TCPAddr).Port
+	_ = listener.Close()
+	runtime := New(config.Config{}, logging.New("error"))
+	result, err := runtime.runSpeedtestProbeCommand(context.Background(), protocol.AgentCommand{
+		Payload: map[string]any{
+			"serverId":  "test-server",
+			"host":      "127.0.0.1",
+			"ports":     []any{float64(openPort), float64(closedPort)},
+			"timeoutMs": float64(500),
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if result["serverId"] != "test-server" {
+		t.Fatalf("result = %#v", result)
+	}
+	results, ok := result["results"].([]map[string]any)
+	if !ok || len(results) != 2 {
+		t.Fatalf("results = %#v", result["results"])
+	}
+	if results[0]["connected"] != true {
+		t.Fatalf("open port result = %#v", results[0])
+	}
+	if results[1]["connected"] != false {
+		t.Fatalf("closed port result = %#v", results[1])
 	}
 }

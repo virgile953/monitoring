@@ -509,23 +509,64 @@ type LatencyReportMessage struct {
 	Measurements []LatencyMeasurement `json:"measurements"`
 }
 
+// SpeedtestAttempt mirrors SpeedtestAttemptSchema.
+type SpeedtestAttempt struct {
+	ServerID   string  `json:"serverId"`
+	ServerName string  `json:"serverName"`
+	Host       string  `json:"host"`
+	Port       int     `json:"port"`
+	Phase      string  `json:"phase"`
+	Reason     string  `json:"reason"`
+	Code       *string `json:"code"`
+	At         int64   `json:"at"`
+	Connected  bool    `json:"connected"`
+}
+
+// SpeedtestFallback mirrors SpeedtestServerFallbackSchema.
+type SpeedtestFallback struct {
+	FromServerID   string `json:"fromServerId"`
+	FromServerName string `json:"fromServerName"`
+	ToServerID     string `json:"toServerId"`
+	ToServerName   string `json:"toServerName"`
+	Reason         string `json:"reason"`
+	At             int64  `json:"at"`
+}
+
 // SpeedtestProgressMessage mirrors SpeedtestProgressMessageSchema.
 type SpeedtestProgressMessage struct {
-	Type         string   `json:"type"`
-	BootID       string   `json:"bootId"`
-	SessionID    string   `json:"sessionId"`
-	TestID       string   `json:"testId"`
-	ObservedAt   int64    `json:"observedAt"`
-	Phase        string   `json:"phase"`
-	Progress     float64  `json:"progress"`
-	CurrentMbps  *float64 `json:"currentMbps"`
-	LatencyMs    *float64 `json:"latencyMs"`
-	JitterMs     *float64 `json:"jitterMs"`
-	DownloadMbps *float64 `json:"downloadMbps"`
-	UploadMbps   *float64 `json:"uploadMbps"`
-	Bytes        int64    `json:"bytes"`
-	ElapsedMs    int64    `json:"elapsedMs"`
-	Error        *string  `json:"error"`
+	Type                     string              `json:"type"`
+	BootID                   string              `json:"bootId"`
+	SessionID                string              `json:"sessionId"`
+	TestID                   string              `json:"testId"`
+	ObservedAt               int64               `json:"observedAt"`
+	Phase                    string              `json:"phase"`
+	Progress                 float64             `json:"progress"`
+	CurrentMbps              *float64            `json:"currentMbps"`
+	LatencyMs                *float64            `json:"latencyMs"`
+	JitterMs                 *float64            `json:"jitterMs"`
+	DownloadMbps             *float64            `json:"downloadMbps"`
+	UploadMbps               *float64            `json:"uploadMbps"`
+	Bytes                    int64               `json:"bytes"`
+	ElapsedMs                int64               `json:"elapsedMs"`
+	Error                    *string             `json:"error"`
+	ErrorCode                *string             `json:"errorCode,omitempty"`
+	ServerID                 *string             `json:"serverId,omitempty"`
+	ServerName               *string             `json:"serverName,omitempty"`
+	ServerHost               *string             `json:"serverHost,omitempty"`
+	ResolvedIP               *string             `json:"resolvedIp,omitempty"`
+	Transport                *string             `json:"transport,omitempty"`
+	CurrentPort              *int                `json:"currentPort,omitempty"`
+	DownloadPort             *int                `json:"downloadPort,omitempty"`
+	UploadPort               *int                `json:"uploadPort,omitempty"`
+	EffectiveStreams         *int                `json:"effectiveStreams,omitempty"`
+	ActualDownloadDurationMs *int64              `json:"actualDownloadDurationMs,omitempty"`
+	ActualUploadDurationMs   *int64              `json:"actualUploadDurationMs,omitempty"`
+	Attempt                  *int                `json:"attempt,omitempty"`
+	MaxAttempts              *int                `json:"maxAttempts,omitempty"`
+	Endpoint                 *string             `json:"endpoint,omitempty"`
+	SelectionMs              *int64              `json:"selectionMs,omitempty"`
+	Attempts                 []SpeedtestAttempt  `json:"attempts,omitempty"`
+	ServerFallbacks          []SpeedtestFallback `json:"serverFallbacks,omitempty"`
 }
 
 // AgentCommand is a server command.

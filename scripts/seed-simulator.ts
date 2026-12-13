@@ -45,7 +45,7 @@ const definitions = [
     memory: 16 * 1024 ** 3,
     storage: 160 * 1024 ** 3,
     baseCpu: 25,
-    capabilities: ['commands', 'latency', 'speedtest'],
+    capabilities: ['commands', 'latency', 'speedtest', 'speedtest-fallback'],
     offline: false,
   },
   {
@@ -58,7 +58,7 @@ const definitions = [
     memory: 24 * 1024 ** 3,
     storage: 200 * 1024 ** 3,
     baseCpu: 12,
-    capabilities: ['commands', 'latency', 'speedtest'],
+    capabilities: ['commands', 'latency', 'speedtest', 'speedtest-fallback'],
     offline: false,
   },
   {
@@ -71,7 +71,7 @@ const definitions = [
     memory: 32 * 1024 ** 3,
     storage: 8 * 1024 ** 4,
     baseCpu: 35,
-    capabilities: ['commands', 'latency', 'speedtest'],
+    capabilities: ['commands', 'latency', 'speedtest', 'speedtest-fallback'],
     offline: false,
   },
   {
@@ -98,7 +98,7 @@ const definitions = [
     memory: 8 * 1024 ** 3,
     storage: 4 * 1024 ** 4,
     baseCpu: 0,
-    capabilities: ['commands', 'latency', 'speedtest'],
+    capabilities: ['commands', 'latency', 'speedtest', 'speedtest-fallback'],
     offline: true,
   },
 ] as const

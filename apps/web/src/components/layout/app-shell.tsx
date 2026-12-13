@@ -67,6 +67,7 @@ const groups = [
       { label: 'Authentication', to: '/settings/authentication', icon: ShieldCheckIcon },
       { label: 'Monitoring configuration', to: '/settings/monitoring', icon: ActivityIcon },
       { label: 'Chart smoothing', to: '/settings/charts', icon: ActivityIcon },
+      { label: 'Speedtests', to: '/settings/speedtests', icon: GaugeIcon },
       { label: 'Provider quotas', to: '/settings/provider-quotas', icon: GaugeIcon },
       { label: 'Notifications', to: '/settings/notifications', icon: SendIcon },
       { label: 'Data retention', to: '/settings/retention', icon: DatabaseIcon },

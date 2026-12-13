@@ -23,6 +23,7 @@ import { AgentReleaseService } from './services/releases.ts'
 import { RetentionService } from './services/retention.ts'
 import { RolloutService } from './services/rollouts.ts'
 import { SpeedtestService } from './services/speedtest.ts'
+import { SpeedtestSettingsService } from './services/speedtest-settings.ts'
 import { TelemetryService } from './services/telemetry.ts'
 
 export interface ServiceContainer {
@@ -50,6 +51,7 @@ export interface ServiceContainer {
   commands: AgentCommandService
   latency: LatencyService
   speedtests: SpeedtestService
+  speedtestSettings: SpeedtestSettingsService
   operations: OperationsService
   rollouts: RolloutService
 }
@@ -86,7 +88,8 @@ export function createServices(input: {
   )
   const provisioning = new ProvisioningService(db, config, enrollment, bus, logger)
   const latency = new LatencyService(db, sqlite, config, bus, logger)
-  const speedtests = new SpeedtestService(db, config, commands, bus, logger)
+  const speedtestSettings = new SpeedtestSettingsService(db, logger)
+  const speedtests = new SpeedtestService(db, config, commands, bus, logger, speedtestSettings)
   const operations = new OperationsService(db, config, commands, audit, bus, logger)
   const rollouts = new RolloutService(db, config, provisioning, releases, audit, bus, logger)
 
@@ -115,6 +118,7 @@ export function createServices(input: {
     commands,
     latency,
     speedtests,
+    speedtestSettings,
     operations,
     rollouts,
   }

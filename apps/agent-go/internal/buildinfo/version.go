@@ -6,4 +6,4 @@ package buildinfo
 // signed release manifest. Release builds may override it with:
 //
 //	go build -ldflags "-X github.com/virgile953/monitoring/apps/agent-go/internal/buildinfo.Version=..."
-var Version = "0.5.0"
+var Version = "0.6.0"

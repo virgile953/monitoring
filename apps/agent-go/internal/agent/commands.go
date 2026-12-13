@@ -35,8 +35,11 @@ func (runtime *Runtime) handleCommand(command protocol.AgentCommand) {
 
 	timeout := 60 * time.Second
 	if command.Command == "speedtest_start" {
-		// External iperf3 runs two directions and a latency phase.
-		timeout = 180 * time.Second
+		// External iperf3 runs selection, two directions and a latency phase.
+		timeout = 420 * time.Second
+	}
+	if command.Command == "speedtest_probe" {
+		timeout = 30 * time.Second
 	}
 	if remaining := time.Duration(command.Deadline-now) * time.Millisecond; remaining > 0 && remaining < timeout {
 		timeout = remaining
@@ -86,6 +89,8 @@ func (runtime *Runtime) handleCommand(command protocol.AgentCommand) {
 		result = map[string]any{"targets": count}
 	case "speedtest_start":
 		result, commandErr = runtime.runSpeedtestCommand(ctx, command)
+	case "speedtest_probe":
+		result, commandErr = runtime.runSpeedtestProbeCommand(ctx, command)
 	case "speedtest_cancel":
 		testID, ok := command.Payload["testId"].(string)
 		if !ok || testID == "" {

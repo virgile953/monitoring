@@ -1,19 +1,22 @@
 import type {
   MachineDetail,
   MachineSummary,
+  SpeedtestAttempt,
   SpeedtestDTO,
+  SpeedtestMachineDefaultsDTO,
   SpeedtestPhase,
-  SpeedtestSelectableProviderId,
+  SpeedtestPreviewDTO,
+  SpeedtestServerDTO,
+  SpeedtestServerFallbackEvent,
+  SpeedtestSettingsDTO,
 } from '@monitoring/protocol'
 import {
-  DEFAULT_SPEEDTEST_HOST,
-  DEFAULT_SPEEDTEST_PORT,
-  DEFAULT_SPEEDTEST_PROVIDER_ID,
-  SPEEDTEST_DURATION_DEFAULT_SECONDS,
-  SPEEDTEST_DURATION_MAX_SECONDS,
-  SPEEDTEST_DURATION_MIN_SECONDS,
-  SPEEDTEST_PROVIDERS,
-  speedtestProvider,
+  formatSpeedtestCapacity,
+  parsePortExpression,
+  SPEEDTEST_ERROR_LABELS,
+  SPEEDTEST_IP_VERSIONS,
+  SPEEDTEST_SERVER_SELECTION_STRATEGIES,
+  SPEEDTEST_TRANSPORTS,
   speedtestProviderLabel,
 } from '@monitoring/protocol'
 import { formatBytes, formatDate, formatRelativeTime } from '@monitoring/shared'
@@ -26,6 +29,7 @@ import {
   GaugeIcon,
   PlayIcon,
   ServerIcon,
+  Settings2Icon,
   TimerIcon,
   UploadIcon,
   XIcon,
@@ -59,7 +63,7 @@ import { writeMachineTab } from '@/lib/machine-preferences'
 import { cn } from '@/lib/utils'
 
 const ACTIVE_STATUSES = new Set(['queued', 'running', 'cancel_requested'])
-const LIVE_PHASES: SpeedtestPhase[] = ['latency', 'download', 'upload']
+const LIVE_PHASES: SpeedtestPhase[] = ['selecting', 'latency', 'download', 'upload']
 
 function isActive(test: SpeedtestDTO | null): boolean {
   return Boolean(test && ACTIVE_STATUSES.has(test.status))
@@ -91,59 +95,19 @@ function gaugeValue(test: SpeedtestDTO | null): number {
 
 function phaseLabel(phase: SpeedtestPhase): string {
   if (phase === 'cancel_requested') return 'Cancelling'
+  if (phase === 'selecting') return 'Finding server'
   return phase.replaceAll('_', ' ')
 }
 
-function portRange(provider: { portMin: number; portMax: number }): string {
-  return provider.portMin === provider.portMax
-    ? String(provider.portMin)
-    : `${provider.portMin}–${provider.portMax}`
-}
-
-function portRangeLabel(provider: { portMin: number; portMax: number }): string {
-  return provider.portMin === provider.portMax
-    ? `port ${provider.portMin}`
-    : `ports ${provider.portMin}–${provider.portMax}`
-}
-
-function parsedTarget(providerId: SpeedtestSelectableProviderId, portText: string) {
-  const provider = speedtestProvider(providerId)
-  if (!provider) return null
-  const port = Number(portText)
-  if (!Number.isInteger(port) || port < provider.portMin || port > provider.portMax) return null
-  return { host: provider.host, port, provider }
-}
-
-function parseCustomAddress(value: string): { host: string; port: number } | null {
-  const trimmed = value.trim()
-  if (!trimmed) return null
-  let host = ''
-  let portText = ''
-  const ipv6 = trimmed.match(/^\[([^\]]+)\]:(\d+)$/)
-  if (ipv6) {
-    host = ipv6[1] ?? ''
-    portText = ipv6[2] ?? ''
-  } else {
-    const separator = trimmed.lastIndexOf(':')
-    if (separator <= 0 || separator === trimmed.length - 1) return null
-    host = trimmed.slice(0, separator)
-    portText = trimmed.slice(separator + 1)
+function serverLabel(test: SpeedtestDTO | null): string {
+  if (!test) return 'Automatic selection'
+  if (test.serverName) return test.serverName
+  if (test.serverId) return speedtestProviderLabel(test.serverId)
+  if (test.provider === 'internal-http' || test.provider === 'monitoring-server') {
+    return 'Internal HTTP'
   }
-  const port = Number(portText)
-  if (!host || !Number.isInteger(port) || port < 1 || port > 65535) return null
-  if (!validCustomHost(host)) return null
-  return { host, port }
-}
-
-function validCustomHost(host: string): boolean {
-  if (!host || host.length > 253) return false
-  if (host.includes(':')) return true
-  if (host.startsWith('-') || host.endsWith('.')) return false
-  return host.split('.').every((label) => {
-    if (!label || label.length > 63) return false
-    if (label.startsWith('-') || label.endsWith('-')) return false
-    return /^[A-Za-z0-9-]+$/.test(label)
-  })
+  if (test.targetKind === 'custom') return 'Custom server'
+  return speedtestProviderLabel(test.provider)
 }
 
 function sourceUnavailableReason(machine: MachineSummary): string | null {
@@ -153,11 +117,17 @@ function sourceUnavailableReason(machine: MachineSummary): string | null {
   return null
 }
 
+function errorLabel(code: string | null): string | null {
+  if (!code) return null
+  return SPEEDTEST_ERROR_LABELS[code as keyof typeof SPEEDTEST_ERROR_LABELS] ?? code
+}
+
 export function SpeedtestPanel({ machine, isAdmin }: { machine: MachineDetail; isAdmin: boolean }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
-  const [selectedId, setSelectedId] = useState<string | null>(null)
   const [dialogOpen, setDialogOpen] = useState(false)
+  const [defaultsOpen, setDefaultsOpen] = useState(false)
+  const [selectedTest, setSelectedTest] = useState<SpeedtestDTO | null>(null)
   const history = useQuery({
     queryKey: queryKeys.speedtests(machine.id),
     queryFn: () => api.get<SpeedtestDTO[]>(`/machines/${machine.id}/speedtests?limit=20`),
@@ -177,9 +147,7 @@ export function SpeedtestPanel({ machine, isAdmin }: { machine: MachineDetail; i
     ? live && live.id === active.id
       ? live
       : active
-    : selectedId
-      ? (history.data?.find((test) => test.id === selectedId) ?? liveCandidate ?? latest)
-      : (liveCandidate ?? latest)
+    : (selectedTest ?? liveCandidate ?? latest)
   const canRun =
     isAdmin &&
     !machine.disabled &&
@@ -216,14 +184,14 @@ export function SpeedtestPanel({ machine, isAdmin }: { machine: MachineDetail; i
   const activeTest = isActive(displayed)
   const phase = displayed?.phase ?? 'queued'
   const phaseIndex = LIVE_PHASES.indexOf(phase)
-  const displayedProvider = displayed ? speedtestProvider(displayed.provider) : undefined
-  const displayedHost = displayed?.targetHost
-    ? `${displayed.targetHost}:${displayed.targetPort}`
-    : null
   const iperf3Missing = Boolean(
     displayed?.error &&
       /iperf3[^\n]*(not installed|not found|install iperf3)/i.test(displayed.error),
   )
+  const selectedPort = displayed?.downloadPort ?? displayed?.uploadPort ?? null
+  const endpoint = displayed
+    ? `${displayed.targetHost}:${selectedPort ?? displayed.targetPort}`
+    : null
 
   return (
     <div className="space-y-2" data-testid="speedtest-panel">
@@ -235,11 +203,16 @@ export function SpeedtestPanel({ machine, isAdmin }: { machine: MachineDetail; i
                 <GaugeIcon className="size-4" /> Speedtest
               </CardTitle>
               <CardDescription>
-                Manual per-machine test executed by the agent with iperf3 against an external
-                server. Results are stored for the source machine that runs the test.
+                Manual per-machine test executed by the agent. External iPerf3 over TCP is the
+                default; internal HTTP remains available as an alternative.
               </CardDescription>
             </div>
             <div className="flex items-center gap-1.5">
+              {isAdmin ? (
+                <Button size="sm" variant="ghost" onClick={() => setDefaultsOpen(true)}>
+                  <Settings2Icon /> Defaults
+                </Button>
+              ) : null}
               {active && isAdmin ? (
                 <Button
                   size="sm"
@@ -352,7 +325,7 @@ export function SpeedtestPanel({ machine, isAdmin }: { machine: MachineDetail; i
                         phaseIndex === index ? 'text-foreground' : 'text-muted-foreground',
                       )}
                     >
-                      {item}
+                      {item === 'selecting' ? 'find' : item}
                     </span>
                   </div>
                 ))}
@@ -360,6 +333,18 @@ export function SpeedtestPanel({ machine, isAdmin }: { machine: MachineDetail; i
               <SpeedChart points={points} maximum={maximum} />
             </div>
           </div>
+
+          {activeTest && phase === 'selecting' ? (
+            <p className="mt-2 text-[11px] text-muted-foreground">
+              Finding an available server and port…
+            </p>
+          ) : null}
+
+          <AttemptLog
+            attempts={displayed?.attempts ?? []}
+            fallbacks={displayed?.serverFallbacks ?? []}
+            active={activeTest}
+          />
 
           {displayed?.error ? (
             <div
@@ -370,7 +355,12 @@ export function SpeedtestPanel({ machine, isAdmin }: { machine: MachineDetail; i
                   : 'border-destructive/30 bg-destructive/5 text-destructive',
               )}
             >
-              <div>{displayed.error}</div>
+              {displayed.errorCode ? (
+                <Badge variant="outline" className="mr-1.5">
+                  {errorLabel(displayed.errorCode)}
+                </Badge>
+              ) : null}
+              <span>{displayed.error}</span>
               {iperf3Missing ? (
                 <div className="mt-1 text-[10px] opacity-80">
                   Install iperf3 on {machine.displayName} (for example{' '}
@@ -386,22 +376,32 @@ export function SpeedtestPanel({ machine, isAdmin }: { machine: MachineDetail; i
               {machine.hostname ? ` · ${machine.hostname}` : ''}
             </div>
             <div>
-              <span className="font-medium text-foreground">Target:</span>{' '}
+              <span className="font-medium text-foreground">Server:</span>{' '}
               {displayed
-                ? `${displayedProvider?.displayName ?? speedtestProviderLabel(displayed.provider)}${
-                    displayedHost ? ` · ${displayedHost}` : ''
-                  }${displayedProvider?.capacity ? ` · ${displayedProvider.capacity}` : ''} · ${displayed.mode}`
-                : `Scaleway – Vitry · ${DEFAULT_SPEEDTEST_HOST}:${DEFAULT_SPEEDTEST_PORT} · 100 Gbps · iperf3`}
+                ? `${serverLabel(displayed)}${endpoint ? ` · ${endpoint}` : ''} · ${displayed.mode === 'http' ? 'internal HTTP' : displayed.transport}`
+                : 'Automatic selection · TCP · France preferred'}
             </div>
+            {displayed?.downloadPort || displayed?.uploadPort ? (
+              <div>
+                Ports: download {displayed.downloadPort ?? '—'} · upload{' '}
+                {displayed.uploadPort ?? '—'}
+                {displayed.selectionMs !== null ? ` · selected in ${displayed.selectionMs} ms` : ''}
+              </div>
+            ) : null}
             <div>
-              Duration: {displayed?.durationSeconds ?? SPEEDTEST_DURATION_DEFAULT_SECONDS}s per
-              direction. External iperf3 servers are shared public infrastructure and may rate-limit
-              repeated runs.
+              Duration: {displayed?.downloadDurationSeconds ?? displayed?.durationSeconds ?? 10}s
+              download · {displayed?.uploadDurationSeconds ?? displayed?.durationSeconds ?? 10}s
+              upload
+              {displayed?.configSnapshot
+                ? ` · warm-up ${displayed.configSnapshot.warmupSeconds}s · ${displayed.configSnapshot.streams} streams`
+                : ''}
             </div>
+            {displayed?.estimatedTrafficBytes !== null && displayed?.estimatedTrafficBytes ? (
+              <div>Estimated payload: {formatBytes(displayed.estimatedTrafficBytes)}</div>
+            ) : null}
             <div>
-              {displayed?.mode === 'http'
-                ? `Legacy HTTP caps: ${formatBytes(displayed.limits.maxDownloadBytes)} down · ${formatBytes(displayed.limits.maxUploadBytes)} up.`
-                : 'iperf3 runs one TCP stream per direction; the advertised provider capacity is not a guarantee.'}
+              External servers are shared public infrastructure. Advertised capacity is not a
+              guarantee and repeated runs may be rate-limited.
             </div>
           </div>
         </CardContent>
@@ -410,7 +410,9 @@ export function SpeedtestPanel({ machine, isAdmin }: { machine: MachineDetail; i
       <Card>
         <CardHeader className="pb-1">
           <CardTitle className="text-xs">Speedtest history</CardTitle>
-          <CardDescription>Persisted results for this machine, newest first.</CardDescription>
+          <CardDescription>
+            Persisted results with the actual server, ports and effective settings at test start.
+          </CardDescription>
         </CardHeader>
         <CardContent className="p-0">
           {history.isError ? (
@@ -429,8 +431,8 @@ export function SpeedtestPanel({ machine, isAdmin }: { machine: MachineDetail; i
                     <th className="px-3 py-2 font-medium">Latency</th>
                     <th className="px-3 py-2 font-medium">Download</th>
                     <th className="px-3 py-2 font-medium">Upload</th>
-                    <th className="px-3 py-2 font-medium">Source</th>
-                    <th className="px-3 py-2 font-medium">Target</th>
+                    <th className="px-3 py-2 font-medium">Server</th>
+                    <th className="px-3 py-2 font-medium">Ports</th>
                     <th className="px-3 py-2 font-medium" />
                   </tr>
                 </thead>
@@ -458,26 +460,22 @@ export function SpeedtestPanel({ machine, isAdmin }: { machine: MachineDetail; i
                       <td className="whitespace-nowrap px-3 py-1.5 tabular">
                         {test.uploadMbps !== null ? `${test.uploadMbps.toFixed(1)} Mbps` : '—'}
                       </td>
-                      <td className="whitespace-nowrap px-3 py-1.5">{machine.displayName}</td>
-                      <td
-                        className="max-w-64 px-3 py-1.5 text-[10px] text-muted-foreground"
-                        title={test.target}
-                      >
-                        <div className="font-medium text-foreground">
-                          {speedtestProviderLabel(test.provider)}
-                        </div>
+                      <td className="max-w-56 px-3 py-1.5 text-[10px] text-muted-foreground">
+                        <div className="font-medium text-foreground">{serverLabel(test)}</div>
                         <div className="truncate">
-                          {test.targetHost ? `${test.targetHost}:${test.targetPort}` : test.target}
-                          {test.durationSeconds ? ` · ${test.durationSeconds}s` : ''}
-                          {test.mode ? ` · ${test.mode}` : ''}
+                          {test.targetHost || test.target}
+                          {test.transport ? ` · ${test.transport}` : ''}
                         </div>
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-1.5 font-mono text-[10px]">
+                        {test.downloadPort ?? '—'} / {test.uploadPort ?? '—'}
                       </td>
                       <td className="px-3 py-1.5 text-right">
                         {test.live ? (
                           <Badge variant="warning">live</Badge>
                         ) : (
-                          <Button size="sm" variant="ghost" onClick={() => setSelectedId(test.id)}>
-                            View
+                          <Button size="sm" variant="ghost" onClick={() => setSelectedTest(test)}>
+                            Details
                           </Button>
                         )}
                       </td>
@@ -499,11 +497,8 @@ export function SpeedtestPanel({ machine, isAdmin }: { machine: MachineDetail; i
         open={dialogOpen}
         onOpenChange={setDialogOpen}
         machine={machine}
-        defaultDurationSeconds={
-          latest?.limits.defaultDurationSeconds ?? SPEEDTEST_DURATION_DEFAULT_SECONDS
-        }
         onStarted={(test) => {
-          setSelectedId(null)
+          setSelectedTest(null)
           void queryClient.invalidateQueries({ queryKey: queryKeys.speedtests(test.machineId) })
           if (test.machineId !== machine.id) {
             if (typeof window !== 'undefined') {
@@ -520,6 +515,68 @@ export function SpeedtestPanel({ machine, isAdmin }: { machine: MachineDetail; i
           }
         }}
       />
+      <MachineDefaultsDialog open={defaultsOpen} machine={machine} onOpenChange={setDefaultsOpen} />
+      <SpeedtestDetailsDialog
+        test={selectedTest}
+        machineName={machine.displayName}
+        onOpenChange={(open) => {
+          if (!open) setSelectedTest(null)
+        }}
+      />
+    </div>
+  )
+}
+
+function AttemptLog({
+  attempts,
+  fallbacks,
+  active,
+}: {
+  attempts: SpeedtestAttempt[]
+  fallbacks: SpeedtestServerFallbackEvent[]
+  active: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  if (!attempts.length && !fallbacks.length) return null
+  return (
+    <div className="mt-2 rounded-md border border-border/60">
+      <button
+        type="button"
+        className="flex w-full items-center justify-between px-2 py-1.5 text-[11px] font-medium hover:bg-muted/40"
+        onClick={() => setOpen((value) => !value)}
+        aria-expanded={open}
+      >
+        <span>
+          Connection attempts · {attempts.length}
+          {active ? ' (live)' : ''}
+        </span>
+        <ChevronDownIcon className={cn('size-3.5 transition-transform', open && 'rotate-180')} />
+      </button>
+      {open ? (
+        <div className="space-y-1 border-t px-2 py-1.5 text-[10px]">
+          {attempts.map((attempt, index) => (
+            <div
+              key={`${attempt.at}-${attempt.serverId}-${attempt.port}-${index}`}
+              className="flex items-center justify-between gap-2 font-mono"
+            >
+              <span className="truncate">
+                {attempt.serverName || attempt.host} · {attempt.port}
+              </span>
+              <span className={attempt.connected ? 'text-emerald-500' : 'text-muted-foreground'}>
+                {attempt.connected
+                  ? 'Connected'
+                  : `${attempt.reason}${attempt.code ? ` (${attempt.code})` : ''}`}
+              </span>
+            </div>
+          ))}
+          {fallbacks.map((fallback, index) => (
+            <div key={`${fallback.at}-${index}`} className="text-amber-600 dark:text-amber-400">
+              Server fallback: {fallback.fromServerName} → {fallback.toServerName} (
+              {fallback.reason})
+            </div>
+          ))}
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -528,36 +585,61 @@ function SpeedtestStartDialog({
   open,
   onOpenChange,
   machine,
-  defaultDurationSeconds,
   onStarted,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   machine: MachineDetail
-  defaultDurationSeconds: number
   onStarted: (test: SpeedtestDTO) => void
 }) {
   const queryClient = useQueryClient()
   const [advancedOpen, setAdvancedOpen] = useState(false)
-  const [providerId, setProviderId] = useState<SpeedtestSelectableProviderId>(
-    DEFAULT_SPEEDTEST_PROVIDER_ID,
+  const [provider, setProvider] = useState<'external-iperf3' | 'internal-http' | 'custom'>(
+    'external-iperf3',
   )
-  const [portText, setPortText] = useState(String(DEFAULT_SPEEDTEST_PORT))
-  const [customAddress, setCustomAddress] = useState(
-    `${DEFAULT_SPEEDTEST_HOST}:${DEFAULT_SPEEDTEST_PORT}`,
-  )
-  const [durationText, setDurationText] = useState(String(defaultDurationSeconds))
+  const [serverSelection, setServerSelection] =
+    useState<SpeedtestSettingsDTO['serverSelection']>('automatic')
+  const [serverId, setServerId] = useState('')
+  const [portExpression, setPortExpression] = useState('')
+  const [customHost, setCustomHost] = useState('')
+  const [customPorts, setCustomPorts] = useState('5200-5209')
+  const [transport, setTransport] = useState<'tcp' | 'udp'>('tcp')
+  const [direction, setDirection] = useState<'both' | 'download' | 'upload'>('both')
+  const [downloadDuration, setDownloadDuration] = useState('10')
+  const [uploadDuration, setUploadDuration] = useState('10')
+  const [warmup, setWarmup] = useState('2')
+  const [streams, setStreams] = useState('4')
+  const [reportingInterval, setReportingInterval] = useState('500')
+  const [ipVersion, setIpVersion] = useState<'auto' | '4' | '6'>('auto')
+  const [interfaceName, setInterfaceName] = useState('')
+  const [connectionTimeout, setConnectionTimeout] = useState('3000')
   const [sourceId, setSourceId] = useState(machine.id)
+  const [confirmHighBandwidth, setConfirmHighBandwidth] = useState(false)
+  const [initialized, setInitialized] = useState(false)
 
   useEffect(() => {
     if (!open) return
     setAdvancedOpen(false)
-    setProviderId(DEFAULT_SPEEDTEST_PROVIDER_ID)
-    setPortText(String(DEFAULT_SPEEDTEST_PORT))
-    setCustomAddress(`${DEFAULT_SPEEDTEST_HOST}:${DEFAULT_SPEEDTEST_PORT}`)
-    setDurationText(String(defaultDurationSeconds))
+    setProvider('external-iperf3')
+    setServerSelection('automatic')
+    setServerId('')
+    setPortExpression('')
+    setCustomHost('')
+    setCustomPorts('5200-5209')
+    setTransport('tcp')
+    setDirection('both')
+    setDownloadDuration('10')
+    setUploadDuration('10')
+    setWarmup('2')
+    setStreams('4')
+    setReportingInterval('500')
+    setIpVersion('auto')
+    setInterfaceName('')
+    setConnectionTimeout('3000')
     setSourceId(machine.id)
-  }, [open, machine.id, defaultDurationSeconds])
+    setConfirmHighBandwidth(false)
+    setInitialized(false)
+  }, [open, machine.id])
 
   const machineList = useQuery({
     queryKey: queryKeys.machines,
@@ -565,12 +647,92 @@ function SpeedtestStartDialog({
     enabled: open,
     refetchInterval: open ? 15_000 : false,
   })
+  const servers = useQuery({
+    queryKey: ['speedtest-servers'],
+    queryFn: () => api.get<SpeedtestServerDTO[]>('/speedtest/servers'),
+    enabled: open,
+  })
   const sourceHistory = useQuery({
     queryKey: [...queryKeys.speedtests(sourceId), 'active-check'],
     queryFn: () => api.get<SpeedtestDTO[]>(`/machines/${sourceId}/speedtests?limit=5`),
     enabled: open && Boolean(sourceId),
     refetchInterval: open ? 5_000 : false,
   })
+  const overrides = useMemo(
+    () => ({
+      provider,
+      ...(provider === 'external-iperf3'
+        ? {
+            serverSelection,
+            ...(serverSelection === 'manual' && serverId ? { preferredServerId: serverId } : {}),
+            ...(portExpression.trim() ? { portExpression: portExpression.trim() } : {}),
+          }
+        : {}),
+      ...(provider === 'custom' ? { host: customHost, portExpression: customPorts } : {}),
+      ...(provider === 'internal-http' ? { mode: 'http' as const } : {}),
+      transport,
+      direction,
+      downloadDurationSeconds: Number(downloadDuration),
+      uploadDurationSeconds: Number(uploadDuration),
+      warmupSeconds: Number(warmup),
+      streams: Number(streams),
+      reportingIntervalMs: Number(reportingInterval),
+      ipVersion,
+      interfaceName: interfaceName.trim() || null,
+      connectionTimeoutMs: Number(connectionTimeout),
+    }),
+    [
+      provider,
+      serverSelection,
+      serverId,
+      portExpression,
+      customHost,
+      customPorts,
+      transport,
+      direction,
+      downloadDuration,
+      uploadDuration,
+      warmup,
+      streams,
+      reportingInterval,
+      ipVersion,
+      interfaceName,
+      connectionTimeout,
+    ],
+  )
+  const previewBody = initialized ? overrides : {}
+  const preview = useQuery({
+    queryKey: ['speedtest-preview', sourceId, previewBody],
+    queryFn: () =>
+      api.post<SpeedtestPreviewDTO>(`/machines/${sourceId}/speedtests/preview`, previewBody),
+    enabled: open && Boolean(sourceId),
+    retry: false,
+  })
+
+  useEffect(() => {
+    if (!open || initialized || !preview.data) return
+    const effective = preview.data.settings
+    setProvider(
+      preview.data.provider === 'custom'
+        ? 'custom'
+        : preview.data.provider === 'internal-http'
+          ? 'internal-http'
+          : 'external-iperf3',
+    )
+    setServerSelection(effective.serverSelection)
+    setServerId(effective.preferredServerId ?? '')
+    setTransport(effective.transport)
+    setDirection(effective.direction)
+    setDownloadDuration(String(effective.downloadDurationSeconds))
+    setUploadDuration(String(effective.uploadDurationSeconds))
+    setWarmup(String(effective.warmupSeconds))
+    setStreams(String(effective.streams))
+    setReportingInterval(String(effective.reportingIntervalMs))
+    setIpVersion(effective.ipVersion)
+    setInterfaceName(effective.interfaceName ?? '')
+    setConnectionTimeout(String(effective.connectionTimeoutMs))
+    setInitialized(true)
+  }, [open, initialized, preview.data])
 
   const machines = useMemo(() => {
     const rows = machineList.data?.machines ?? []
@@ -583,46 +745,72 @@ function SpeedtestStartDialog({
     })
   }, [machineList.data, machine.id])
 
-  const provider = providerId === 'custom' ? undefined : speedtestProvider(providerId)
-  const customTarget = providerId === 'custom' ? parseCustomAddress(customAddress) : null
-  const target = provider ? parsedTarget(providerId, portText) : customTarget
-  const targetHost = target?.host ?? null
-  const targetPort = target?.port ?? null
-  const duration = Number(durationText)
-  const durationValid =
-    Number.isInteger(duration) &&
-    duration >= SPEEDTEST_DURATION_MIN_SECONDS &&
-    duration <= SPEEDTEST_DURATION_MAX_SECONDS
   const source = machines.find((candidate) => candidate.id === sourceId)
   const sourceReason = source ? sourceUnavailableReason(source) : 'machine list is loading'
   const sourceActive = sourceHistory.data?.some((test) => ACTIVE_STATUSES.has(test.status)) ?? false
-  const targetError = !target
-    ? providerId === 'custom'
-      ? 'Enter a host and port, for example speed.example.net:5200'
-      : provider
-        ? `${provider.displayName} supports TCP ports ${portRange(provider)}`
-        : 'Select a target'
+  const parsedPorts = portExpression.trim()
+    ? parsePortExpression(portExpression, preview.data?.settings.maxExpandedPorts ?? 128)
     : null
-  const durationError = durationValid
-    ? null
-    : `Use a whole number between ${SPEEDTEST_DURATION_MIN_SECONDS} and ${SPEEDTEST_DURATION_MAX_SECONDS} seconds`
-  const sourceError = sourceReason
-    ? `${source?.displayName ?? 'The selected machine'} cannot run a speedtest: ${sourceReason}`
-    : sourceActive
-      ? 'A speedtest is already running on the selected machine'
-      : null
-  const validationError = targetError ?? durationError ?? sourceError
-  const canSubmit = !validationError && !sourceActive && Boolean(source) && !sourceReason
+  const customParsed = parsePortExpression(
+    customPorts,
+    preview.data?.settings.maxExpandedPorts ?? 128,
+  )
+  const numericLimitsError = (() => {
+    if (!preview.data) return null
+    const limits = preview.data.settings
+    const values = [
+      ['Download duration', Number(downloadDuration), 1, limits.maxDurationSeconds],
+      ['Upload duration', Number(uploadDuration), 1, limits.maxDurationSeconds],
+      ['Warm-up', Number(warmup), 0, 60],
+      ['Streams', Number(streams), 1, limits.maxStreams],
+      ['Reporting interval', Number(reportingInterval), 100, 5000],
+      ['Connection timeout', Number(connectionTimeout), 500, 30000],
+    ] as const
+    for (const [label, value, minimum, maximum] of values) {
+      if (!Number.isInteger(value) || value < minimum || value > maximum) {
+        return `${label} must be a whole number between ${minimum} and ${maximum}`
+      }
+    }
+    if (Number(warmup) > Math.min(Number(downloadDuration), Number(uploadDuration)) - 1) {
+      return 'Warm-up must be shorter than the shortest measured direction'
+    }
+    return null
+  })()
+  const validationError =
+    numericLimitsError ??
+    (provider === 'custom' && !customHost.trim()
+      ? 'Enter a custom hostname or IP address'
+      : provider === 'custom' && !customParsed.valid
+        ? (customParsed.error ?? 'Invalid custom ports')
+        : parsedPorts && !parsedPorts.valid
+          ? (parsedPorts.error ?? 'Invalid port expression')
+          : provider === 'external-iperf3' && serverSelection === 'manual' && !serverId
+            ? 'Select a server or use automatic selection'
+            : preview.error
+              ? preview.error.message
+              : preview.data?.reason && !preview.data.canStart
+                ? preview.data.reason
+                : sourceReason
+                  ? `${source?.displayName ?? 'The selected machine'} cannot run a speedtest: ${sourceReason}`
+                  : sourceActive
+                    ? 'A speedtest is already running on the selected machine'
+                    : null)
+  const needsConfirmation = Boolean(preview.data?.highBandwidth)
+  const canSubmit =
+    initialized &&
+    !validationError &&
+    !sourceActive &&
+    Boolean(source) &&
+    !sourceReason &&
+    preview.data?.canStart !== false &&
+    (!needsConfirmation || confirmHighBandwidth)
 
   const start = useMutation({
     mutationFn: () => {
-      if (!target || !source || !durationValid) throw new Error('Invalid speedtest configuration')
+      if (!source) throw new Error('Invalid speedtest configuration')
       return api.post<SpeedtestDTO>(`/machines/${source.id}/speedtests`, {
-        provider: providerId,
-        ...(providerId === 'custom' ? { host: target.host } : {}),
-        port: target.port,
-        durationSeconds: duration,
-        mode: 'iperf3',
+        ...overrides,
+        confirmHighBandwidth,
       })
     },
     onSuccess: (test) => {
@@ -634,29 +822,33 @@ function SpeedtestStartDialog({
     onError: (error) => toast.error(error.message),
   })
 
-  const providerDisplay = provider?.displayName ?? 'Custom server'
-  const providerCapacity = provider?.capacity ?? 'Custom target'
-
-  function changeProvider(value: string) {
-    const next = value as SpeedtestSelectableProviderId
-    setProviderId(next)
-    const definition = speedtestProvider(next)
-    if (definition) {
-      setPortText(String(definition.defaultPort))
-    }
-  }
+  const selectedCandidate =
+    preview.data?.candidates.find((candidate) => candidate.serverId === serverId) ??
+    preview.data?.candidates[0]
+  const targetSummary =
+    provider === 'internal-http'
+      ? 'Monitoring server (internal HTTP)'
+      : provider === 'custom'
+        ? `Custom server · ${customHost || '—'} · ${customParsed.valid ? `${customParsed.count} port(s)` : 'invalid ports'}`
+        : serverSelection === 'manual'
+          ? selectedCandidate
+            ? `${selectedCandidate.name} · ${selectedCandidate.host} · ${selectedCandidate.ports.length} port(s)`
+            : 'Manual server not selected'
+          : `${serverSelection === 'automatic' ? 'Automatic' : serverSelection.replaceAll('-', ' ')} selection · ${preview.data?.candidates.length ?? 0} eligible server(s)`
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-xl" data-testid="speedtest-dialog">
+      <DialogContent
+        className="max-h-[90vh] max-w-2xl overflow-y-auto"
+        data-testid="speedtest-dialog"
+      >
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <ServerIcon className="size-4" /> Run speedtest
           </DialogTitle>
           <DialogDescription>
-            Confirm the source machine and external iperf3 target. The test downloads and uploads
-            for the configured duration on each direction, and results are stored for the source
-            machine.
+            Confirm the source machine, provider and effective settings. The agent selects the
+            server and port locally and streams connection attempts back to this dialog.
           </DialogDescription>
         </DialogHeader>
 
@@ -668,19 +860,29 @@ function SpeedtestStartDialog({
           </div>
           <div data-testid="speedtest-target-summary">
             <span className="text-muted-foreground">Target:</span>{' '}
-            <span className="font-medium">{providerDisplay}</span>
-            {` · ${providerCapacity} · ${targetHost ?? '—'}:${targetPort ?? '—'} · iperf3`}
+            <span className="font-medium">{targetSummary}</span>
           </div>
           <div>
-            <span className="text-muted-foreground">Duration:</span>{' '}
-            <span className="font-medium">{durationValid ? `${duration}s` : durationText}</span> per
-            direction
+            <span className="text-muted-foreground">Effective:</span>{' '}
+            {provider === 'internal-http'
+              ? 'internal HTTP transfer'
+              : `${transport.toUpperCase()} · ${direction} · ${downloadDuration}/${uploadDuration}s · ${streams} streams · ${ipVersion === 'auto' ? 'auto IP' : `IPv${ipVersion}`}`}
+          </div>
+          <div data-testid="speedtest-estimate">
+            <span className="text-muted-foreground">Estimated traffic:</span>{' '}
+            <span className={needsConfirmation ? 'font-medium text-amber-600' : 'font-medium'}>
+              {preview.data ? formatBytes(preview.data.estimatedTrafficBytes) : '—'}
+            </span>
+            {preview.data
+              ? ` (${formatSpeedtestCapacity(Math.round(preview.data.estimatedMbps))} ceiling)`
+              : ''}
           </div>
         </div>
 
         <p className="text-[10px] text-muted-foreground">
-          The public servers are shared infrastructure and may rate-limit repeated runs. The source
+          External servers are shared infrastructure and may rate-limit repeated runs. The source
           agent needs the <code className="rounded bg-black/10 px-1">iperf3</code> binary installed.
+          UDP requires a configured bitrate and never runs at maximum bandwidth.
         </p>
 
         <div>
@@ -704,138 +906,296 @@ function SpeedtestStartDialog({
               data-testid="speedtest-advanced"
               className="mt-2 space-y-3 rounded-md border border-border/60 p-3"
             >
-              <div className="space-y-1">
-                <Label htmlFor="speedtest-provider">Remote server</Label>
-                <Select value={providerId} onValueChange={changeProvider}>
-                  <SelectTrigger
-                    id="speedtest-provider"
-                    aria-label="Speedtest provider"
-                    data-testid="speedtest-provider"
-                    className="w-full"
+              <div className="grid gap-2 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label htmlFor="speedtest-provider">Provider</Label>
+                  <Select
+                    value={provider}
+                    onValueChange={(value) =>
+                      setProvider(value as 'external-iperf3' | 'internal-http' | 'custom')
+                    }
                   >
-                    <SelectValue placeholder="Select a provider" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {SPEEDTEST_PROVIDERS.map((entry) => (
-                      <SelectItem key={entry.id} value={entry.id} textValue={entry.displayName}>
-                        <span className="flex flex-col items-start">
-                          <span>
-                            {entry.displayName} · {entry.capacity}
-                          </span>
-                          <span className="text-[10px] text-muted-foreground">
-                            {entry.host}:{entry.defaultPort} · {portRangeLabel(entry)}
-                          </span>
-                        </span>
-                      </SelectItem>
-                    ))}
-                    <SelectItem value="custom" textValue="Custom server">
-                      <span className="flex flex-col items-start">
-                        <span>Custom server</span>
-                        <span className="text-[10px] text-muted-foreground">
-                          Enter any host and TCP port
-                        </span>
-                      </span>
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
+                    <SelectTrigger
+                      id="speedtest-provider"
+                      data-testid="speedtest-provider"
+                      className="w-full"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="external-iperf3">External iPerf3 registry</SelectItem>
+                      <SelectItem value="internal-http">Internal HTTP (alternative)</SelectItem>
+                      <SelectItem value="custom">Custom iPerf3 target</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="speedtest-source">Source machine</Label>
+                  <Select value={sourceId} onValueChange={setSourceId}>
+                    <SelectTrigger
+                      id="speedtest-source"
+                      data-testid="speedtest-source"
+                      className="w-full"
+                    >
+                      <SelectValue placeholder="Select a machine" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {machines.map((candidate) => {
+                        const reason = sourceUnavailableReason(candidate)
+                        return (
+                          <SelectItem
+                            key={candidate.id}
+                            value={candidate.id}
+                            disabled={reason !== null}
+                            textValue={candidate.displayName}
+                          >
+                            {candidate.displayName} · {candidate.status}
+                            {reason ? ` · ${reason}` : ''}
+                          </SelectItem>
+                        )
+                      })}
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
 
-              {providerId === 'custom' ? (
-                <div className="space-y-1">
-                  <Label htmlFor="speedtest-custom-address">Custom address</Label>
-                  <Input
-                    id="speedtest-custom-address"
-                    data-testid="speedtest-custom-address"
-                    aria-label="Custom server address"
-                    placeholder="host:port, for example speed.example.net:5200"
-                    value={customAddress}
-                    onChange={(event) => setCustomAddress(event.target.value)}
-                  />
-                  <p className="text-[10px] text-muted-foreground">Required format: host:port</p>
-                </div>
-              ) : (
-                <div className="space-y-1">
-                  <Label htmlFor="speedtest-port">Port</Label>
-                  <Input
-                    id="speedtest-port"
-                    data-testid="speedtest-port"
-                    aria-label="Server port"
-                    type="number"
-                    min={provider?.portMin}
-                    max={provider?.portMax}
-                    value={portText}
-                    disabled={Boolean(provider && provider.portMin === provider.portMax)}
-                    onChange={(event) => setPortText(event.target.value)}
-                  />
-                  <p className="text-[10px] text-muted-foreground">
-                    {provider
-                      ? `Supported ports: ${portRange(provider)} (default ${provider.defaultPort})`
-                      : ''}
-                  </p>
-                </div>
-              )}
+              {provider === 'external-iperf3' ? (
+                <>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <div className="space-y-1">
+                      <Label>Server selection</Label>
+                      <Select
+                        value={serverSelection}
+                        onValueChange={(value) =>
+                          setServerSelection(value as SpeedtestSettingsDTO['serverSelection'])
+                        }
+                      >
+                        <SelectTrigger data-testid="speedtest-server-selection" className="w-full">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {SPEEDTEST_SERVER_SELECTION_STRATEGIES.map((strategy) => (
+                            <SelectItem key={strategy} value={strategy}>
+                              {strategy === 'automatic'
+                                ? 'Automatic (balanced, recommended)'
+                                : strategy.replaceAll('-', ' ')}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-1">
+                      <Label>Server</Label>
+                      <Select
+                        value={serverId || 'none'}
+                        onValueChange={(value) => setServerId(value === 'none' ? '' : value)}
+                        disabled={serverSelection !== 'manual'}
+                      >
+                        <SelectTrigger data-testid="speedtest-server" className="w-full">
+                          <SelectValue placeholder="Automatic" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="none">Automatic</SelectItem>
+                          {(servers.data ?? []).map((server) => (
+                            <SelectItem
+                              key={server.id}
+                              value={server.id}
+                              disabled={!server.enabled}
+                              textValue={server.name}
+                            >
+                              {server.name} · {server.host} ·{' '}
+                              {formatSpeedtestCapacity(server.capacityMbps)}
+                              {server.enabled ? '' : ' · disabled'}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="speedtest-ports">Port override (optional)</Label>
+                    <Input
+                      id="speedtest-ports"
+                      data-testid="speedtest-port"
+                      placeholder="For example 5202,5207,5204-5209"
+                      value={portExpression}
+                      onChange={(event) => setPortExpression(event.target.value)}
+                    />
+                    <p className="text-[10px] text-muted-foreground">
+                      {parsedPorts
+                        ? parsedPorts.valid
+                          ? `${parsedPorts.count} valid ports, deduplicated automatically`
+                          : parsedPorts.error
+                        : 'Leave blank to use every port published by the selected server.'}
+                    </p>
+                  </div>
+                </>
+              ) : null}
 
-              <div className="space-y-1">
-                <Label htmlFor="speedtest-duration">Test duration (seconds)</Label>
-                <Input
-                  id="speedtest-duration"
-                  data-testid="speedtest-duration"
-                  aria-label="Test duration in seconds"
-                  type="number"
-                  min={SPEEDTEST_DURATION_MIN_SECONDS}
-                  max={SPEEDTEST_DURATION_MAX_SECONDS}
-                  value={durationText}
-                  onChange={(event) => setDurationText(event.target.value)}
-                />
-                <p className="text-[10px] text-muted-foreground">
-                  Each direction runs for this many seconds (limited by total timeout).
+              {provider === 'custom' ? (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <Label htmlFor="speedtest-custom-host">Custom hostname / IP</Label>
+                    <Input
+                      id="speedtest-custom-host"
+                      value={customHost}
+                      placeholder="speed.example.net"
+                      onChange={(event) => setCustomHost(event.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="speedtest-custom-ports">Ports</Label>
+                    <Input
+                      id="speedtest-custom-ports"
+                      value={customPorts}
+                      onChange={(event) => setCustomPorts(event.target.value)}
+                    />
+                    <p className="text-[10px] text-muted-foreground">
+                      {customParsed.valid
+                        ? `${customParsed.count} valid ports`
+                        : customParsed.error}
+                    </p>
+                  </div>
+                </div>
+              ) : null}
+
+              {provider === 'internal-http' ? (
+                <p className="rounded-md border border-border/60 bg-muted/20 px-2 py-1.5 text-[11px] text-muted-foreground">
+                  Internal HTTP measures the agent ↔ monitoring server path with the configured
+                  download/upload caps. It remains available for compatibility and does not use the
+                  external registry.
                 </p>
-              </div>
+              ) : null}
 
-              <div className="space-y-1">
-                <Label htmlFor="speedtest-source">Source machine</Label>
-                <Select value={sourceId} onValueChange={setSourceId}>
-                  <SelectTrigger
-                    id="speedtest-source"
-                    aria-label="Source machine"
-                    data-testid="speedtest-source"
-                    className="w-full"
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="space-y-1">
+                  <Label>Transport</Label>
+                  <Select
+                    value={transport}
+                    onValueChange={(value) => setTransport(value as 'tcp' | 'udp')}
                   >
-                    <SelectValue placeholder="Select a machine" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {machines.map((candidate) => {
-                      const reason = sourceUnavailableReason(candidate)
-                      return (
-                        <SelectItem
-                          key={candidate.id}
-                          value={candidate.id}
-                          disabled={reason !== null}
-                          textValue={candidate.displayName}
-                        >
-                          <span className="flex flex-col items-start">
-                            <span>
-                              {candidate.displayName}
-                              {candidate.id === machine.id ? ' (current)' : ''}
-                            </span>
-                            <span className="text-[10px] text-muted-foreground">
-                              {candidate.hostname || candidate.id} · {candidate.status}
-                              {reason ? ` · ${reason}` : ' · speedtest ready'}
-                            </span>
-                          </span>
+                    <SelectTrigger className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {SPEEDTEST_TRANSPORTS.map((value) => (
+                        <SelectItem key={value} value={value}>
+                          {value.toUpperCase()}
                         </SelectItem>
-                      )
-                    })}
-                  </SelectContent>
-                </Select>
-                <p className="text-[10px] text-muted-foreground">
-                  The test runs on this machine's agent and results are stored for it. Offline
-                  machines and agents without the speedtest capability cannot be selected.
-                </p>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1">
+                  <Label>Direction</Label>
+                  <Select
+                    value={direction}
+                    onValueChange={(value) => setDirection(value as 'both' | 'download' | 'upload')}
+                  >
+                    <SelectTrigger className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="both">Download and upload</SelectItem>
+                      <SelectItem value="download">Download only</SelectItem>
+                      <SelectItem value="upload">Upload only</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1">
+                  <Label>IP version</Label>
+                  <Select
+                    value={ipVersion}
+                    onValueChange={(value) => setIpVersion(value as 'auto' | '4' | '6')}
+                  >
+                    <SelectTrigger className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {SPEEDTEST_IP_VERSIONS.map((value) => (
+                        <SelectItem key={value} value={value}>
+                          {value === 'auto' ? 'Automatic' : `IPv${value}`}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <NumberInput
+                  label="Download seconds"
+                  testId="speedtest-download-duration"
+                  value={downloadDuration}
+                  onChange={setDownloadDuration}
+                />
+                <NumberInput
+                  label="Upload seconds"
+                  testId="speedtest-upload-duration"
+                  value={uploadDuration}
+                  onChange={setUploadDuration}
+                />
+                <NumberInput label="Warm-up seconds" value={warmup} onChange={setWarmup} />
+                <NumberInput label="Streams" value={streams} onChange={setStreams} />
+                <NumberInput
+                  label="Reporting interval (ms)"
+                  value={reportingInterval}
+                  onChange={setReportingInterval}
+                />
+                <NumberInput
+                  label="Connection timeout (ms)"
+                  value={connectionTimeout}
+                  onChange={setConnectionTimeout}
+                />
+                <div className="space-y-1">
+                  <Label htmlFor="speedtest-interface">Network interface</Label>
+                  <Input
+                    id="speedtest-interface"
+                    value={interfaceName}
+                    placeholder="auto"
+                    onChange={(event) => setInterfaceName(event.target.value)}
+                  />
+                </div>
               </div>
+
+              {transport === 'udp' ? (
+                <p className="text-[10px] text-amber-600 dark:text-amber-400">
+                  UDP is rate-limited by the global maximum aggregate bitrate; it never runs at line
+                  rate. The server must support UDP.
+                </p>
+              ) : null}
             </div>
           ) : null}
         </div>
+
+        {preview.data && preview.data.candidates.length > 0 && provider === 'external-iperf3' ? (
+          <div className="rounded-md border border-border/60 p-2 text-[10px]">
+            <div className="mb-1 font-medium text-muted-foreground">Eligible candidates</div>
+            <div className="space-y-0.5">
+              {preview.data.candidates.map((candidate, index) => (
+                <div key={candidate.serverId} className="flex justify-between font-mono">
+                  <span>
+                    {index + 1}. {candidate.name} · {candidate.host}
+                  </span>
+                  <span>{candidate.ports.length} ports</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        {needsConfirmation ? (
+          <label className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/5 px-2 py-1.5 text-[11px]">
+            <input
+              type="checkbox"
+              data-testid="speedtest-confirm-high-bandwidth"
+              checked={confirmHighBandwidth}
+              onChange={(event) => setConfirmHighBandwidth(event.target.checked)}
+            />
+            <span>
+              This test may transfer{' '}
+              {preview.data ? formatBytes(preview.data.estimatedTrafficBytes) : 'a large amount'} of
+              traffic. Confirm that this high-bandwidth test is intentional.
+            </span>
+          </label>
+        ) : null}
 
         {validationError ? (
           <p className="text-xs text-destructive" data-testid="speedtest-validation">
@@ -858,6 +1218,404 @@ function SpeedtestStartDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  )
+}
+
+function NumberInput({
+  label,
+  value,
+  testId,
+  onChange,
+}: {
+  label: string
+  value: string
+  testId?: string
+  onChange: (value: string) => void
+}) {
+  return (
+    <div className="space-y-1">
+      <Label className="text-[11px]">{label}</Label>
+      <Input
+        type="number"
+        data-testid={testId}
+        className="h-8 text-xs"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </div>
+  )
+}
+
+function MachineDefaultsDialog({
+  open,
+  machine,
+  onOpenChange,
+}: {
+  open: boolean
+  machine: MachineDetail
+  onOpenChange: (open: boolean) => void
+}) {
+  const queryClient = useQueryClient()
+  const settingsQuery = useQuery({
+    queryKey: queryKeys.settings,
+    queryFn: () => api.get<{ speedtest: SpeedtestSettingsDTO }>('/settings'),
+    enabled: open,
+  })
+  const defaults = useQuery({
+    queryKey: ['speedtest-machine-defaults', machine.id],
+    queryFn: () =>
+      api.get<SpeedtestMachineDefaultsDTO>(`/machines/${machine.id}/speedtest-defaults`),
+    enabled: open,
+  })
+  const servers = useQuery({
+    queryKey: ['speedtest-servers'],
+    queryFn: () => api.get<SpeedtestServerDTO[]>('/speedtest/servers'),
+    enabled: open,
+  })
+  const [overrides, setOverrides] = useState<Partial<SpeedtestSettingsDTO>>({})
+  useEffect(() => {
+    if (open) setOverrides(defaults.data?.overrides ?? {})
+  }, [open, defaults.data])
+  const save = useMutation({
+    mutationFn: () =>
+      api.patch<SpeedtestMachineDefaultsDTO>(
+        `/machines/${machine.id}/speedtest-defaults`,
+        overrides,
+      ),
+    onSuccess: () => {
+      toast.success('Machine speedtest defaults saved')
+      void queryClient.invalidateQueries({
+        queryKey: ['speedtest-machine-defaults', machine.id],
+      })
+      onOpenChange(false)
+    },
+    onError: (error) => toast.error(error.message),
+  })
+  const global = settingsQuery.data?.speedtest
+  const set = <K extends keyof SpeedtestSettingsDTO>(
+    key: K,
+    value: SpeedtestSettingsDTO[K] | undefined,
+  ) =>
+    setOverrides((current) => {
+      const next = { ...current }
+      if (value === undefined) delete next[key]
+      else next[key] = value
+      return next
+    })
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[90vh] max-w-xl overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Speedtest defaults · {machine.displayName}</DialogTitle>
+          <DialogDescription>
+            Leave a field blank to inherit the global setting. Per-test overrides still win.
+          </DialogDescription>
+        </DialogHeader>
+        {defaults.isLoading || settingsQuery.isLoading ? (
+          <p className="text-xs text-muted-foreground">Loading…</p>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <Label className="text-[11px]">Provider</Label>
+              <Select
+                value={overrides.provider ?? 'inherit'}
+                onValueChange={(value) =>
+                  set(
+                    'provider',
+                    value === 'inherit' ? undefined : (value as SpeedtestSettingsDTO['provider']),
+                  )
+                }
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="inherit">Inherit ({global?.provider})</SelectItem>
+                  <SelectItem value="external-iperf3">External iPerf3</SelectItem>
+                  <SelectItem value="internal-http">Internal HTTP</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-[11px]">Transport</Label>
+              <Select
+                value={overrides.transport ?? 'inherit'}
+                onValueChange={(value) =>
+                  set('transport', value === 'inherit' ? undefined : (value as 'tcp' | 'udp'))
+                }
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="inherit">Inherit ({global?.transport})</SelectItem>
+                  <SelectItem value="tcp">TCP</SelectItem>
+                  <SelectItem value="udp">UDP</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-[11px]">Server selection</Label>
+              <Select
+                value={overrides.serverSelection ?? 'inherit'}
+                onValueChange={(value) =>
+                  set(
+                    'serverSelection',
+                    value === 'inherit'
+                      ? undefined
+                      : (value as SpeedtestSettingsDTO['serverSelection']),
+                  )
+                }
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="inherit">Inherit ({global?.serverSelection})</SelectItem>
+                  {SPEEDTEST_SERVER_SELECTION_STRATEGIES.map((strategy) => (
+                    <SelectItem key={strategy} value={strategy}>
+                      {strategy.replaceAll('-', ' ')}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-[11px]">Preferred server</Label>
+              <Select
+                value={overrides.preferredServerId ?? 'inherit'}
+                onValueChange={(value) =>
+                  set('preferredServerId', value === 'inherit' ? undefined : value)
+                }
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="inherit">
+                    Inherit ({global?.preferredServerId ?? 'automatic'})
+                  </SelectItem>
+                  {(servers.data ?? []).map((server) => (
+                    <SelectItem key={server.id} value={server.id}>
+                      {server.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-[11px]">IP version</Label>
+              <Select
+                value={overrides.ipVersion ?? 'inherit'}
+                onValueChange={(value) =>
+                  set('ipVersion', value === 'inherit' ? undefined : (value as 'auto' | '4' | '6'))
+                }
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="inherit">Inherit ({global?.ipVersion})</SelectItem>
+                  <SelectItem value="auto">Automatic</SelectItem>
+                  <SelectItem value="4">IPv4</SelectItem>
+                  <SelectItem value="6">IPv6</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-[11px]">Network interface</Label>
+              <Input
+                value={overrides.interfaceName ?? ''}
+                placeholder={`inherit (${global?.interfaceName ?? 'auto'})`}
+                onChange={(event) => set('interfaceName', event.target.value || undefined)}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-[11px]">Streams</Label>
+              <Input
+                type="number"
+                value={overrides.streams ?? ''}
+                placeholder={`inherit (${global?.streams})`}
+                onChange={(event) =>
+                  set('streams', event.target.value === '' ? undefined : Number(event.target.value))
+                }
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-[11px]">Download duration (s)</Label>
+              <Input
+                type="number"
+                value={overrides.downloadDurationSeconds ?? ''}
+                placeholder={`inherit (${global?.downloadDurationSeconds})`}
+                onChange={(event) =>
+                  set(
+                    'downloadDurationSeconds',
+                    event.target.value === '' ? undefined : Number(event.target.value),
+                  )
+                }
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-[11px]">Upload duration (s)</Label>
+              <Input
+                type="number"
+                value={overrides.uploadDurationSeconds ?? ''}
+                placeholder={`inherit (${global?.uploadDurationSeconds})`}
+                onChange={(event) =>
+                  set(
+                    'uploadDurationSeconds',
+                    event.target.value === '' ? undefined : Number(event.target.value),
+                  )
+                }
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-[11px]">Warm-up (s)</Label>
+              <Input
+                type="number"
+                value={overrides.warmupSeconds ?? ''}
+                placeholder={`inherit (${global?.warmupSeconds})`}
+                onChange={(event) =>
+                  set(
+                    'warmupSeconds',
+                    event.target.value === '' ? undefined : Number(event.target.value),
+                  )
+                }
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-[11px]">Max aggregate bitrate (Mbps)</Label>
+              <Input
+                type="number"
+                value={overrides.maxAggregateBitrateMbps ?? ''}
+                placeholder="inherit"
+                onChange={(event) =>
+                  set(
+                    'maxAggregateBitrateMbps',
+                    event.target.value === '' ? undefined : Number(event.target.value),
+                  )
+                }
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-[11px]">Max estimated traffic (GiB)</Label>
+              <Input
+                type="number"
+                value={
+                  overrides.maxEstimatedTrafficBytes
+                    ? Number((overrides.maxEstimatedTrafficBytes / 1024 ** 3).toFixed(2))
+                    : ''
+                }
+                placeholder="inherit"
+                onChange={(event) =>
+                  set(
+                    'maxEstimatedTrafficBytes',
+                    event.target.value === ''
+                      ? undefined
+                      : Math.round(Number(event.target.value) * 1024 ** 3),
+                  )
+                }
+              />
+            </div>
+          </div>
+        )}
+        <DialogFooter>
+          <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button size="sm" disabled={save.isPending} onClick={() => save.mutate()}>
+            {save.isPending ? 'Saving…' : 'Save defaults'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function SpeedtestDetailsDialog({
+  test,
+  machineName,
+  onOpenChange,
+}: {
+  test: SpeedtestDTO | null
+  machineName: string
+  onOpenChange: (open: boolean) => void
+}) {
+  if (!test) return null
+  const snapshot = test.configSnapshot
+  return (
+    <Dialog open onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Speedtest details</DialogTitle>
+          <DialogDescription>
+            {machineName} · {formatDate(test.createdAt)} · snapshot taken at test start
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-2 text-xs sm:grid-cols-2">
+          <Detail label="Status" value={test.status} />
+          <Detail label="Error code" value={test.errorCode ?? '—'} />
+          <Detail label="Provider / transport" value={`${test.provider} / ${test.transport}`} />
+          <Detail label="Server" value={serverLabel(test)} />
+          <Detail
+            label="Host / resolved IP"
+            value={`${test.targetHost || '—'} / ${test.resolvedIp ?? '—'}`}
+          />
+          <Detail
+            label="Download / upload port"
+            value={`${test.downloadPort ?? '—'} / ${test.uploadPort ?? '—'}`}
+          />
+          <Detail
+            label="Requested / effective streams"
+            value={`${test.requestedStreams ?? '—'} / ${test.effectiveStreams ?? '—'}`}
+          />
+          <Detail
+            label="Requested duration (down/up)"
+            value={`${test.downloadDurationSeconds ?? test.durationSeconds}s / ${test.uploadDurationSeconds ?? test.durationSeconds}s`}
+          />
+          <Detail
+            label="Actual duration (down/up)"
+            value={`${test.actualDownloadDurationMs ? `${(test.actualDownloadDurationMs / 1000).toFixed(1)}s` : '—'} / ${test.actualUploadDurationMs ? `${(test.actualUploadDurationMs / 1000).toFixed(1)}s` : '—'}`}
+          />
+          <Detail label="Port strategy" value={test.portStrategy ?? '—'} />
+          <Detail
+            label="Selection time"
+            value={test.selectionMs !== null ? `${test.selectionMs} ms` : '—'}
+          />
+          <Detail label="Bytes transferred" value={formatBytes(test.bytesTransferred)} />
+          <Detail
+            label="Estimated traffic"
+            value={test.estimatedTrafficBytes ? formatBytes(test.estimatedTrafficBytes) : '—'}
+          />
+        </div>
+        {snapshot ? (
+          <div className="rounded-md border p-2 text-[10px]">
+            <div className="mb-1 font-medium text-muted-foreground">
+              Effective settings snapshot
+            </div>
+            <pre className="max-h-48 overflow-auto whitespace-pre-wrap font-mono">
+              {JSON.stringify(snapshot, null, 2)}
+            </pre>
+          </div>
+        ) : null}
+        <AttemptLog attempts={test.attempts} fallbacks={test.serverFallbacks} active={test.live} />
+        {test.error ? <p className="text-xs text-destructive">{test.error}</p> : null}
+        <DialogFooter>
+          <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
+            Close
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function Detail({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-md border border-border/60 px-2 py-1.5">
+      <div className="text-[9px] uppercase tracking-wider text-muted-foreground">{label}</div>
+      <div className="mt-0.5 font-medium break-words">{value}</div>
+    </div>
   )
 }
 
@@ -1011,5 +1769,6 @@ function SpeedChart({ points, maximum }: { points: SpeedtestDTO['points']; maxim
 function phaseColor(phase: SpeedtestPhase): string {
   if (phase === 'upload') return 'var(--chart-4)'
   if (phase === 'latency') return 'var(--chart-3)'
+  if (phase === 'selecting') return 'var(--chart-5)'
   return 'var(--chart-2)'
 }

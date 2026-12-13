@@ -20,6 +20,7 @@ const TABS: Array<{ section: string; label: string; path: string }> = [
   { section: 'monitoring', label: 'Monitoring', path: '/settings/monitoring' },
   { section: 'charts', label: 'Charts', path: '/settings/charts' },
   { section: 'retention', label: 'Data retention', path: '/settings/retention' },
+  { section: 'speedtest', label: 'Speedtests', path: '/settings/speedtests' },
 ]
 
 export function SettingsTabs({ active }: { active: string }) {
@@ -146,6 +147,7 @@ const FIELDS: Record<SettingsSection, FieldDef[]> = {
     },
     { key: 'sessionExpiryDays', label: 'Session lifetime', kind: 'number', suffix: 'days' },
   ],
+  speedtest: [],
 }
 
 export function SettingsFormPage({
@@ -268,6 +270,10 @@ const sectionCopy: Record<SettingsSection, { title: string; description: string 
   authentication: {
     title: 'Authentication',
     description: 'Session policy and two-factor requirements for administrator accounts.',
+  },
+  speedtest: {
+    title: 'Speedtests',
+    description: 'Centralized external iperf3 configuration, server registry and safety limits.',
   },
 }
 

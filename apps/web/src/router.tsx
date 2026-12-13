@@ -20,6 +20,7 @@ import {
   settingsMonitoringRoute,
   settingsRetentionRoute,
 } from '@/pages/settings/sections'
+import { speedtestSettingsRoute } from '@/pages/settings/speedtests'
 import { rootRoute } from '@/routes/root'
 
 export const routeTree = rootRoute.addChildren([
@@ -41,6 +42,7 @@ export const routeTree = rootRoute.addChildren([
   quotasRoute,
   notificationsRoute,
   backupsRoute,
+  speedtestSettingsRoute,
   loginRoute,
 ])
 

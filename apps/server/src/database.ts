@@ -10,6 +10,7 @@ import {
 } from '@monitoring/database'
 import type { AppConfig } from './config.ts'
 import type { Logger } from './logger.ts'
+import { SpeedtestSettingsService } from './services/speedtest-settings.ts'
 import { seedSettings } from './settings.ts'
 
 export interface DatabaseRuntime extends DatabaseHandle {
@@ -24,6 +25,7 @@ export function initDatabase(config: AppConfig, logger: Logger): DatabaseRuntime
   try {
     runMigrations(handle.db)
     seedSettings(handle.db)
+    new SpeedtestSettingsService(handle.db, logger).seed()
     seedAlertRules(handle.db)
   } catch (error) {
     handle.sqlite.close()

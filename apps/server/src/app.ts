@@ -18,13 +18,24 @@ import {
   services as servicesTable,
   telemetrySnapshots,
 } from '@monitoring/database'
-import type { AppSettingsDTO } from '@monitoring/protocol'
+import type {
+  AppSettingsDTO,
+  SpeedtestLaunchOverrides,
+  SpeedtestSettingsDTO,
+} from '@monitoring/protocol'
 import {
   type EnrollmentRequest,
   EnrollmentRequestSchema,
+  SPEEDTEST_DIRECTION_MODES,
   SPEEDTEST_DURATION_MAX_SECONDS,
   SPEEDTEST_DURATION_MIN_SECONDS,
-  SPEEDTEST_SELECTABLE_PROVIDER_IDS,
+  SPEEDTEST_IP_VERSIONS,
+  SPEEDTEST_PORT_STRATEGIES,
+  SPEEDTEST_PROVIDER_TYPES,
+  SPEEDTEST_SERVER_CLASSIFICATIONS,
+  SPEEDTEST_SERVER_IP_VERSIONS,
+  SPEEDTEST_SERVER_SELECTION_STRATEGIES,
+  SPEEDTEST_TRANSPORTS,
 } from '@monitoring/protocol'
 import {
   AVAILABILITY_POLICIES,
@@ -91,9 +102,10 @@ function shellQuote(value: string): string {
 
 const speedtestStartSchema = z
   .object({
-    provider: z.enum(SPEEDTEST_SELECTABLE_PROVIDER_IDS).optional(),
+    provider: z.string().trim().min(1).max(64).optional(),
     host: z.string().trim().min(1).max(253).optional(),
     port: z.number().int().min(1).max(65535).optional(),
+    portExpression: z.string().trim().min(1).max(2048).optional(),
     durationSeconds: z
       .number()
       .int()
@@ -101,6 +113,78 @@ const speedtestStartSchema = z
       .max(SPEEDTEST_DURATION_MAX_SECONDS)
       .optional(),
     mode: z.enum(['iperf3', 'http']).optional(),
+    transport: z.enum(SPEEDTEST_TRANSPORTS).optional(),
+    serverSelection: z.enum(SPEEDTEST_SERVER_SELECTION_STRATEGIES).optional(),
+    preferredServerId: z.string().trim().min(1).max(64).optional(),
+    serverId: z.string().trim().min(1).max(64).optional(),
+    direction: z.enum(SPEEDTEST_DIRECTION_MODES).optional(),
+    downloadDurationSeconds: z.number().int().min(1).max(60).optional(),
+    uploadDurationSeconds: z.number().int().min(1).max(60).optional(),
+    warmupSeconds: z.number().int().min(0).max(60).optional(),
+    streams: z.number().int().min(1).max(256).optional(),
+    reportingIntervalMs: z.number().int().min(100).max(5000).optional(),
+    ipVersion: z.enum(SPEEDTEST_IP_VERSIONS).optional(),
+    interfaceName: z.string().trim().max(64).nullable().optional(),
+    connectionTimeoutMs: z.number().int().min(500).max(30000).optional(),
+    confirmHighBandwidth: z.boolean().optional(),
+  })
+  .strict()
+
+const speedtestServerSchema = z
+  .object({
+    id: z
+      .string()
+      .trim()
+      .min(1)
+      .max(64)
+      .regex(/^[a-z0-9][a-z0-9-]{0,63}$/, 'Use lowercase letters, digits and dashes'),
+    name: z.string().trim().min(1).max(60),
+    provider: z.literal('external-iperf3'),
+    host: z.string().trim().min(1).max(253),
+    portExpression: z.string().trim().min(1).max(2048),
+    transports: z.array(z.enum(SPEEDTEST_TRANSPORTS)).min(1),
+    country: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z]{2}$/, 'Use a two-letter country code'),
+    city: z.string().trim().max(60).nullable(),
+    region: z.string().trim().max(60).nullable(),
+    capacityMbps: z.number().int().min(0).max(1_000_000).nullable(),
+    ipVersions: z.array(z.enum(SPEEDTEST_SERVER_IP_VERSIONS)).min(1),
+    directions: z.array(z.enum(['download', 'upload'])).min(1),
+    maxDurationSeconds: z.number().int().min(1).max(3600).nullable(),
+    maxStreams: z.number().int().min(1).max(256).nullable(),
+    maxBitrateMbps: z.number().int().min(1).max(1_000_000).nullable(),
+    priority: z.number().int().min(0).max(1_000_000),
+    enabled: z.boolean(),
+    classification: z.enum(SPEEDTEST_SERVER_CLASSIFICATIONS),
+    documentationUrl: z.string().trim().url().max(500).nullable(),
+    notes: z.string().trim().max(2000).nullable(),
+  })
+  .strict()
+
+const speedtestMachineDefaultsSchema = z
+  .object({
+    provider: z.enum(SPEEDTEST_PROVIDER_TYPES).optional(),
+    transport: z.enum(SPEEDTEST_TRANSPORTS).optional(),
+    serverSelection: z.enum(SPEEDTEST_SERVER_SELECTION_STRATEGIES).optional(),
+    preferredServerId: z.string().trim().max(64).nullable().optional(),
+    direction: z.enum(SPEEDTEST_DIRECTION_MODES).optional(),
+    downloadDurationSeconds: z.number().int().min(1).max(60).optional(),
+    uploadDurationSeconds: z.number().int().min(1).max(60).optional(),
+    warmupSeconds: z.number().int().min(0).max(60).optional(),
+    streams: z.number().int().min(1).max(256).optional(),
+    reportingIntervalMs: z.number().int().min(100).max(5000).optional(),
+    ipVersion: z.enum(SPEEDTEST_IP_VERSIONS).optional(),
+    interfaceName: z.string().trim().max(64).nullable().optional(),
+    connectionTimeoutMs: z.number().int().min(500).max(30000).optional(),
+    maxAggregateBitrateMbps: z.number().int().min(1).max(1_000_000).nullable().optional(),
+    maxEstimatedTrafficBytes: z
+      .number()
+      .int()
+      .min(1)
+      .max(10 ** 15)
+      .optional(),
   })
   .strict()
 
@@ -616,7 +700,7 @@ export function createApp(input: {
   // -----------------------------------------------------------------------
 
   const machinePatchSchema = z.object({
-    displayName: z.string().trim().min(1).max(120).optional(),
+    displayName: z.string().trim().min(1).max(60).optional(),
     category: z.enum(MACHINE_CATEGORIES).optional(),
     availabilityPolicy: z.enum(AVAILABILITY_POLICIES).optional(),
     provider: z.string().max(80).nullable().optional(),
@@ -648,7 +732,7 @@ export function createApp(input: {
     host: z.string().trim().min(1).max(253).nullable().optional(),
     port: z.number().int().min(1).max(65535).optional(),
     username: z.string().trim().min(1).max(32).nullable().optional(),
-    credentialRef: z.string().trim().min(1).max(120).nullable().optional(),
+    credentialRef: z.string().trim().min(1).max(60).nullable().optional(),
     network: z.enum(['tailscale', 'lan', 'public', 'custom']).nullable().optional(),
   })
 
@@ -672,7 +756,7 @@ export function createApp(input: {
     actionId: z.string().min(1).max(80),
     params: z.record(z.string(), z.unknown()).default({}),
     confirm: z.string().max(80).nullable().optional(),
-    idempotencyKey: z.string().min(8).max(120).nullable().optional(),
+    idempotencyKey: z.string().min(8).max(60).nullable().optional(),
     deferredUntil: z.number().int().nullable().optional(),
   })
 
@@ -816,7 +900,7 @@ export function createApp(input: {
   app.get('/api/v1/alert-rules', (c) => c.json(services.alerts.rules()))
 
   const rulePatchSchema = z.object({
-    name: z.string().trim().min(1).max(120).optional(),
+    name: z.string().trim().min(1).max(60).optional(),
     enabled: z.boolean().optional(),
     severity: z.enum(['info', 'warning', 'critical']).optional(),
     threshold: z.number().nullable().optional(),
@@ -860,7 +944,7 @@ export function createApp(input: {
   app.get('/api/v1/notifications', (c) => c.json(services.notifications.list()))
 
   const destinationSchema = z.object({
-    name: z.string().trim().min(1).max(120),
+    name: z.string().trim().min(1).max(60),
     type: z.enum(['webhook', 'discord', 'telegram', 'smtp']),
     enabled: z.boolean().default(true),
     config: z.record(z.string(), z.unknown()),
@@ -904,7 +988,7 @@ export function createApp(input: {
   app.get('/api/v1/monitors', (c) => c.json(services.monitors.list()))
 
   const monitorSchema = z.object({
-    name: z.string().trim().min(1).max(120),
+    name: z.string().trim().min(1).max(60),
     type: z.enum(['http', 'https', 'tcp', 'dns', 'tls']),
     target: z.string().trim().min(1).max(2048),
     machineId: z.string().nullable().optional(),
@@ -965,7 +1049,7 @@ export function createApp(input: {
   app.get('/api/v1/quotas', (c) => c.json(services.quotas.list()))
 
   const quotaSchema = z.object({
-    name: z.string().trim().min(1).max(120),
+    name: z.string().trim().min(1).max(60),
     provider: z.string().max(64).default('custom'),
     monthlyOutboundLimitBytes: z.number().int().min(0).nullable().optional(),
     monthlyInboundLimitBytes: z.number().int().min(0).nullable().optional(),
@@ -1055,7 +1139,7 @@ export function createApp(input: {
   )
 
   const tokenSchema = z.object({
-    label: z.string().trim().min(1).max(120),
+    label: z.string().trim().min(1).max(60),
     ttlSeconds: z.number().int().min(60).max(86_400).default(3600),
     autoApprove: z.boolean().default(false),
     machineId: z.string().nullable().optional(),
@@ -1163,11 +1247,11 @@ export function createApp(input: {
   )
 
   const installSchema = z.object({
-    displayName: z.string().trim().min(1).max(120),
+    displayName: z.string().trim().min(1).max(60),
     host: z.string().trim().min(1).max(253),
     port: z.number().int().min(1).max(65_535).default(22),
     username: z.string().trim().min(1).max(32),
-    credentialRef: z.string().trim().min(1).max(120),
+    credentialRef: z.string().trim().min(1).max(60),
     hostKeyFingerprint: z.string().trim().min(1).max(128),
     provider: z.string().max(80).nullable().optional(),
     category: z.enum(MACHINE_CATEGORIES).optional(),
@@ -1266,7 +1350,7 @@ export function createApp(input: {
   app.get('/api/v1/rollouts/:id', (c) => c.json(services.rollouts.get(c.req.param('id'))))
 
   const rolloutSchema = z.object({
-    name: z.string().trim().min(1).max(120).optional(),
+    name: z.string().trim().min(1).max(60).optional(),
     releaseId: z.string().uuid(),
     machineIds: z.array(z.string().uuid()).min(1).max(500),
     canaryMachineId: z.string().uuid().nullable().optional(),
@@ -1401,6 +1485,12 @@ export function createApp(input: {
     return c.json(services.speedtests.recent(c.req.param('id'), requested))
   })
 
+  app.post('/api/v1/machines/:id/speedtests/preview', requireAuth(), async (c) => {
+    const id = c.req.param('id')
+    const body = parseBody(speedtestStartSchema, await c.req.json().catch(() => ({})))
+    return c.json(services.speedtests.preview(id, body))
+  })
+
   app.post('/api/v1/machines/:id/speedtests', requireAdmin(), async (c) => {
     const id = c.req.param('id')
     const actor = actorOf(c)
@@ -1420,6 +1510,15 @@ export function createApp(input: {
     if (!machineLimit.allowed) {
       c.header('retry-after', String(machineLimit.retryAfterSeconds))
       throw new ApiError(429, 'rate_limited', 'Too many speedtests for this machine')
+    }
+    const targetConfig = services.speedtestSettings.effective(id, body as SpeedtestLaunchOverrides)
+    if (targetConfig.provider === 'custom' && targetConfig.customHost) {
+      // Resolve here so a DNS name cannot point the agent at a private or
+      // metadata address. The agent resolves again before connecting.
+      await services.speedtestSettings.assertResolvedTargetPolicy(targetConfig.customHost, {
+        allowPrivateTargets: targetConfig.settings.allowPrivateTargets,
+        trustedPrivateCidrs: targetConfig.settings.trustedPrivateCidrs,
+      })
     }
     const test = services.speedtests.begin({ machineId: id, actor, ...body })
     services.audit.log(
@@ -1453,6 +1552,167 @@ export function createApp(input: {
     return c.json(test)
   })
 
+  app.get('/api/v1/machines/:id/speedtest-defaults', requireAuth(), (c) => {
+    const id = c.req.param('id')
+    return c.json(services.speedtestSettings.machineDefaults(id))
+  })
+
+  app.patch('/api/v1/machines/:id/speedtest-defaults', requireAdmin(), async (c) => {
+    const id = c.req.param('id')
+    const body = parseBody(speedtestMachineDefaultsSchema, await c.req.json().catch(() => ({})))
+    const defaults = services.speedtestSettings.saveMachineDefaults(id, body, actorOf(c))
+    services.audit.log(
+      { type: 'user', id: actorOf(c), ip: c.get('clientIp') },
+      'speedtest.machine_defaults.updated',
+      { type: 'machine', id },
+      { fields: Object.keys(body) },
+    )
+    return c.json(defaults)
+  })
+
+  // -----------------------------------------------------------------------
+  // External speedtest server registry
+  // -----------------------------------------------------------------------
+
+  app.get('/api/v1/speedtest/servers', requireAuth(), (c) =>
+    c.json(services.speedtestSettings.listServers()),
+  )
+
+  app.post('/api/v1/speedtest/servers', requireAdmin(), async (c) => {
+    const body = parseBody(speedtestServerSchema, await c.req.json().catch(() => ({})))
+    const server = services.speedtestSettings.createServer(body)
+    services.audit.log(
+      { type: 'user', id: actorOf(c), ip: c.get('clientIp') },
+      'speedtest.server.created',
+      { type: 'speedtest_server', id: server.id },
+      { host: server.host, ports: server.portExpression },
+    )
+    return c.json(server, 201)
+  })
+
+  app.post('/api/v1/speedtest/servers/restore-builtins', requireAdmin(), (c) => {
+    const result = services.speedtestSettings.restoreBuiltins()
+    services.audit.log(
+      { type: 'user', id: actorOf(c), ip: c.get('clientIp') },
+      'speedtest.registry.restored',
+      { type: 'speedtest_registry', id: 'builtins' },
+      result,
+    )
+    return c.json(result)
+  })
+
+  app.post('/api/v1/speedtest/servers/reset', requireAdmin(), async (c) => {
+    const body = await c.req.json().catch(() => ({}))
+    if (body?.confirm !== 'RESET') {
+      throw new ApiError(
+        400,
+        'confirmation_required',
+        'Send {"confirm":"RESET"} to reset the registry',
+      )
+    }
+    const result = services.speedtestSettings.resetRegistry()
+    services.audit.log(
+      { type: 'user', id: actorOf(c), ip: c.get('clientIp') },
+      'speedtest.registry.reset',
+      { type: 'speedtest_registry', id: 'all' },
+      result,
+    )
+    return c.json(result)
+  })
+
+  app.patch('/api/v1/speedtest/servers/reorder', requireAdmin(), async (c) => {
+    const body = parseBody(
+      z.object({ ids: z.array(z.string().trim().min(1).max(64)).min(1).max(500) }).strict(),
+      await c.req.json().catch(() => ({})),
+    )
+    return c.json(services.speedtestSettings.reorder(body.ids))
+  })
+
+  app.get('/api/v1/speedtest/servers/:serverId', requireAuth(), (c) =>
+    c.json(services.speedtestSettings.server(c.req.param('serverId'))),
+  )
+
+  app.patch('/api/v1/speedtest/servers/:serverId/enabled', requireAdmin(), async (c) => {
+    const body = parseBody(
+      z.object({ enabled: z.boolean() }).strict(),
+      await c.req.json().catch(() => ({})),
+    )
+    const server = services.speedtestSettings.setEnabled(c.req.param('serverId'), body.enabled)
+    services.audit.log(
+      { type: 'user', id: actorOf(c), ip: c.get('clientIp') },
+      'speedtest.server.enabled',
+      { type: 'speedtest_server', id: server.id },
+      { enabled: server.enabled },
+    )
+    return c.json(server)
+  })
+
+  app.patch('/api/v1/speedtest/servers/:serverId', requireAdmin(), async (c) => {
+    const serverId = c.req.param('serverId')
+    const raw = (await c.req.json().catch(() => ({}))) as Record<string, unknown>
+    const body = parseBody(speedtestServerSchema, { ...raw, id: serverId })
+    const server = services.speedtestSettings.updateServer(serverId, body)
+    services.audit.log(
+      { type: 'user', id: actorOf(c), ip: c.get('clientIp') },
+      'speedtest.server.updated',
+      { type: 'speedtest_server', id: server.id },
+      { host: server.host, ports: server.portExpression, enabled: server.enabled },
+    )
+    return c.json(server)
+  })
+
+  app.delete('/api/v1/speedtest/servers/:serverId', requireAdmin(), (c) => {
+    const serverId = c.req.param('serverId')
+    services.speedtestSettings.deleteServer(serverId)
+    services.audit.log(
+      { type: 'user', id: actorOf(c), ip: c.get('clientIp') },
+      'speedtest.server.deleted',
+      { type: 'speedtest_server', id: serverId },
+      {},
+    )
+    return c.body(null, 204)
+  })
+
+  app.post('/api/v1/speedtest/servers/:serverId/duplicate', requireAdmin(), (c) => {
+    const server = services.speedtestSettings.duplicateServer(c.req.param('serverId'))
+    services.audit.log(
+      { type: 'user', id: actorOf(c), ip: c.get('clientIp') },
+      'speedtest.server.duplicated',
+      { type: 'speedtest_server', id: server.id },
+      { source: c.req.param('serverId') },
+    )
+    return c.json(server, 201)
+  })
+
+  app.get('/api/v1/speedtest/servers/:serverId/results', requireAuth(), (c) => {
+    const limit = Number(c.req.query('limit') ?? 10)
+    return c.json(services.speedtests.recentForServer(c.req.param('serverId'), limit))
+  })
+
+  app.post('/api/v1/speedtest/servers/:serverId/probe', requireAdmin(), async (c) => {
+    const body = parseBody(
+      z.object({ machineId: z.string().uuid() }).strict(),
+      await c.req.json().catch(() => ({})),
+    )
+    const result = services.speedtests.probeServer({
+      serverId: c.req.param('serverId'),
+      machineId: body.machineId,
+      actor: actorOf(c),
+    })
+    services.audit.log(
+      { type: 'user', id: actorOf(c), ip: c.get('clientIp') },
+      'speedtest.server.probe',
+      { type: 'speedtest_server', id: result.serverId },
+      { machineId: result.machineId, ports: result.ports },
+    )
+    return c.json(result, 202)
+  })
+
+  app.get('/api/v1/speedtest/servers/:serverId/probes', requireAuth(), (c) => {
+    const limit = Number(c.req.query('limit') ?? 5)
+    return c.json(services.speedtests.probeResults(c.req.param('serverId'), limit))
+  })
+
   // -----------------------------------------------------------------------
   // Settings, retention, backups, audit
   // -----------------------------------------------------------------------
@@ -1462,7 +1722,7 @@ export function createApp(input: {
   const sectionSchemas: Record<keyof AppSettingsDTO, z.ZodType<unknown>> = {
     general: z
       .object({
-        instanceName: z.string().min(1).max(120),
+        instanceName: z.string().min(1).max(60),
         publicUrl: z.string().url(),
         defaultTimezone: z.string().min(1).max(64),
         dashboardPublic: z.boolean(),
@@ -1493,6 +1753,64 @@ export function createApp(input: {
         sessionExpiryDays: z.number().int().min(1).max(365),
       })
       .partial(),
+    speedtest: z
+      .object({
+        provider: z.enum(SPEEDTEST_PROVIDER_TYPES),
+        transport: z.enum(SPEEDTEST_TRANSPORTS),
+        serverSelection: z.enum(SPEEDTEST_SERVER_SELECTION_STRATEGIES),
+        preferredServerId: z.string().trim().max(64).nullable(),
+        preferredRegion: z.string().trim().max(60),
+        direction: z.enum(SPEEDTEST_DIRECTION_MODES),
+        downloadDurationSeconds: z.number().int().min(1).max(60),
+        uploadDurationSeconds: z.number().int().min(1).max(60),
+        warmupSeconds: z.number().int().min(0).max(60),
+        streams: z.number().int().min(1).max(256),
+        reportingIntervalMs: z.number().int().min(100).max(5000),
+        ipVersion: z.enum(SPEEDTEST_IP_VERSIONS),
+        interfaceName: z.string().trim().max(64).nullable(),
+        connectionTimeoutMs: z.number().int().min(500).max(30000),
+        retry: z
+          .object({
+            onBusy: z.boolean(),
+            onRefused: z.boolean(),
+            onTimeout: z.boolean(),
+            portStrategy: z.enum(SPEEDTEST_PORT_STRATEGIES),
+            maxPortAttempts: z.number().int().min(1).max(50),
+            minRetryDelayMs: z.number().int().min(0).max(10000),
+            maxRetryDelayMs: z.number().int().min(0).max(10000),
+          })
+          .partial(),
+        serverFallbackEnabled: z.boolean(),
+        maxServersAttempted: z.number().int().min(1).max(20),
+        selectionDeadlineMs: z.number().int().min(1000).max(180000),
+        manualServerFallback: z.boolean(),
+        maxDurationSeconds: z.number().int().min(1).max(60),
+        maxStreams: z.number().int().min(1).max(256),
+        maxAggregateBitrateMbps: z.number().int().min(1).max(1_000_000).nullable(),
+        maxEstimatedTrafficBytes: z
+          .number()
+          .int()
+          .min(1)
+          .max(10 ** 15),
+        dailyTrafficBudgetBytes: z
+          .number()
+          .int()
+          .min(1)
+          .max(10 ** 15)
+          .nullable(),
+        maxConcurrentTests: z.number().int().min(1).max(50),
+        minCooldownSeconds: z.number().int().min(0).max(86400),
+        highBandwidthThresholdBytes: z
+          .number()
+          .int()
+          .min(0)
+          .max(10 ** 15),
+        maxExpandedPorts: z.number().int().min(1).max(1024),
+        allowCustomTargets: z.boolean(),
+        allowPrivateTargets: z.boolean(),
+        trustedPrivateCidrs: z.array(z.string().trim().min(1).max(64)).max(100),
+      })
+      .partial(),
   }
 
   app.patch('/api/v1/settings/:section', requireAdmin(), async (c) => {
@@ -1518,6 +1836,8 @@ export function createApp(input: {
         merged as AppSettingsDTO['retention'],
         actorOf(c),
       )
+    } else if (section === 'speedtest') {
+      services.speedtestSettings.saveGlobal(patch as Partial<SpeedtestSettingsDTO>, actorOf(c))
     } else {
       saveSettingsSection(
         services.db,

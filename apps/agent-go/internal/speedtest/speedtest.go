@@ -49,6 +49,25 @@ type Event struct {
 	UploadMbps   *float64
 	Bytes        int64
 	ElapsedMs    int64
+
+	ErrorCode                string
+	ServerID                 string
+	ServerName               string
+	ServerHost               string
+	ResolvedIP               string
+	Transport                string
+	CurrentPort              int
+	DownloadPort             int
+	UploadPort               int
+	EffectiveStreams         int
+	Attempt                  int
+	MaxAttempts              int
+	Endpoint                 string
+	SelectionMs              int64
+	ActualDownloadDurationMs int64
+	ActualUploadDurationMs   int64
+	Attempts                 []Attempt
+	ServerFallbacks          []FallbackEvent
 }
 
 type Emitter func(Event)
@@ -75,6 +94,23 @@ type Result struct {
 	Bytes        int64
 	Elapsed      time.Duration
 	Error        string
+
+	ErrorCode                string
+	ServerID                 string
+	ServerName               string
+	ServerHost               string
+	ResolvedIP               string
+	Transport                string
+	DownloadPort             int
+	UploadPort               int
+	EffectiveStreams         int
+	DownloadBytes            int64
+	UploadBytes              int64
+	ActualDownloadDurationMs int64
+	ActualUploadDurationMs   int64
+	SelectionMs              int64
+	Attempts                 []Attempt
+	ServerFallbacks          []FallbackEvent
 }
 
 // Run executes latency, download and upload phases in order. It never panics on
