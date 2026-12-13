@@ -2,15 +2,16 @@
 
 Self-hosted infrastructure monitoring and management for a personal fleet of Linux machines.
 One Bun process serves the REST API, two WebSocket endpoints and the compiled React frontend;
-SQLite is the only datastore. Agents are standalone Bun-compiled Linux executables that push
-telemetry outbound over Tailscale or HTTPS.
+SQLite is the only datastore. Agents are standalone Go executables that push telemetry outbound
+over Tailscale or HTTPS.
 
 **Intended deployment:** `monitoring.vbarbera.com` (private by default, public HTTPS optional).
 
 ## What is implemented
 
 - Machine inventory with stable machine identities, enrollment tokens, approval and recovery.
-- Standalone x86-64 and ARM64 agents, systemd lifecycle, local telemetry buffering and reconnect.
+- Standalone Go x86-64 and ARM64 agents (the supported runtime), systemd lifecycle, local telemetry
+  buffering and reconnect. The original TypeScript agent remains in `apps/agent` as legacy history.
 - Real CPU, memory, filesystem, disk I/O, network, temperature, hardware, OS update, systemd,
   container (optional) and Tailscale collection.
 - Machine process view with CPU, CPU-lazy, resident memory, sorting, filtering and per-process
@@ -33,7 +34,8 @@ The detailed architecture, security boundaries and limitations are in [`docs/`](
 ```text
 apps/server        Hono API, WebSocket hub, dashboard/agent listeners, provisioning worker
 apps/web           React + Vite + TanStack frontend (shadcn/ui)
-apps/agent         Standalone Bun Linux agent
+apps/agent-go      Go agent: supported/default runtime (`0.4.0-go.1`, stable, signed)
+apps/agent         Legacy TypeScript agent (frozen, not updated or released by default)
 packages/protocol  Shared Zod protocol and DTO contracts
 packages/database  Drizzle SQLite schema and migrations
 packages/collectors Linux metric collectors
@@ -83,14 +85,19 @@ bun run test             # Bun unit/integration tests
 bun run test:e2e         # Playwright
 bun run db:generate      # generate Drizzle migration from schema changes
 bun run db:migrate
-bun run agent:build      # linux-x64 + linux-arm64 standalone agents
+bun run agent:build      # signed Go agent release for linux amd64 + arm64
+bun run agent:build:legacy # legacy TypeScript agent (history only, not the default)
 bun run package:deploy   # deploy tarball
 bun run benchmark
 bun run seed:simulator
 ```
 
-Agent artifacts and the release manifest are written to `artifacts/agent/`. In production the
-manifest must be Ed25519-signed; see [docs/security.md](docs/security.md).
+Agent artifacts and the release manifest are written to `artifacts/agent/`. The Go agent is the
+supported release: `bun run agent:build` builds both architectures, marks them `stable`, preserves
+historical releases in the manifest and Ed25519-signs it. In production the manifest must be signed;
+see [docs/security.md](docs/security.md) and [apps/agent-go/README.md](apps/agent-go/README.md).
+The TypeScript agent under `apps/agent` is legacy, frozen at 0.3.0 and not part of the default
+release workflow.
 
 ## Enroll a machine
 

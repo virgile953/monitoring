@@ -35,15 +35,17 @@ sudo journalctl -u monitoring-agent -f
   installer, and confirm the new session replaces the old one.
 - **Version update:** a controlled update is initiated per machine, verifies the artifact checksum,
   atomically replaces the binary, restarts and verifies heartbeat/version; failure restores the
-  `.previous` binary.
+  `.previous` binary. The signed `stable` release is the Go agent `0.4.0-go.1`; the Bun `0.3.0`
+  entries remain available only as history.
 
 Agent config changes for collector intervals and monitored services can be applied live. CPU/memory
 snapshot interval and heartbeat interval changes require an agent restart (known limitation).
 
 ### Process view
 
-- The machine **Processes** tab requires agent 0.3.0 or newer. If it is empty on an older agent,
-  update the agent; the rest of the machine telemetry remains valid.
+- The machine **Processes** tab requires agent 0.3.0 or newer (the current signed Go release is
+  `0.4.0-go.1`). If it is empty on an older agent, update the agent; the rest of the machine telemetry
+  remains valid.
 - Verify the agent reports the `processes` collector as available. Linux hides some other users'
   executable links; the UI then shows the `/proc` comm name instead.
 - The table refreshes every five seconds while the machine is online. Process history is sampled once
@@ -122,7 +124,11 @@ unconfigured pairs are rendered distinctly. Latency and packet-loss alert rules 
 
 1. Take a verified manual backup.
 2. Read release notes and check protocol compatibility.
-3. Build web/server and agent artifacts in a staging/CI environment.
+3. Build web/server and the signed Go agent release in a staging/CI environment:
+   `AGENT_SIGNING_PRIVATE_KEY=/path/to/agent-private.pem bun run agent:build`. This preserves
+   historical releases in `artifacts/agent/manifest.json`, marks the Go binaries `stable` and signs
+   the manifest. The legacy TypeScript agent is built only with `bun run agent:build:legacy` and is
+   not part of the normal release flow.
 4. Install the new server, run migrations at startup, verify `/api/v1/ready`.
 5. Roll out agents one at a time; verify reconnection and telemetry.
 6. Keep the previous agent release available for rollback.

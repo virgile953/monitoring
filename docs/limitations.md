@@ -5,6 +5,10 @@ enabled or presented as complete.
 
 ## Known limitations
 
+- **The legacy TypeScript agent is frozen.** `apps/agent` remains at 0.3.0 for historical reference
+  and for the Bun releases already in the manifest. It is not updated or built by the default release
+  workflow; the Go agent in `apps/agent-go` (`0.4.0-go.1`) is the supported runtime for both
+  architectures.
 - **Docker monitoring is optional and not provisioned by default.** The agent can read the Docker
   API over a Unix socket, but a read-only socket mount is not truly read-only. The shipped systemd
   unit does not grant Docker access. Use a narrowly scoped socket proxy if needed; a production-ready
@@ -36,9 +40,9 @@ enabled or presented as complete.
 - **No arbitrary remote execution or interactive terminal.** Service/container restart, package
   upgrade, reboot, backup and Wake-on-LAN actions exist only through the typed registry and exact
   per-machine allowlists. There is no free-form command field.
-- **The process view is deliberately bounded and Linux-specific.** It requires agent 0.3.0 or newer,
-  shows up to 160 live processes, and persists at most 48 processes per machine per minute for the
-  raw-retention window. It is an operational top view, not a complete process audit or per-thread
+- **The process view is deliberately bounded and Linux-specific.** It requires agent 0.3.0 or newer
+  (the current Go agent is `0.4.0-go.1`), shows up to 160 live processes, and persists at most 48
+  processes per machine per minute for the raw-retention window. It is an operational top view, not a complete process audit or per-thread
   breakdown. Processes owned by other users may expose only their `/proc` comm name when the agent
   cannot read the executable link. CPU is top-style (100% = one logical core) and CPU-lazy is a
   30-second exponential average. Process termination/actions are not implemented.

@@ -9,8 +9,8 @@ server host is serious. The following boundaries are intentional.
 - Public registration disabled. The first administrator is bootstrapped from environment variables.
 - TOTP two-factor authentication is supported. The UI exposes enrollment; recovery codes are shown
   once and must be stored offline.
-- Administrator and read-only viewer roles. Sensitive operations also require a session created
-  within the last 15 minutes.
+- Administrator and read-only viewer roles. Sensitive operations also require a session younger than
+  24 hours.
 - A private-network gate rejects dashboard/API requests from non-private addresses when
   `DASHBOARD_PUBLIC=false`. Health, token-gated agent enrollment and downloads are exempt.
 
@@ -34,6 +34,11 @@ logs. Use a unique passphrase rather than reusing a password from another servic
 - Agent local configuration is written mode 0600 and contains only its own credential and server URL.
 
 ## Agent hardening
+
+The supported agent is the Go implementation in `apps/agent-go`; the TypeScript agent in
+`apps/agent` is legacy and frozen. Both use the same `monitoring-agent` service account and
+hardening. Agent release manifests are Ed25519-signed and the server only syncs releases whose
+checksums match the signed manifest; the signed Go release is the default download.
 
 The agent configuration and its parent directory are owned by the `monitoring-agent` user with
 `0600`/`0700` permissions so the agent can atomically persist its credential after enrollment. It is

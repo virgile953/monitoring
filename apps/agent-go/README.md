@@ -1,12 +1,13 @@
 # Go monitoring agent
 
-`apps/agent-go` is a parallel Go implementation of the existing Bun agent. It is not a replacement:
-`apps/agent/src` remains the shipped Bun agent, and this directory builds its own binaries under
-`apps/agent-go/dist` (ignored by git). The Go agent speaks the same protocol v1 and uses the same
-`agent.json` format, so it can be tested against the same server without changing the server or the
-Bun agent.
+`apps/agent-go` is the supported monitoring agent. It is a protocol-compatible Go implementation of
+the original TypeScript agent: it speaks the same protocol v1 and uses the same `agent.json` format,
+so it works with the existing server and fleet tooling. The TypeScript implementation in
+`apps/agent` is legacy, frozen at `0.3.0`, and is no longer updated or built by the default release
+workflow.
 
-Current Go-agent version: **0.4.0-go.1**.
+Current Go-agent version: **0.4.0-go.1**, published in the signed manifest as `stable` for
+`linux/amd64` and `linux/arm64`.
 
 ## Requirements and layout
 
@@ -29,6 +30,8 @@ scripts/build.sh         static cross-builds and checksums
 
 ## Build
 
+Local development binaries:
+
 ```bash
 cd apps/agent-go
 make build
@@ -44,9 +47,19 @@ dist/monitoring-agent-go-0.4.0-go.1-linux-arm64
 dist/SHA256SUMS
 ```
 
-The script never writes to `artifacts/agent/`, never overwrites the signed Bun binaries and does not
-produce a signed release manifest. Install and validate a Go binary manually; do not point the
-existing signed rollout tooling at it without adding a new release/signing process.
+To produce the signed release served by the platform, run this from the repository root:
+
+```bash
+AGENT_SIGNING_PRIVATE_KEY=/path/to/agent-private.pem bun run agent:build
+```
+
+That workflow compiles both Go architectures through `scripts/build.sh`, copies them into
+`artifacts/agent/` using the manifest naming convention, updates the Go entries to channel `stable`,
+preserves historical releases already in `artifacts/agent/manifest.json`, and signs the full release
+list with Ed25519. Publishing is then a matter of copying `artifacts/agent/` to the production
+`AGENT_ARTIFACTS_DIR` and restarting the server so it syncs the manifest. The legacy TypeScript agent
+can still be rebuilt explicitly with `bun run agent:build:legacy`, but it is not part of the supported
+release flow.
 
 ## Test and static checks
 
@@ -71,7 +84,7 @@ a statfs spy and asserts that no network mount is ever passed to statfs.
 monitoring-agent-go --config /etc/monitoring-agent/agent.json
 ```
 
-Configuration path precedence is identical to the Bun agent:
+Configuration path precedence is identical to the legacy Bun agent:
 
 1. `--config PATH` (also `--config=PATH` / `-config PATH`)
 2. `AGENT_CONFIG`
@@ -87,21 +100,21 @@ service manager for restart. It opens no inbound socket.
 
 The same JSON fields are accepted and persisted:
 
-| Field                     | Behavior                                                                                                        |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `serverUrl`               | WebSocket endpoint. Bare `ws(s)://host` becomes `/ws/agent`.                                                    |
-| `machineId`, `credential` | Persisted server identity; credential must be at least 20 chars.                                                |
-| `enrollmentToken`         | Used only when identity is absent, then removed from the saved file.                                            |
-| `dataDir`                 | Accepted and defaulted to `/var/lib/monitoring-agent`; currently unused by the runtime, matching the Bun agent. |
-| `intervals`               | Milliseconds; collection clamped to 2 s..24 h, heartbeat to 5..60 s.                                            |
-| `enabledCollectors`       | Missing means all; an explicit `[]` means none.                                                                 |
-| `monitoredServices`       | Passed through for config compatibility; all systemd units are reported, as in the Bun agent.                   |
-| `accountingInterfaces`    | Accepted for compatibility; accounting is server-side.                                                          |
-| `dockerEnabled`           | Defaults true; false disables Docker collection even if the collector is enabled.                               |
-| `updatesEnabled`          | Defaults true; controls apt package-update collection.                                                          |
-| `allowInsecureTls`        | Opt-in TLS certificate verification bypass for self-signed agent ingress.                                       |
-| `bufferLimit`             | Bounded telemetry queue length, 30..20,000 (default 720).                                                       |
-| `logLevel`                | `debug`, `info`, `warn`, `error` (default `info`).                                                              |
+| Field                     | Behavior                                                                                                               |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `serverUrl`               | WebSocket endpoint. Bare `ws(s)://host` becomes `/ws/agent`.                                                           |
+| `machineId`, `credential` | Persisted server identity; credential must be at least 20 chars.                                                       |
+| `enrollmentToken`         | Used only when identity is absent, then removed from the saved file.                                                   |
+| `dataDir`                 | Accepted and defaulted to `/var/lib/monitoring-agent`; currently unused by the runtime, matching the legacy Bun agent. |
+| `intervals`               | Milliseconds; collection clamped to 2 s..24 h, heartbeat to 5..60 s.                                                   |
+| `enabledCollectors`       | Missing means all; an explicit `[]` means none.                                                                        |
+| `monitoredServices`       | Passed through for config compatibility; all systemd units are reported, as in the legacy Bun agent.                   |
+| `accountingInterfaces`    | Accepted for compatibility; accounting is server-side.                                                                 |
+| `dockerEnabled`           | Defaults true; false disables Docker collection even if the collector is enabled.                                      |
+| `updatesEnabled`          | Defaults true; controls apt package-update collection.                                                                 |
+| `allowInsecureTls`        | Opt-in TLS certificate verification bypass for self-signed agent ingress.                                              |
+| `bufferLimit`             | Bounded telemetry queue length, 30..20,000 (default 720).                                                              |
+| `logLevel`                | `debug`, `info`, `warn`, `error` (default `info`).                                                                     |
 
 Configuration is written atomically through a same-directory temporary file, mode `0600`, and the
 parent directory is created mode `0700`. The Go `MarshalJSON` preserves the difference between a
@@ -116,7 +129,7 @@ POST {httpBase}/api/v1/agents/enroll
 with `token`, optional `machineId`, hostname, OS/kernel/arch, `agentVersion`, `protocolVersion: 1`,
 a compact hardware summary and `bootId: null`. The returned `machineId`/`credential` are saved to
 the same path before the WebSocket starts. An enrollment response `config` is ignored, matching the
-Bun agent; live configuration arrives in `hello_ok`/`config`.
+legacy Bun agent; live configuration arrives in `hello_ok`/`config`.
 
 ## Protocol parity
 
@@ -188,7 +201,7 @@ A test writes fake cmdline/environ files and asserts they do not appear in the s
 
 ## NFS / NAS hang resilience
 
-This is a primary design requirement. The Bun collector previously called statfs on an offline hard
+This is a primary design requirement. The legacy Bun collector previously called statfs on an offline hard
 NFS4 export, entered uninterruptible sleep, and stopped sending heartbeats. The Go agent is layered
 so that cannot stop the heartbeat/WebSocket path:
 
@@ -253,12 +266,10 @@ Unsupported tools/methods produce an explicit error with null RTT where no measu
 
 ## Remaining differences and limitations
 
-- **Version and releases:** the Go agent reports `0.4.0-go.1`, not the Bun `0.3.0`. Its binaries are
-  unsigned and are not part of `artifacts/agent/manifest.json`; the existing signed update/rollback
-  workflows must not target them.
-- **Not the default agent:** `deploy/systemd/monitoring-agent.service` still points at the Bun binary.
-  No deployment, installer or fleet change is included.
-- **Disk field mapping correction:** the Bun collector currently reads `reads completed` as sectors
+- **Release identity:** the Go agent reports `0.4.0-go.1` and is published in the signed manifest as
+  `stable`; `latestCompatible` selects it over the historical Bun `0.3.0` release. The legacy
+  TypeScript source remains at 0.3.0 for history and is not updated.
+- **Disk field mapping correction:** the legacy Bun collector reads `reads completed` as sectors
   and `writes completed` as sectors; the Go collector uses the correct Linux diskstats fields
   (sectors read/written, completed operations, I/O time). Counter/rate semantics are intentionally
   corrected, so historical disk values from the two implementations are not numerically identical.
@@ -266,15 +277,15 @@ Unsupported tools/methods produce an explicit error with null RTT where no measu
   copied localtime file and no `TZ`/`/etc/timezone` may report null rather than a guessed zone.
 - **Process CPU:** assumes Linux `USER_HZ=100` for start-time conversion (the normal value on both
   supported architectures); percentages use the same top-style definition (100% = one core) and
-  30-second EMA as the Bun agent.
+  30-second EMA as the legacy Bun agent.
 - **Docker:** Unix sockets only (`DOCKER_SOCKET` or `unix://` `DOCKER_HOST`). TCP/TLS Docker
   endpoints are not implemented. A read-only socket is not truly read-only; deploy access only
   through a narrowly scoped proxy, as the repository security documentation already requires.
 - **Package updates:** apt only. RPM/dnf/apk and other package managers report unavailable rather
   than zero. `updatesEnabled` controls OS package updates, not agent self-updates.
-- **Hardware gaps:** memory module details and SMART health remain unavailable; this matches the Bun
-  agent's current behavior and avoids extra privileges.
-- **`dataDir` is accepted but unused** by the runtime, as in the current Bun implementation.
+- **Hardware gaps:** memory module details and SMART health remain unavailable; this matches the
+  legacy Bun agent's behavior and avoids extra privileges.
+- **`dataDir` is accepted but unused** by the runtime, as in the legacy Bun implementation.
 - **`monitoredServices`/`accountingInterfaces`** are loaded and forwarded through live config but do
   not filter locally: all services are reported; accounting is server-side.
 - **Signals:** the Go runtime uses SIGTERM/SIGINT; there is no Bun-specific signal handling or
@@ -286,8 +297,8 @@ Unsupported tools/methods produce an explicit error with null RTT where no measu
 
 ## Security notes
 
-The Go agent is designed for the same `monitoring-agent` service account and hardening as the Bun
-agent: no inbound listener, no privileged capabilities, config `0600`/directory `0700`, outbound
-WebSocket/HTTP only. Optional collectors can be disabled with `enabledCollectors`, `dockerEnabled`
-or `updatesEnabled`. Docker socket access should use an endpoint-restricted proxy. The agent never
-stores or logs credentials/tokens; `allowInsecureTls` is an explicit opt-in.
+The Go agent is designed for the same `monitoring-agent` service account and hardening as the legacy
+TypeScript agent: no inbound listener, no privileged capabilities, config `0600`/directory `0700`,
+outbound WebSocket/HTTP only. Optional collectors can be disabled with `enabledCollectors`,
+`dockerEnabled` or `updatesEnabled`. Docker socket access should use an endpoint-restricted proxy. The
+agent never stores or logs credentials/tokens; `allowInsecureTls` is an explicit opt-in.

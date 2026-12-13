@@ -1,14 +1,29 @@
 # Implementation report
 
+## Current release status (2026-12-13)
+
+- The supported/default agent runtime is the Go implementation in `apps/agent-go`, version
+  `0.4.0-go.1`, published in the signed manifest as `stable` for `amd64` and `arm64`.
+- The signed `latestCompatible` release is the Go agent. Historical Bun releases `0.1.0` through
+  `0.3.0` remain available in the production release history; `0.3.0` is also retained in the signed
+  manifest.
+- The TypeScript agent in `apps/agent` is legacy and frozen at `0.3.0`; it is not updated or built by
+  the default `bun run agent:build` workflow.
+- Sensitive dashboard operations require a session younger than 24 hours (previously 15 minutes).
+
+Current verification (2026-12-13): Biome lint and all workspace typechecks pass, `bun run test`
+passes 57 unit/integration tests, `bun run test:e2e` passes 17 Playwright tests, `bun run build`
+passes, and the Go agent's `go vet`/`go test ./...` pass.
+
 ## Summary
 
 A self-hosted infrastructure monitoring platform is implemented as a Bun monorepo with one central
-Bun/Hono/SQLite application, a compiled Bun Linux agent, a React/Vite frontend and an optional
+Bun/Hono/SQLite application, a compiled Go Linux agent, a React/Vite frontend and an optional
 restricted SSH provisioning worker. Agents use outbound authenticated WebSockets; the dashboard uses
 an authenticated browser WebSocket plus REST history. There is no mandatory cloud dependency,
 PostgreSQL, Redis, Kubernetes, Next.js or microservice split.
 
-Verified state at hand-off:
+Verified state at the original hand-off:
 
 - All eight TypeScript workspaces typecheck under strict settings.
 - Biome lint/format is clean.
@@ -20,7 +35,8 @@ Verified state at hand-off:
   network/filesystem/hardware/Tailscale telemetry, persisted history across queries, and reconnected
   as an auto-approved machine. The 0.3.0 x64/ARM64 artifacts are built and signed; a real agent was
   additionally exercised for remote commands, latency-plan execution and the process collector on a
-  Linux host with hundreds of running processes.
+  Linux host with hundreds of running processes. The Go agent `0.4.0-go.1` is now the signed stable
+  release for both architectures; the Bun 0.3.0 entries above remain historical.
 
 ## Architectural decisions
 
@@ -60,12 +76,13 @@ Verified state at hand-off:
 ## Implemented functionality
 
 - Better Auth sessions, disabled public registration, admin bootstrap, roles, TOTP 2FA, self-service
-  password changes, session revocation and recent-auth checks for sensitive operations.
+  password changes, session revocation and 24-hour recent-auth checks for sensitive operations.
 - Persistent machine identity, single-use enrollment tokens, pending approval, duplicate-identity
   rejection, credential rotation/recovery and revocation.
 - Agent daemon: boot/session IDs, outbound WSS, heartbeats, sequence dedupe, bounded buffering,
   exponential backoff with jitter, graceful shutdown, collector isolation, configurable intervals and
-  optional Docker/systemd/update/GPU/Tailscale collectors.
+  optional Docker/systemd/update/GPU/Tailscale collectors. The Go agent is the supported runtime; the
+  legacy TypeScript agent remains available at 0.3.0.
 - CPU, memory, filesystem, disk I/O, per-interface network, temperature, hardware, OS and update
   collection from `/proc`, `/sys` and native interfaces, with shell fallbacks only where needed.
 - Presence/lifecycle states, expected-offline policies, maintenance mode, availability events and

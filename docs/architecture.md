@@ -18,15 +18,23 @@ that opens SSH connections.
 The monitoring host runs the same agent as every other machine; there is no special local-only
 telemetry path.
 
-### Parallel Go agent
+### Agent runtime
 
-`apps/agent-go` contains a second, protocol-compatible agent implementation in Go. It is built
-separately, emits the same protocol v1 messages and reads the same `agent.json`, but is not the
-default deployment artifact and has no signed release entry. Collectors run in independent
-goroutines with hard deadlines, and filesystem collection filters `/proc/self/mounts` before statfs,
-skipping NFS/CIFS/SMB/FUSE-remote mounts. This keeps heartbeat and WebSocket handling alive when a
-NAS mount is unavailable; see [`apps/agent-go/README.md`](../apps/agent-go/README.md) for parity and
-remaining differences.
+`apps/agent-go` is the supported agent runtime. It is a protocol-compatible Go implementation of the
+original TypeScript agent, is built as a static Linux binary for `amd64` and `arm64`, speaks protocol
+v1, and reads the same `agent.json` format. The signed release manifest marks the Go agent
+(`0.4.0-go.1`) `stable`; `latestCompatible` therefore selects it for both architectures.
+
+Collectors run in independent goroutines with hard deadlines, and filesystem collection filters
+`/proc/self/mounts` before statfs, skipping NFS/CIFS/SMB/FUSE-remote mounts. This keeps heartbeat and
+WebSocket handling alive when a NAS mount is unavailable; see
+[`apps/agent-go/README.md`](../apps/agent-go/README.md) for parity and remaining differences.
+
+`apps/agent` is the legacy TypeScript implementation. It remains at 0.3.0 for historical reference
+and as the source of already-published Bun releases, but it is not updated or built by the default
+release workflow. `deploy/systemd/monitoring-agent.service` starts whichever signed binary is
+installed at `/usr/local/bin/monitoring-agent`, so existing hosts run the Go binary without a unit
+change.
 
 ## Data flow
 

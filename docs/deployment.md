@@ -51,6 +51,7 @@ DATA_DIR=/var/lib/monitoring
 DATABASE_PATH=/var/lib/monitoring/monitoring.sqlite
 BACKUP_DIR=/var/lib/monitoring/backups
 AGENT_ARTIFACTS_DIR=/opt/monitoring/artifacts/agent
+AGENT_LATEST_VERSION=0.4.0-go.1
 STATIC_DIR=/opt/monitoring/apps/web/dist
 BETTER_AUTH_SECRET=<48+ random chars>
 BETTER_AUTH_URL=https://monitoring.vbarbera.com
@@ -88,7 +89,8 @@ you prefer, but keep the remaining secrets.
 
 ### Agent artifacts and signing
 
-Build both architectures on a Linux host:
+The supported agent is the Go implementation in `apps/agent-go`. Build both architectures on a Linux
+host with Go 1.23+:
 
 ```bash
 openssl genpkey -algorithm ed25519 -out /etc/monitoring/agent-signing-private.pem
@@ -96,9 +98,15 @@ openssl pkey -in /etc/monitoring/agent-signing-private.pem -pubout -out /etc/mon
 AGENT_SIGNING_PRIVATE_KEY=/etc/monitoring/agent-signing-private.pem bun run agent:build
 ```
 
+`bun run agent:build` compiles the Go agent for `amd64` and `arm64`, updates
+`artifacts/agent/manifest.json` as `stable`, preserves historical releases already in that manifest
+(including the Bun `0.1.0`–`0.3.0` history), and signs the manifest. The legacy TypeScript agent is
+available only through `bun run agent:build:legacy`; it is frozen at 0.3.0 and is not the release
+default.
+
 Copy `artifacts/agent/` to `AGENT_ARTIFACTS_DIR` and set `AGENT_SIGNING_PUBLIC_KEY` to the public
-PEM. Production release sync rejects unsigned or invalid manifests. Keep the private key offline;
-it is only needed when publishing a release.
+PEM and `AGENT_LATEST_VERSION=0.4.0-go.1`. Production release sync rejects unsigned or invalid
+manifests. Keep the private key offline; it is only needed when publishing a release.
 
 ## 3. Restricted SSH provisioning worker (optional)
 
