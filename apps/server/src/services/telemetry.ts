@@ -9,9 +9,6 @@ import {
   machineUpdates,
   networkInterfaceSamples,
   networkInterfaces,
-  networkState,
-  networkUsageDaily,
-  networkUsageHourly,
   processSamples,
   processStates,
   services,
@@ -25,11 +22,17 @@ import type {
   TelemetrySnapshot,
   Updates,
 } from '@monitoring/protocol'
-import { HOUR } from '@monitoring/shared'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import type { EventBus } from '../events.ts'
 import type { Logger } from '../logger.ts'
 import type { MachineService } from './machines.ts'
+import {
+  accountingInterfaceNames,
+  liveRates,
+  recordNetworkUsage,
+  usageTargets,
+} from './telemetry/network-accounting.ts'
+import { decideProcessPersistence, selectProcessHistory } from './telemetry/process-history.ts'
 
 export interface IngestContext {
   machineId: string
@@ -47,10 +50,6 @@ export interface IngestResult {
   reason?: string
 }
 
-interface UsageTarget {
-  interface: string
-}
-
 interface LatestProcessSnapshot {
   machineId: string
   observedAt: number
@@ -58,14 +57,6 @@ interface LatestProcessSnapshot {
   totalProcessCount: number
   processes: ProcessSample[]
 }
-
-/**
- * The live process table is needed every few seconds, but rewriting a large
- * JSON list on every report would create avoidable SQLite write amplification.
- * Reports update an in-memory snapshot; the durable snapshot is throttled and
- * the existing row remains the restart fallback.
- */
-const PROCESS_STATE_PERSIST_MS = 15_000
 
 export class TelemetryService {
   private readonly latestProcessState = new Map<string, LatestProcessSnapshot>()
@@ -117,10 +108,11 @@ export class TelemetryService {
     const temperatureMax = snapshot.temperatures.length
       ? Math.max(...snapshot.temperatures.map((sensor) => sensor.celsius))
       : null
-    const netRates = this.liveRates(ctx.machineId, snapshot)
+    const accounting = accountingInterfaceNames(this.db, ctx.machineId)
+    const netRates = liveRates(accounting, snapshot.network)
 
     let inserted = false
-    const targets = this.usageTargets(ctx.machineId, snapshot)
+    const targets = usageTargets(accounting, snapshot.network)
     dbTx.transaction((tx) => {
       const snapshotRow = tx
         .insert(telemetrySnapshots)
@@ -203,7 +195,7 @@ export class TelemetryService {
         // sample for every ephemeral interface on every snapshot dominates the
         // database without adding useful history.
         const relevantInterface =
-          targets.some((target) => target.interface === iface.interface) ||
+          targets.includes(iface.interface) ||
           ['ethernet', 'public-vps', 'wireless', 'tailscale'].includes(iface.classification)
         if (relevantInterface) {
           tx.insert(networkInterfaceSamples)
@@ -249,8 +241,17 @@ export class TelemetryService {
           })
           .run()
 
-        if (targets.some((target) => target.interface === iface.interface)) {
-          this.recordUsage(tx, ctx, observedAt, iface)
+        if (targets.includes(iface.interface)) {
+          recordNetworkUsage(
+            tx,
+            {
+              machineId: ctx.machineId,
+              bootId: ctx.bootId,
+              sessionId: ctx.sessionId,
+              observedAt,
+            },
+            iface,
+          )
         }
       }
     })
@@ -478,23 +479,12 @@ export class TelemetryService {
       .where(eq(processStates.machineId, machineId))
       .get()
     const cached = this.latestProcessState.get(machineId)
-    if (
-      (existing && observedAt <= existing.observedAt) ||
-      (cached && observedAt <= cached.observedAt)
-    ) {
-      return { accepted: true, reason: 'stale_report' }
-    }
+    const decision = decideProcessPersistence(existing, cached?.observedAt ?? null, observedAt)
+    if (decision.stale) return { accepted: true, reason: 'stale_report' }
     const processes = incoming.slice(0, 160)
-    const shouldPersistHistory =
-      !existing?.lastHistoryAt || observedAt - existing.lastHistoryAt >= 60_000
-    const shouldPersistState =
-      !existing ||
-      shouldPersistHistory ||
-      observedAt - existing.observedAt >= PROCESS_STATE_PERSIST_MS
-    const history = shouldPersistHistory ? selectProcessHistory(processes) : []
-    const lastHistoryAt = shouldPersistHistory ? observedAt : (existing?.lastHistoryAt ?? null)
+    const history = decision.persistHistory ? selectProcessHistory(processes) : []
     this.db.transaction((tx) => {
-      if (shouldPersistState) {
+      if (decision.persistState) {
         tx.insert(processStates)
           .values({
             machineId,
@@ -502,7 +492,7 @@ export class TelemetryService {
             receivedAt,
             totalProcessCount,
             processes,
-            lastHistoryAt,
+            lastHistoryAt: decision.lastHistoryAt,
             updatedAt: receivedAt,
           })
           .onConflictDoUpdate({
@@ -512,7 +502,7 @@ export class TelemetryService {
               receivedAt,
               totalProcessCount,
               processes,
-              lastHistoryAt,
+              lastHistoryAt: decision.lastHistoryAt,
               updatedAt: receivedAt,
             },
           })
@@ -690,296 +680,4 @@ export class TelemetryService {
     if (total <= 0) return { pct: null, used: null, total: null }
     return { pct: (used / total) * 100, used, total }
   }
-
-  private usageTargets(machineId: string, snapshot: TelemetrySnapshot): UsageTarget[] {
-    const explicit = this.db
-      .select({ name: networkInterfaces.name })
-      .from(networkInterfaces)
-      .where(
-        and(eq(networkInterfaces.machineId, machineId), eq(networkInterfaces.accounting, true)),
-      )
-      .all()
-      .map((row) => row.name)
-    if (explicit.length) return explicit.map((name) => ({ interface: name }))
-
-    // Without an administrator selection, account one authoritative physical interface.
-    // This avoids double counting bridged, virtual and Tailscale interfaces.
-    const eligible = snapshot.network.filter((iface) =>
-      ['ethernet', 'public-vps', 'wireless'].includes(iface.classification),
-    )
-    const candidates = eligible.length
-      ? eligible
-      : snapshot.network.filter((iface) => iface.classification === 'tailscale')
-    const primary = candidates.sort((a, b) => b.rxBytes + b.txBytes - (a.rxBytes + a.txBytes))[0]
-    return primary ? [{ interface: primary.interface }] : []
-  }
-
-  private liveRates(machineId: string, snapshot: TelemetrySnapshot): { rx: number; tx: number } {
-    const accounting = this.db
-      .select({ name: networkInterfaces.name })
-      .from(networkInterfaces)
-      .where(
-        and(eq(networkInterfaces.machineId, machineId), eq(networkInterfaces.accounting, true)),
-      )
-      .all()
-      .map((row) => row.name)
-    let selected =
-      accounting.length > 0
-        ? snapshot.network.filter((iface) => accounting.includes(iface.interface))
-        : snapshot.network.filter((iface) =>
-            ['ethernet', 'public-vps', 'wireless'].includes(iface.classification),
-          )
-    if (!selected.length) {
-      selected = snapshot.network.filter((iface) => iface.classification === 'tailscale')
-    }
-    if (!selected.length) {
-      selected = snapshot.network.filter((iface) => iface.classification !== 'loopback')
-    }
-    return {
-      rx: selected.reduce((sum, iface) => sum + (iface.rxBps ?? 0), 0),
-      tx: selected.reduce((sum, iface) => sum + (iface.txBps ?? 0), 0),
-    }
-  }
-
-  private recordUsage(
-    tx: Parameters<Parameters<AppDatabase['transaction']>[0]>[0],
-    ctx: IngestContext,
-    observedAt: number,
-    iface: TelemetrySnapshot['network'][number],
-  ): void {
-    const state = tx
-      .select()
-      .from(networkState)
-      .where(
-        and(eq(networkState.machineId, ctx.machineId), eq(networkState.interface, iface.interface)),
-      )
-      .get()
-    const reset =
-      !state ||
-      state.lastBootId !== ctx.bootId ||
-      state.lastSessionId !== ctx.sessionId ||
-      iface.rxBytes < state.lastRxBytes ||
-      iface.txBytes < state.lastTxBytes
-
-    if (state && observedAt <= state.lastObservedAt) {
-      // Late or out-of-order sample: never rewind the accounting cursor.
-      return
-    }
-
-    if (!reset && state) {
-      const elapsed = observedAt - state.lastObservedAt
-      const rxDelta = Math.max(0, iface.rxBytes - state.lastRxBytes)
-      const txDelta = Math.max(0, iface.txBytes - state.lastTxBytes)
-      const rxPackets = Math.max(0, iface.rxPackets - state.lastRxPackets)
-      const txPackets = Math.max(0, iface.txPackets - state.lastTxPackets)
-      const incomplete = elapsed > 120_000
-      const buckets = splitByHour(state.lastObservedAt, observedAt)
-      for (const bucket of buckets) {
-        this.addHourly(tx, ctx.machineId, iface.interface, bucket.start, {
-          rx: Math.round(rxDelta * bucket.ratio),
-          tx: Math.round(txDelta * bucket.ratio),
-          rxPackets: Math.round(rxPackets * bucket.ratio),
-          txPackets: Math.round(txPackets * bucket.ratio),
-          coverageMs: Math.round(bucket.duration),
-          incomplete,
-        })
-      }
-      const dayStart = Math.floor(observedAt / 86_400_000) * 86_400_000
-      const dayElapsed = Math.min(elapsed, 86_400_000)
-      this.addDaily(tx, ctx.machineId, iface.interface, dayStart, {
-        rx: rxDelta,
-        tx: txDelta,
-        coverageMs: dayElapsed,
-        incomplete,
-      })
-    } else if (state) {
-      this.markIncomplete(tx, ctx.machineId, iface.interface, observedAt)
-    }
-
-    tx.insert(networkState)
-      .values({
-        machineId: ctx.machineId,
-        interface: iface.interface,
-        lastRxBytes: iface.rxBytes,
-        lastTxBytes: iface.txBytes,
-        lastRxPackets: iface.rxPackets,
-        lastTxPackets: iface.txPackets,
-        lastObservedAt: observedAt,
-        lastBootId: ctx.bootId,
-        lastSessionId: ctx.sessionId,
-        resets: reset && state ? state.resets + 1 : 0,
-        updatedAt: Date.now(),
-      })
-      .onConflictDoUpdate({
-        target: [networkState.machineId, networkState.interface],
-        set: {
-          lastRxBytes: iface.rxBytes,
-          lastTxBytes: iface.txBytes,
-          lastRxPackets: iface.rxPackets,
-          lastTxPackets: iface.txPackets,
-          lastObservedAt: observedAt,
-          lastBootId: ctx.bootId,
-          lastSessionId: ctx.sessionId,
-          resets: reset && state ? state.resets + 1 : 0,
-          updatedAt: Date.now(),
-        },
-      })
-      .run()
-  }
-
-  private addHourly(
-    tx: Parameters<Parameters<AppDatabase['transaction']>[0]>[0],
-    machineId: string,
-    iface: string,
-    bucketStart: number,
-    value: {
-      rx: number
-      tx: number
-      rxPackets: number
-      txPackets: number
-      coverageMs: number
-      incomplete: boolean
-    },
-  ): void {
-    tx.insert(networkUsageHourly)
-      .values({
-        machineId,
-        interface: iface,
-        bucketStart,
-        rxBytes: value.rx,
-        txBytes: value.tx,
-        rxPackets: value.rxPackets,
-        txPackets: value.txPackets,
-        coverageMs: value.coverageMs,
-        sampleCount: 1,
-        incomplete: value.incomplete,
-        updatedAt: Date.now(),
-      })
-      .onConflictDoUpdate({
-        target: [
-          networkUsageHourly.machineId,
-          networkUsageHourly.interface,
-          networkUsageHourly.bucketStart,
-        ],
-        set: {
-          rxBytes: sql`${networkUsageHourly.rxBytes} + ${value.rx}`,
-          txBytes: sql`${networkUsageHourly.txBytes} + ${value.tx}`,
-          rxPackets: sql`${networkUsageHourly.rxPackets} + ${value.rxPackets}`,
-          txPackets: sql`${networkUsageHourly.txPackets} + ${value.txPackets}`,
-          coverageMs: sql`${networkUsageHourly.coverageMs} + ${value.coverageMs}`,
-          sampleCount: sql`${networkUsageHourly.sampleCount} + 1`,
-          incomplete: value.incomplete ? true : networkUsageHourly.incomplete,
-          updatedAt: Date.now(),
-        },
-      })
-      .run()
-  }
-
-  private addDaily(
-    tx: Parameters<Parameters<AppDatabase['transaction']>[0]>[0],
-    machineId: string,
-    iface: string,
-    dayStart: number,
-    value: { rx: number; tx: number; coverageMs: number; incomplete: boolean },
-  ): void {
-    tx.insert(networkUsageDaily)
-      .values({
-        machineId,
-        interface: iface,
-        dayStart,
-        rxBytes: value.rx,
-        txBytes: value.tx,
-        coverageMs: value.coverageMs,
-        incomplete: value.incomplete,
-        updatedAt: Date.now(),
-      })
-      .onConflictDoUpdate({
-        target: [
-          networkUsageDaily.machineId,
-          networkUsageDaily.interface,
-          networkUsageDaily.dayStart,
-        ],
-        set: {
-          rxBytes: sql`${networkUsageDaily.rxBytes} + ${value.rx}`,
-          txBytes: sql`${networkUsageDaily.txBytes} + ${value.tx}`,
-          coverageMs: sql`${networkUsageDaily.coverageMs} + ${value.coverageMs}`,
-          incomplete: value.incomplete ? true : networkUsageDaily.incomplete,
-          updatedAt: Date.now(),
-        },
-      })
-      .run()
-  }
-
-  private markIncomplete(
-    tx: Parameters<Parameters<AppDatabase['transaction']>[0]>[0],
-    machineId: string,
-    iface: string,
-    observedAt: number,
-  ): void {
-    const hour = Math.floor(observedAt / HOUR) * HOUR
-    const day = Math.floor(observedAt / 86_400_000) * 86_400_000
-    tx.update(networkUsageHourly)
-      .set({ incomplete: true })
-      .where(
-        and(
-          eq(networkUsageHourly.machineId, machineId),
-          eq(networkUsageHourly.interface, iface),
-          eq(networkUsageHourly.bucketStart, hour),
-        ),
-      )
-      .run()
-    tx.update(networkUsageDaily)
-      .set({ incomplete: true })
-      .where(
-        and(
-          eq(networkUsageDaily.machineId, machineId),
-          eq(networkUsageDaily.interface, iface),
-          eq(networkUsageDaily.dayStart, day),
-        ),
-      )
-      .run()
-  }
-}
-
-/**
- * Persist a bounded union of the busiest and largest processes once per minute.
- * The live list keeps up to 160 rows, but history must stay predictable.
- */
-function selectProcessHistory(processes: ProcessSample[]): ProcessSample[] {
-  const selected = new Map<string, ProcessSample>()
-  const rank = (items: ProcessSample[], value: (item: ProcessSample) => number) => {
-    for (const process of items
-      .slice()
-      .sort((a, b) => value(b) - value(a))
-      .slice(0, 24)) {
-      selected.set(`${process.pid}:${process.startedAt}`, process)
-    }
-  }
-  rank(processes, (process) => process.cpuPct ?? -1)
-  rank(processes, (process) => process.memoryBytes)
-  return [...selected.values()].slice(0, 48)
-}
-
-function splitByHour(
-  start: number,
-  end: number,
-): Array<{ start: number; ratio: number; duration: number }> {
-  const total = end - start
-  if (total <= 0) return []
-  const result: Array<{ start: number; ratio: number; duration: number }> = []
-  let cursor = start
-  let guard = 0
-  while (cursor < end && guard < 24 * 366) {
-    guard += 1
-    const bucket = Math.floor(cursor / HOUR) * HOUR
-    const boundary = bucket + HOUR
-    const segmentEnd = Math.min(boundary, end)
-    result.push({
-      start: bucket,
-      ratio: (segmentEnd - cursor) / total,
-      duration: segmentEnd - cursor,
-    })
-    cursor = segmentEnd
-  }
-  return result
 }
