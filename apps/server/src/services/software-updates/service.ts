@@ -168,7 +168,7 @@ export class SoftwareUpdatesService {
         item.architecture === architecture &&
         item.checksum === artifact.checksum,
     )
-    if (!row || row.status !== 'ready') {
+    if (row?.status !== 'ready') {
       const local = this.db
         .select()
         .from(agentReleases)

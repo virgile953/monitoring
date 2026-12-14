@@ -423,7 +423,13 @@ describe('release discovery, verified cache and existing deployment integration'
     configureManagement(context, machine.machineId)
     context.services.db
       .update(machines)
-      .set({ agentVersion: '0.6.3', architecture: 'x86_64', status: 'online', os: 'Ubuntu' })
+      .set({
+        protocolVersion: 1,
+        agentVersion: '0.6.3',
+        architecture: 'x86_64',
+        status: 'online',
+        os: 'Ubuntu',
+      })
       .where(eq(machines.id, machine.machineId))
       .run()
 
@@ -497,6 +503,7 @@ describe('release discovery, verified cache and existing deployment integration'
         sshHostKeyFingerprint: source.sshHostKeyFingerprint,
         passwordlessSudo: true,
         architecture: 'aarch64',
+        protocolVersion: 1,
         status: 'online',
         agentVersion: '0.6.3',
       })

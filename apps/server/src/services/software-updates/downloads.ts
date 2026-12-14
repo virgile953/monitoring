@@ -1062,7 +1062,7 @@ export class ArtifactCacheService {
         .run()
       if (row.component === 'agent') {
         try {
-          this.onAgentArtifactReady?.(row)
+          this.onAgentArtifactReady?.({ ...row, cachePath: destination })
         } catch (error) {
           this.logger.warn('software_updates.agent_release_register_failed', {
             id: row.id,
