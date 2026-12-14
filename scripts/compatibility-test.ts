@@ -18,6 +18,14 @@ import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import {
+  COLLECTOR_CATALOG,
+  HEARTBEAT_INTERVAL_SETTINGS,
+  MONITORING_CONFIG_CAPABILITY,
+  type MonitoringConfig,
+  monitoringDigestPayload,
+  stableJson,
+} from '../packages/protocol/src/agent-configuration.ts'
 import { hashToken } from '../packages/shared/src/crypto.ts'
 import { acquireBaseline, DEFAULT_BASELINE_REVISION } from './lib/baseline-worktree.ts'
 
@@ -41,6 +49,7 @@ interface CombinationResult {
   enrollment: string
   authentication: string
   telemetry: string
+  capability: string
   reconnect: string
   configuration: string
   shutdown: string
@@ -207,6 +216,49 @@ function readDb<T>(dbPath: string, sql: string, ...params: string[]): T | null {
   }
 }
 
+function buildCompatMonitoringConfig(): MonitoringConfig {
+  const intervals = Object.fromEntries(
+    COLLECTOR_CATALOG.map((entry) => [entry.id, entry.defaultIntervalMs]),
+  ) as Record<string, number>
+  intervals.heartbeat = HEARTBEAT_INTERVAL_SETTINGS.defaultIntervalMs
+  return {
+    intervals: intervals as MonitoringConfig['intervals'],
+    enabledCollectors: ['cpu', 'memory', 'network'],
+    monitoredServices: [],
+    accountingInterfaces: [],
+  }
+}
+
+function insertManagedCompatibilityConfig(
+  dbPath: string,
+  machineId: string,
+  generation: string,
+  digest: string,
+  config: MonitoringConfig,
+): void {
+  const db = new Database(dbPath)
+  const now = Date.now()
+  try {
+    db.exec('PRAGMA busy_timeout = 5000')
+    const encoded = JSON.stringify(config)
+    db.query(
+      `INSERT INTO agent_configuration_machines
+        (machine_id, mode, overrides, version, generation, desired_revision, desired_digest,
+         desired_config, delivery_status, next_retry_at, created_at, updated_at)
+       VALUES (?, 'managed', '{}', 1, ?, 1, ?, ?, 'pending', ?, ?, ?)`,
+    ).run(machineId, generation, digest, encoded, now, now, now)
+    db.query(
+      `INSERT INTO agent_configuration_revisions
+        (machine_id, revision, generation, mode, digest, schema_version, effective_config,
+         source, action, actor_type, actor_id, reason, created_at)
+       VALUES (?, 1, ?, 'managed', ?, 1, ?, 'compatibility-harness', 'compat.managed',
+         'system', 'compatibility-harness', 'compatibility harness managed configuration', ?)`,
+    ).run(machineId, generation, digest, encoded, now)
+  } finally {
+    db.close()
+  }
+}
+
 async function runCombination(input: {
   label: string
   agentLabel: string
@@ -228,6 +280,7 @@ async function runCombination(input: {
     enrollment: 'not run',
     authentication: 'not run',
     telemetry: 'not run',
+    capability: 'not run',
     reconnect: 'not run',
     configuration: 'not run',
     shutdown: 'not run',
@@ -306,7 +359,116 @@ async function runCombination(input: {
       machineId,
     )
     result.telemetry = `${firstSnapshot.count} snapshot(s), boot=${session?.boot_id}`
-    result.configuration = 'hello_ok with empty config accepted; session became healthy'
+
+    const announcedCapabilities = await waitFor<string[]>('agent capabilities', 15_000, () => {
+      const row = readDb<{ capabilities: string }>(
+        server?.dbPath as string,
+        'SELECT capabilities FROM machines WHERE id = ?',
+        machineId,
+      )
+      if (!row) return null
+      try {
+        const parsed = JSON.parse(row.capabilities) as unknown
+        return Array.isArray(parsed) && parsed.length > 0 ? (parsed as string[]) : null
+      } catch {
+        return null
+      }
+    })
+    const supportsMonitoringConfig = announcedCapabilities.includes(MONITORING_CONFIG_CAPABILITY)
+    result.capability = supportsMonitoringConfig
+      ? `advertised ${MONITORING_CONFIG_CAPABILITY}`
+      : 'not advertised'
+    const serverHasConfigurationModel =
+      readDb<{ name: string }>(
+        server.dbPath,
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agent_configuration_machines'",
+      ) !== null
+    const agentCachePath = path.join(agentDataDir, 'monitoring-config-cache.json')
+    const originalAgentConfig = await readFile(agentConfigPath, 'utf8')
+
+    if (serverHasConfigurationModel) {
+      const managedConfig = buildCompatMonitoringConfig()
+      const digest = new Bun.CryptoHasher('sha256')
+        .update(monitoringDigestPayload('managed', managedConfig))
+        .digest('hex')
+      const generation = `compat-${crypto.randomUUID().slice(0, 8)}`
+      insertManagedCompatibilityConfig(server.dbPath, machineId, generation, digest, managedConfig)
+      if (supportsMonitoringConfig) {
+        const applied = await waitFor<{ delivery_status: string; applied_revision: number | null }>(
+          'managed configuration acknowledgment',
+          20_000,
+          () => {
+            const row = readDb<{
+              delivery_status: string
+              applied_revision: number | null
+              applied_digest: string | null
+              applied_generation: string | null
+            }>(
+              server?.dbPath as string,
+              'SELECT delivery_status, applied_revision, applied_digest, applied_generation FROM agent_configuration_machines WHERE machine_id = ?',
+              machineId,
+            )
+            return row &&
+              row.delivery_status === 'synchronized' &&
+              row.applied_revision === 1 &&
+              row.applied_digest === digest &&
+              row.applied_generation === generation
+              ? row
+              : null
+          },
+        )
+        assert(applied.applied_revision === 1, 'managed config revision was not acknowledged')
+        const cache = JSON.parse(await readFile(agentCachePath, 'utf8')) as {
+          machineId?: string
+          schemaVersion?: number
+          mode?: string
+          revision?: number
+          generation?: string
+          digest?: string
+          config?: MonitoringConfig
+        }
+        assert(cache.machineId === machineId, 'remote cache is not bound to the enrolled machine')
+        assert(
+          cache.schemaVersion === 1 && cache.mode === 'managed',
+          'remote cache metadata mismatch',
+        )
+        assert(
+          cache.revision === 1 &&
+            cache.generation === generation &&
+            cache.digest === digest &&
+            stableJson(cache.config) === stableJson(managedConfig),
+          'remote cache does not match the acknowledged snapshot',
+        )
+        result.configuration =
+          'monitoring_config.v1 snapshot revision 1 applied and acknowledged; remote cache persisted; local agent.json unchanged'
+      } else {
+        await waitFor('unsupported legacy configuration state', 15_000, () => {
+          const row = readDb<{ delivery_status: string; applied_revision: number | null }>(
+            server?.dbPath as string,
+            'SELECT delivery_status, applied_revision FROM agent_configuration_machines WHERE machine_id = ?',
+            machineId,
+          )
+          return row && row.delivery_status === 'unsupported' && row.applied_revision === null
+            ? row
+            : null
+        })
+        assert(!existsSync(agentCachePath), 'legacy agent wrote a remote configuration cache')
+        result.configuration =
+          'legacy agent: no monitoring_config.v1; desired state marked unsupported; telemetry unaffected'
+      }
+    } else {
+      assert(
+        !existsSync(agentCachePath),
+        'agent persisted a remote cache without a supported server',
+      )
+      result.configuration = supportsMonitoringConfig
+        ? 'monitoring_config.v1 advertised; legacy server sent empty config only; local monitoring config retained'
+        : 'legacy agent/server: hello_ok empty config accepted; session healthy'
+    }
+    assert(
+      (await readFile(agentConfigPath, 'utf8')) === originalAgentConfig,
+      'remote configuration unexpectedly rewrote local agent.json',
+    )
 
     const beforeRestartCount = firstSnapshot.count
     const beforeRestartSeen = Date.now()
@@ -341,6 +503,31 @@ async function runCombination(input: {
     )
     assert(machineCount?.count === 1, `machine identity duplicated: ${machineCount?.count}`)
     result.reconnect = `same machine id; ${afterRestart.count - beforeRestartCount} new snapshot(s) after restart`
+    if (serverHasConfigurationModel) {
+      const expectedStatus = supportsMonitoringConfig ? 'synchronized' : 'unsupported'
+      const reconciled = await waitFor<{
+        delivery_status: string
+        applied_revision: number | null
+      }>('post-restart configuration state', 15_000, () => {
+        const row = readDb<{
+          delivery_status: string
+          applied_revision: number | null
+        }>(
+          server?.dbPath as string,
+          'SELECT delivery_status, applied_revision FROM agent_configuration_machines WHERE machine_id = ?',
+          machineId,
+        )
+        return row &&
+          row.delivery_status === expectedStatus &&
+          (supportsMonitoringConfig ? row.applied_revision === 1 : row.applied_revision === null)
+          ? row
+          : null
+      })
+      assert(reconciled.delivery_status === expectedStatus, 'configuration state did not reconcile')
+      if (supportsMonitoringConfig) {
+        result.configuration += '; reconnect reconciled latest snapshot idempotently'
+      }
+    }
 
     agent.kill('SIGTERM')
     const exitCode = await Promise.race([
@@ -438,12 +625,12 @@ async function main(): Promise<void> {
 
     log('')
     log(
-      '| combination | enrollment | authentication | telemetry | reconnect | configuration | shutdown |',
+      '| combination | enrollment | authentication | telemetry | capability | reconnect | configuration | shutdown |',
     )
-    log('| --- | --- | --- | --- | --- | --- | --- |')
+    log('| --- | --- | --- | --- | --- | --- | --- | --- |')
     for (const result of results) {
       log(
-        `| ${result.label} | ${result.enrollment} | ${result.authentication} | ${result.telemetry} | ${result.reconnect} | ${result.configuration} | ${result.shutdown} |`,
+        `| ${result.label} | ${result.enrollment} | ${result.authentication} | ${result.telemetry} | ${result.capability} | ${result.reconnect} | ${result.configuration} | ${result.shutdown} |`,
       )
     }
     log('')

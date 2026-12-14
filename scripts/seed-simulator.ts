@@ -6,6 +6,7 @@ import { createServices } from '../apps/server/src/context.ts'
 import { initDatabase } from '../apps/server/src/database.ts'
 import { createLogger } from '../apps/server/src/logger.ts'
 import {
+  agentConfigurationMachines,
   availabilityEvents,
   incidents,
   machines,
@@ -55,7 +56,13 @@ const definitions = [
     memory: 16 * 1024 ** 3,
     storage: 160 * 1024 ** 3,
     baseCpu: 25,
-    capabilities: ['commands', 'latency', 'speedtest', 'speedtest-fallback'],
+    capabilities: [
+      'commands',
+      'latency',
+      'speedtest',
+      'speedtest-fallback',
+      'monitoring_config.v1',
+    ],
     offline: false,
   },
   {
@@ -68,7 +75,13 @@ const definitions = [
     memory: 24 * 1024 ** 3,
     storage: 200 * 1024 ** 3,
     baseCpu: 12,
-    capabilities: ['commands', 'latency', 'speedtest', 'speedtest-fallback'],
+    capabilities: [
+      'commands',
+      'latency',
+      'speedtest',
+      'speedtest-fallback',
+      'monitoring_config.v1',
+    ],
     offline: false,
   },
   {
@@ -81,7 +94,13 @@ const definitions = [
     memory: 32 * 1024 ** 3,
     storage: 8 * 1024 ** 4,
     baseCpu: 35,
-    capabilities: ['commands', 'latency', 'speedtest', 'speedtest-fallback'],
+    capabilities: [
+      'commands',
+      'latency',
+      'speedtest',
+      'speedtest-fallback',
+      'monitoring_config.v1',
+    ],
     offline: false,
   },
   {
@@ -95,7 +114,7 @@ const definitions = [
     storage: 2 * 1024 ** 4,
     baseCpu: 18,
     // Online but deliberately old: it does not advertise speedtest support.
-    capabilities: ['commands', 'latency'],
+    capabilities: ['commands', 'latency', 'monitoring_config.v1'],
     offline: false,
   },
   {
@@ -108,8 +127,28 @@ const definitions = [
     memory: 8 * 1024 ** 3,
     storage: 4 * 1024 ** 4,
     baseCpu: 0,
-    capabilities: ['commands', 'latency', 'speedtest', 'speedtest-fallback'],
+    capabilities: [
+      'commands',
+      'latency',
+      'speedtest',
+      'speedtest-fallback',
+      'monitoring_config.v1',
+    ],
     offline: true,
+  },
+  {
+    name: 'SIM-Legacy-Agent',
+    host: 'sim-legacy-agent',
+    provider: 'Legacy',
+    category: 'other',
+    policy: 'on-demand',
+    cores: 2,
+    memory: 4 * 1024 ** 3,
+    storage: 30 * 1024 ** 3,
+    baseCpu: 8,
+    // Online legacy agent: it does not advertise centralized configuration support.
+    capabilities: ['commands', 'latency'],
+    offline: false,
   },
 ] as const
 
@@ -121,6 +160,7 @@ const loopStates: Array<{
   sessionId: string
   sequence: number
 }> = []
+const seededMachineIds = new Map<string, string>()
 for (const definition of definitions) {
   const enrolled = services.enrollment.enrollSimulated({
     token: services.enrollment.createToken({
@@ -138,6 +178,7 @@ for (const definition of definitions) {
     agentVersion: config.agentLatestVersion,
     protocolVersion: 1,
   })
+  seededMachineIds.set(definition.host, enrolled.machineId)
   runtime.db
     .update(machines)
     .set({
@@ -371,6 +412,112 @@ for (const machine of offline) {
     })
     .run()
 }
+// Demo configuration scenarios use the same server-authoritative workflow
+// as the dashboard. Demonstration mode's simulated delivery adapter makes
+// safe local acknowledgements; no real agent or external machine is touched.
+const configActor = { type: 'system' as const, id: 'simulator' }
+const standardProfile = services.agentConfiguration.createProfile(
+  {
+    name: 'Demo standard fleet',
+    description: 'Shared baseline for VPS and homelab agents',
+    settings: {
+      enabledCollectors: [
+        'cpu',
+        'memory',
+        'network',
+        'diskio',
+        'filesystem',
+        'systemd',
+        'temperature',
+        'processes',
+        'hardware',
+        'updates',
+        'tailscale',
+      ],
+      intervals: {
+        cpu: 10000,
+        memory: 10000,
+        network: 10000,
+        diskio: 10000,
+        filesystem: 30000,
+        systemd: 30000,
+        temperature: 15000,
+        processes: 15000,
+        hardware: 86400000,
+        updates: 21600000,
+        tailscale: 60000,
+        heartbeat: 10000,
+      },
+    },
+  },
+  configActor,
+)
+type DemoProposal = Parameters<typeof services.agentConfiguration.previewMachine>[1]
+const applyDemoConfig = (machineId: string, proposal: DemoProposal, reason: string) => {
+  const current = services.agentConfiguration.getMachineConfiguration(machineId)
+  const preview = services.agentConfiguration.previewMachine(machineId, proposal)
+  return services.agentConfiguration.updateMachineConfiguration(
+    machineId,
+    {
+      ...proposal,
+      expectedVersion: current.version,
+      previewFingerprint: preview.fingerprint,
+      reason,
+    },
+    configActor,
+  )
+}
+const ovhId = seededMachineIds.get('sim-ovh-prod')
+const ociId = seededMachineIds.get('sim-oci-free')
+const homelabId = seededMachineIds.get('sim-homelab')
+const offlineId = seededMachineIds.get('sim-offline-backup')
+if (ovhId && ociId && homelabId && offlineId) {
+  const centralize = (machineId: string) =>
+    applyDemoConfig(
+      machineId,
+      { mode: 'managed', profileId: standardProfile.id },
+      'Demo centralization with shared profile',
+    )
+  centralize(ovhId)
+  centralize(ociId)
+  applyDemoConfig(
+    ociId,
+    { overrides: { intervals: { cpu: 15000 } }, resetOverrides: [] },
+    'Demo per-machine interval override',
+  )
+  centralize(homelabId)
+  const beforeRejected = services.agentConfiguration.getMachineConfiguration(homelabId)
+  applyDemoConfig(
+    homelabId,
+    { overrides: { intervals: { cpu: 20000 } }, resetOverrides: [] },
+    'Demo revision rejected by simulated agent',
+  )
+  const afterRejected = services.agentConfiguration.getMachineConfiguration(homelabId)
+  runtime.db
+    .update(agentConfigurationMachines)
+    .set({
+      deliveryStatus: 'rejected',
+      appliedRevision: beforeRejected.appliedRevision,
+      appliedDigest: beforeRejected.appliedDigest,
+      appliedConfig: beforeRejected.appliedConfig as never,
+      appliedAt: beforeRejected.appliedAt,
+      appliedStatus: beforeRejected.appliedStatus,
+      appliedReasonCode: beforeRejected.appliedReasonCode,
+      appliedLimitations: beforeRejected.appliedLimitations,
+      lastFailureCode: 'invalid_interval',
+      lastFailureRevision: afterRejected.desiredRevision,
+      lastFailureAt: Date.now(),
+      retryCount: 0,
+      nextRetryAt: null,
+    })
+    .where(eq(agentConfigurationMachines.machineId, homelabId))
+    .run()
+  centralize(offlineId)
+  console.log(
+    'Seeded demo configuration scenarios: shared profile, override, offline pending delivery, rejected revision, local machine and unsupported legacy agent.',
+  )
+}
+
 console.log(
   `Simulated machines seeded in ${config.databasePath}. They are marked simulated and must never be treated as production inventory.`,
 )

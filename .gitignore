@@ -27,3 +27,4 @@ test-results/
 tests/e2e/.auth/
 *.pem
 *.key
+.agent-progress/

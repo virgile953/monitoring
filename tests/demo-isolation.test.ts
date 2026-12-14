@@ -4,7 +4,10 @@ import type { Auth } from '../apps/server/src/auth/config.ts'
 import { EventBus } from '../apps/server/src/events.ts'
 import { demoMutationAllowed } from '../apps/server/src/http/demo-mode.ts'
 import { AgentCommandService } from '../apps/server/src/services/agent-commands.ts'
-import { DemoModeError } from '../apps/server/src/services/execution.ts'
+import {
+  assertExternalExecutionAllowed,
+  DemoModeError,
+} from '../apps/server/src/services/execution.ts'
 import { NotificationService } from '../apps/server/src/services/notifications.ts'
 import { createTestContext, type TestContext } from './helpers.ts'
 
@@ -55,6 +58,9 @@ describe('demonstration HTTP policy', () => {
     expect(demoMutationAllowed('PATCH', '/api/v1/machines/machine-1')).toBe(true)
     expect(demoMutationAllowed('POST', '/api/v1/incidents/incident-1/acknowledge')).toBe(true)
     expect(demoMutationAllowed('POST', '/api/v1/backups')).toBe(true)
+    expect(demoMutationAllowed('PATCH', '/api/v1/agent-configuration/defaults')).toBe(true)
+    expect(demoMutationAllowed('POST', '/api/v1/agent-configuration/bulk/apply')).toBe(true)
+    expect(demoMutationAllowed('PATCH', '/api/v1/machines/machine-1/configuration')).toBe(true)
   })
 
   test('operations with external side effects are denied by default', () => {
@@ -136,6 +142,12 @@ describe('demonstration execution boundaries', () => {
 
   test('provisioning cannot scan hosts through SSH', () => {
     expect(() => context.services.provisioning.scanHost('192.0.2.10', 22)).toThrow(DemoModeError)
+  })
+
+  test('centralized configuration never publishes to non-synthetic agents in demo mode', () => {
+    expect(() =>
+      assertExternalExecutionAllowed(context.services.config, 'agent-configuration-publish'),
+    ).toThrow(DemoModeError)
   })
 
   test('agent command dispatch never invokes the sender and enqueue is refused', async () => {
