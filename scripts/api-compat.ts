@@ -75,7 +75,7 @@ function seed(context: ContextLike) {
       NULL, 0, 'token', '10.0.0.10', 22,
       'root', 'default', NULL, NULL,
       'trusted', 0, NULL, NULL,
-      NULL, NULL, NULL, '["telemetry"]',
+      NULL, NULL, NULL, '["telemetry","commands"]',
       NULL, ${ts - 86_400_000}, ${ts}
     );
 

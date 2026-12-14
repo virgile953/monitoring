@@ -60,8 +60,10 @@ wide snapshot including the WAL; the 4 MB WAL is a steady floor, not proportiona
 Command:
 
 ```bash
-SOAK_MACHINES=20 SOAK_SECONDS=30 SOAK_RECONNECT_INTERVAL=5 \
-  SOAK_DASHBOARD_CLIENTS=2 bun run benchmark:soak
+bun run benchmark:soak --machines 20 --seconds 30 --dashboards 2 --reconnect 5
+# Equivalent environment variables remain supported:
+# SOAK_MACHINES=20 SOAK_SECONDS=30 SOAK_DASHBOARD_CLIENTS=2 SOAK_RECONNECT_INTERVAL=5 \
+#   bun run benchmark:soak
 ```
 
 The soak test starts a real server on loopback with a temporary database, enrolls ten synthetic agents
@@ -74,13 +76,13 @@ reconnects an agent every five seconds.
 | Metric (20 machines, 30 s)      |                 Result |
 | ------------------------------- | ---------------------: |
 | HTTP requests / errors          |                161 / 0 |
-| HTTP p50 / p95 / p99            | 1.34 / 8.84 / 13.61 ms |
+| HTTP p50 / p95 / p99            | 1.34 / 8.74 / 15.51 ms |
 | Telemetry sent / persisted rows |              600 / 600 |
 | Persisted machines              |                     20 |
 | WebSocket messages / errors     |              1,789 / 0 |
 | Agent / dashboard reconnects    |                  5 / 3 |
-| Peak / final server RSS         |           149 / 119 MB |
-| Peak database / WAL             |         1.15 / 4.01 MB |
+| Peak / final server RSS         |           151 / 123 MB |
+| Peak database / WAL             |         1.16 / 4.01 MB |
 | Server exit                     |              clean (0) |
 
 This is a short smoke test, not evidence of multi-day reliability. It does not exercise live

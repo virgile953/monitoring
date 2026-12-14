@@ -8,6 +8,7 @@
  *
  * Usage:
  *   bun run benchmark:soak
+ *   bun run benchmark:soak --machines 20 --seconds 120 --dashboards 2
  *   SOAK_MACHINES=20 SOAK_SECONDS=120 bun run benchmark:soak
  *   SOAK_DASHBOARD_CLIENTS=2 SOAK_RECONNECT_INTERVAL=10 bun run benchmark:soak
  */
@@ -18,10 +19,23 @@ import path from 'node:path'
 import { hashToken, randomToken, tokenPrefix } from '../packages/shared/src/crypto.ts'
 
 const ROOT = path.resolve(import.meta.dir, '..')
-const MACHINES = clampInt(Bun.env.SOAK_MACHINES, 5, 1, 500)
-const SECONDS = clampInt(Bun.env.SOAK_SECONDS, 20, 5, 86_400)
-const RECONNECT_INTERVAL = clampInt(Bun.env.SOAK_RECONNECT_INTERVAL, 10, 2, 3600)
-const DASHBOARD_CLIENTS = clampInt(Bun.env.SOAK_DASHBOARD_CLIENTS, 1, 1, 8)
+
+function flag(name: string): string | undefined {
+  const index = Bun.argv.indexOf(`--${name}`)
+  if (index >= 0) return Bun.argv[index + 1]
+  const inline = Bun.argv.find((argument) => argument.startsWith(`--${name}=`))
+  return inline?.slice(name.length + 3)
+}
+
+const MACHINES = clampInt(flag('machines') ?? Bun.env.SOAK_MACHINES, 5, 1, 500)
+const SECONDS = clampInt(flag('seconds') ?? Bun.env.SOAK_SECONDS, 20, 5, 86_400)
+const RECONNECT_INTERVAL = clampInt(
+  flag('reconnect') ?? Bun.env.SOAK_RECONNECT_INTERVAL,
+  10,
+  2,
+  3600,
+)
+const DASHBOARD_CLIENTS = clampInt(flag('dashboards') ?? Bun.env.SOAK_DASHBOARD_CLIENTS, 1, 1, 8)
 const TELEMETRY_INTERVAL_MS = 1000
 const ADMIN_EMAIL = 'soak-admin@example.test'
 const ADMIN_PASSWORD = 'soak-password-0123456789'
