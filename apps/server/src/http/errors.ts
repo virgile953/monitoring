@@ -24,6 +24,7 @@ export class ApiError extends Error {
  * because the service layer does not depend on HTTP status codes.
  */
 const DOMAIN_ERROR_NAMES = new Set([
+  'AgentConfigurationError',
   'EnrollmentError',
   'ProvisioningError',
   'OperationsError',

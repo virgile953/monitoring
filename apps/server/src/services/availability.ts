@@ -2,6 +2,10 @@ import type { AppDatabase } from '@monitoring/database'
 import { machines } from '@monitoring/database'
 import { eq } from 'drizzle-orm'
 import type { Logger } from '../logger.ts'
+import {
+  effectiveAvailabilityWindows,
+  effectiveHeartbeatMsForMachine,
+} from './agent-configuration/common.ts'
 import type { MachineService } from './machines.ts'
 
 /**
@@ -54,8 +58,13 @@ export class AvailabilityService {
       const lastPresence = row.lastHeartbeatAt ?? row.lastSeenAt
       if (!lastPresence) continue
       const age = now - lastPresence
-      const unreachableMs = (row.unreachableAfterSeconds || 20) * 1000
-      const offlineMs = (row.offlineAfterSeconds || 60) * 1000
+      const windows = effectiveAvailabilityWindows(
+        row.unreachableAfterSeconds || 20,
+        row.offlineAfterSeconds || 60,
+        effectiveHeartbeatMsForMachine(this.db, row.id),
+      )
+      const unreachableMs = windows.unreachableMs
+      const offlineMs = windows.offlineMs
 
       if (age >= offlineMs && row.status !== 'offline') {
         this.machineService.transition(row.id, 'offline', 'heartbeat-timeout')

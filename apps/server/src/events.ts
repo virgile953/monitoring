@@ -28,6 +28,17 @@ export interface EventMap {
   'latency.changed': { cell: LatencyCellDTO }
   'latency.plan.changed': { sourceMachineId: string }
   'speedtest.updated': { test: SpeedtestDTO }
+  'agent.configuration.changed': {
+    machineId: string
+    change: string
+    status: string
+    revision: number
+  }
+  'agent.configuration.summary.changed': {
+    kind?: 'defaults' | 'profile' | 'machine'
+    profileId?: string | null
+    machineId?: string | null
+  }
   'processes.received': {
     machineId: string
     observedAt: number

@@ -1,0 +1,847 @@
+import { describe, expect, test } from 'bun:test'
+import { eq } from 'drizzle-orm'
+import {
+  AgentConfigurationError,
+  effectiveAvailabilityWindows,
+} from '../apps/server/src/services/agent-configuration/common.ts'
+import {
+  builtinMonitoringConfig,
+  configDigest,
+  diffMonitoringConfigs,
+  localSnapshotDigest,
+  mergePatches,
+  resetPatchFields,
+  resolveMonitoringConfig,
+  validateConfigPatch,
+} from '../apps/server/src/services/agent-configuration/resolver.ts'
+import { AvailabilityService } from '../apps/server/src/services/availability.ts'
+import { machines } from '../packages/database/src/index.ts'
+import {
+  type ConfigAppliedMessage,
+  ConfigAppliedMessageSchema,
+  MONITORING_CONFIG_CAPABILITY,
+  type MonitoringConfigSnapshot,
+  monitoringDigestPayload,
+} from '../packages/protocol/src/index.ts'
+import { createTestContext, enrollMachine, type TestContext } from './helpers.ts'
+
+function actor() {
+  return { id: 'user-admin', ip: '127.0.0.1', type: 'user' as const }
+}
+
+async function supportingMachine(context: TestContext, name = 'host') {
+  const enrolled = enrollMachine(context)
+  const machineId = enrolled.machineId
+  context.services.db
+    .update(machines)
+    .set({
+      capabilities: [
+        'commands',
+        'latency',
+        'speedtest',
+        'speedtest-fallback',
+        'wol-relay',
+        MONITORING_CONFIG_CAPABILITY,
+      ],
+      hostname: name,
+      status: 'online',
+    })
+    .where(eq(machines.id, machineId))
+    .run()
+  return machineId
+}
+
+function previewOverrides(overrides: Record<string, unknown>) {
+  return {
+    mode: 'managed' as const,
+    overrides,
+  }
+}
+
+async function makeMachineManaged(
+  context: TestContext,
+  machineId: string,
+  overrides: Record<string, unknown> = {
+    enabledCollectors: ['cpu', 'memory'],
+    intervals: { cpu: 10000 },
+  },
+) {
+  const service = context.services.agentConfiguration
+  const current = service.getMachineConfiguration(machineId)
+  const proposal = previewOverrides(overrides)
+  const preview = service.previewMachine(machineId, proposal)
+  expect(preview.preview.validationIssues).toEqual([])
+  const result = service.updateMachineConfiguration(
+    machineId,
+    {
+      ...proposal,
+      expectedVersion: current.version,
+      previewFingerprint: preview.fingerprint,
+      reason: 'test centralize',
+    },
+    actor(),
+  )
+  return result
+}
+
+describe('agent configuration resolver', () => {
+  test('built-in defaults, provenance and deterministic digest', () => {
+    const builtin = builtinMonitoringConfig()
+    expect(builtin.enabledCollectors.length).toBe(13)
+    expect(builtin.intervals.heartbeat).toBe(10000)
+    expect(builtin.intervals.cpu).toBe(5000)
+    const resolved = resolveMonitoringConfig({
+      global: { intervals: { cpu: 7000 }, monitoredServices: ['ssh.service'] },
+      profile: { enabledCollectors: ['cpu'], intervals: { memory: 9000 } },
+      machine: { enabledCollectors: [], monitoredServices: [] },
+    })
+    expect(resolved.config.intervals.cpu).toBe(7000)
+    expect(resolved.config.intervals.memory).toBe(9000)
+    expect(resolved.origins['intervals.cpu']).toBe('global')
+    expect(resolved.origins['intervals.memory']).toBe('profile')
+    expect(resolved.origins.enabledCollectors).toBe('machine')
+    // Explicit empty array replaces inherited values rather than extending.
+    expect(resolved.config.monitoredServices).toEqual([])
+    expect(resolved.origins.monitoredServices).toBe('machine')
+    expect(resolved.config.enabledCollectors).toEqual([])
+    const first = configDigest('managed', resolved.config)
+    const second = configDigest('managed', {
+      ...resolved.config,
+      enabledCollectors: [...resolved.config.enabledCollectors].reverse(),
+    })
+    expect(first).toBe(second)
+    expect(first).not.toBe(localSnapshotDigest())
+    expect(monitoringDigestPayload('local', null)).toBe('{"config":null,"mode":"local"}')
+  })
+
+  test('explicit reset removes patch fields while preserving others', () => {
+    const patch = {
+      intervals: { cpu: 8000, memory: 9000 },
+      enabledCollectors: ['cpu'],
+      monitoredServices: ['ssh.service'],
+    }
+    const reset = resetPatchFields(patch, ['intervals.cpu', 'monitoredServices'])
+    expect(reset).toEqual({ intervals: { memory: 9000 }, enabledCollectors: ['cpu'] })
+    expect(mergePatches(patch, { intervals: { memory: 12000 }, monitoredServices: [] })).toEqual({
+      intervals: { cpu: 8000, memory: 12000 },
+      enabledCollectors: ['cpu'],
+      monitoredServices: [],
+    })
+  })
+
+  test('validation rejects boundary violations without clamping', () => {
+    expect(validateConfigPatch({ intervals: { cpu: 1999 } }).ok).toBe(false)
+    expect(validateConfigPatch({ intervals: { heartbeat: 60001 } }).ok).toBe(false)
+    expect(validateConfigPatch({ enabledCollectors: ['unknown'] }).ok).toBe(false)
+    expect(validateConfigPatch({ enabledCollectors: ['cpu', 'cpu'] }).ok).toBe(false)
+    expect(validateConfigPatch({ monitoredServices: [' ssh.service'] }).ok).toBe(false)
+    expect(validateConfigPatch({ extra: true }).ok).toBe(false)
+    expect(validateConfigPatch({ intervals: { cpu: 2000 } }).ok).toBe(true)
+    const before = builtinMonitoringConfig()
+    const after = resolveMonitoringConfig({ global: { enabledCollectors: [] } }).config
+    expect(
+      diffMonitoringConfigs(before, after).some((item) => item.field === 'enabledCollectors'),
+    ).toBe(true)
+  })
+})
+
+describe('agent configuration service lifecycle', () => {
+  test('centralizes with preview, publishes snapshot, applies ack, restores local and keeps history', async () => {
+    const context = createTestContext()
+    try {
+      const machineId = await supportingMachine(context)
+      const service = context.services.agentConfiguration
+      const sent: Array<{ machineId: string; snapshot: MonitoringConfigSnapshot }> = []
+      service.setPublisher((id, snapshot) => {
+        sent.push({ machineId: id, snapshot })
+        return true
+      })
+
+      const initial = service.getMachineConfiguration(machineId)
+      expect(initial.ownership).toBe('local')
+      expect(initial.supportsManagement).toBe(true)
+      expect(initial.desiredRevision).toBe(0)
+
+      const preview = service.previewMachine(
+        machineId,
+        previewOverrides({
+          enabledCollectors: ['cpu', 'memory'],
+          intervals: { cpu: 15000 },
+          monitoredServices: ['ssh.service'],
+        }),
+      )
+      expect(preview.preview.changed).toBe(true)
+      expect(preview.preview.ownershipChange).toEqual({ from: 'local', to: 'managed' })
+      expect(preview.preview.proposedConfig?.intervals.cpu).toBe(15000)
+      expect(preview.preview.proposedConfig?.monitoredServices).toEqual(['ssh.service'])
+      expect(preview.preview.changed).toBe(true)
+      expect(preview.fingerprint).toMatch(/^[0-9a-f]{64}$/)
+
+      // Stale preview fingerprint is rejected with a conflict and no mutation.
+      expect(() =>
+        service.updateMachineConfiguration(
+          machineId,
+          {
+            mode: 'managed',
+            overrides: { intervals: { cpu: 16000 } },
+            expectedVersion: initial.version,
+            previewFingerprint: preview.fingerprint,
+          },
+          actor(),
+        ),
+      ).toThrow(AgentConfigurationError)
+
+      const applied = service.updateMachineConfiguration(
+        machineId,
+        {
+          mode: 'managed',
+          overrides: {
+            enabledCollectors: ['cpu', 'memory'],
+            intervals: { cpu: 15000 },
+            monitoredServices: ['ssh.service'],
+          },
+          expectedVersion: initial.version,
+          previewFingerprint: preview.fingerprint,
+          reason: 'centralize',
+        },
+        actor(),
+      )
+      expect(applied.changed).toBe(true)
+      expect(applied.configuration.ownership).toBe('managed')
+      const desiredRevision = applied.configuration.desiredRevision
+      const generation = applied.configuration.generation
+      expect(desiredRevision).toBeGreaterThanOrEqual(1)
+      expect(sent.length).toBe(1)
+      expect(sent[0]?.snapshot.mode).toBe('managed')
+      expect(sent[0]?.snapshot.revision).toBe(desiredRevision)
+      expect(sent[0]?.snapshot.generation).toBe(generation)
+      expect(sent[0]?.snapshot.config?.intervals.cpu).toBe(15000)
+      expect(applied.configuration.deliveryStatus).toBe('awaiting-ack')
+
+      const snapshot = sent[0]!.snapshot
+      const ack: ConfigAppliedMessage = {
+        type: 'config_applied',
+        seq: 10,
+        bootId: 'boot-test',
+        sessionId: 'session-test',
+        schemaVersion: 1,
+        revision: snapshot.revision,
+        generation: snapshot.generation,
+        digest: snapshot.digest,
+        appliedAt: Date.now(),
+        status: 'applied',
+        reasonCode: 'applied',
+        limitations: [],
+        effectiveConfig: snapshot.config,
+        supportedCollectors: builtinMonitoringConfig().enabledCollectors,
+        activeCollectors: ['cpu', 'memory'],
+      }
+      expect(ConfigAppliedMessageSchema.safeParse(ack).success).toBe(true)
+      const ackResult = service.delivery.handleAck(machineId, ack, Date.now())
+      expect(ackResult.accepted).toBe(true)
+      const synced = service.getMachineConfiguration(machineId)
+      expect(synced.deliveryStatus).toBe('synchronized')
+      expect(synced.appliedRevision).toBe(desiredRevision)
+      expect(synced.appliedDigest).toBe(snapshot.digest)
+      expect(synced.reported.activeCollectors).toEqual(['cpu', 'memory'])
+      // Duplicate ack is idempotent and does not create revisions.
+      const historyBefore = service.listRevisions(machineId)
+      service.delivery.handleAck(machineId, { ...ack, seq: 11 }, Date.now())
+      expect(service.listRevisions(machineId).total).toBe(historyBefore.total)
+
+      const previewLocal = service.previewMachine(machineId, { mode: 'local' })
+      expect(previewLocal.preview.ownershipChange).toEqual({ from: 'managed', to: 'local' })
+      const localApplied = service.updateMachineConfiguration(
+        machineId,
+        {
+          mode: 'local',
+          expectedVersion: previewLocal.preview.expectedVersion,
+          previewFingerprint: previewLocal.fingerprint,
+          reason: 'return to local',
+        },
+        actor(),
+      )
+      expect(localApplied.changed).toBe(true)
+      expect(localApplied.configuration.ownership).toBe('local')
+      expect(sent.length).toBe(2)
+      expect(sent[1]?.snapshot.mode).toBe('local')
+      expect(sent[1]?.snapshot.config).toBeNull()
+      const localSnapshot = sent[1]!.snapshot
+      service.delivery.handleAck(
+        machineId,
+        {
+          ...ack,
+          seq: 12,
+          revision: localSnapshot.revision,
+          generation: localSnapshot.generation,
+          digest: localSnapshot.digest,
+          effectiveConfig: null,
+        },
+        Date.now(),
+      )
+      const localConfig = service.getMachineConfiguration(machineId)
+      expect(localConfig.deliveryStatus).toBe('local')
+      expect(localConfig.desiredConfig).toBeNull()
+      expect(localConfig.appliedConfig).toBeNull()
+
+      const revisions = service.listRevisions(machineId, { limit: 10 })
+      expect(revisions.items.length).toBeGreaterThanOrEqual(2)
+      expect(revisions.items[0]?.revision).toBeGreaterThan(desiredRevision)
+      const detail = service.getRevision(machineId, desiredRevision)
+      expect(detail.mode).toBe('managed')
+      expect(detail.effectiveConfig?.intervals.cpu).toBe(15000)
+    } finally {
+      context.close()
+    }
+  })
+
+  test('rejected ack retains last working config and does not auto retry', async () => {
+    const context = createTestContext()
+    try {
+      const machineId = await supportingMachine(context)
+      const service = context.services.agentConfiguration
+      const sent: MonitoringConfigSnapshot[] = []
+      service.setPublisher((_id, snapshot) => {
+        sent.push(snapshot)
+        return true
+      })
+      await makeMachineManaged(context, machineId)
+      const firstSnapshot = sent[0]!
+      service.delivery.handleAck(
+        machineId,
+        {
+          type: 'config_applied',
+          seq: 1,
+          bootId: 'boot',
+          sessionId: 'session-test',
+          schemaVersion: 1,
+          revision: firstSnapshot.revision,
+          generation: firstSnapshot.generation,
+          digest: firstSnapshot.digest,
+          appliedAt: Date.now(),
+          status: 'applied',
+          reasonCode: 'applied',
+          limitations: [],
+          effectiveConfig: firstSnapshot.config,
+        },
+        Date.now(),
+      )
+      const current = service.getMachineConfiguration(machineId)
+      const preview = service.previewMachine(machineId, {
+        overrides: { intervals: { cpu: 20000 } },
+        expectedVersion: current.version,
+      })
+      const second = service.updateMachineConfiguration(
+        machineId,
+        {
+          overrides: { intervals: { cpu: 20000 } },
+          expectedVersion: current.version,
+          previewFingerprint: preview.fingerprint,
+        },
+        actor(),
+      )
+      const secondSnapshot = sent.at(-1)!
+      const rejectedAt = Date.now()
+      service.delivery.handleAck(
+        machineId,
+        {
+          type: 'config_applied',
+          seq: 2,
+          bootId: 'boot',
+          sessionId: 'session-test',
+          schemaVersion: 1,
+          revision: secondSnapshot.revision,
+          generation: secondSnapshot.generation,
+          digest: secondSnapshot.digest,
+          appliedAt: rejectedAt,
+          status: 'rejected',
+          reasonCode: 'invalid_interval',
+        },
+        rejectedAt,
+      )
+      const rejected = service.getMachineConfiguration(machineId)
+      expect(rejected.deliveryStatus).toBe('rejected')
+      expect(rejected.lastFailureCode).toBe('invalid_interval')
+      expect(rejected.appliedRevision).toBe(firstSnapshot.revision)
+      expect(rejected.appliedConfig?.intervals.cpu).toBe(10000)
+      const sentCount = sent.length
+      service.delivery.tick(rejectedAt + 1_000_000)
+      expect(sent.length).toBe(sentCount)
+      expect(service.getMachineConfiguration(machineId).deliveryStatus).toBe('rejected')
+
+      // Rollback creates a new revision; it never reuses old revision numbers.
+      const rollbackPreview = service.previewRollback(machineId, firstSnapshot.revision)
+      const rollback = service.rollbackMachine(
+        machineId,
+        {
+          revision: firstSnapshot.revision,
+          expectedVersion: rejected.version,
+          previewFingerprint: rollbackPreview.fingerprint,
+          reason: 'revert',
+        },
+        actor(),
+      )
+      expect(rollback.changed).toBe(true)
+      expect(rollback.configuration.desiredRevision).toBeGreaterThan(
+        second.configuration.desiredRevision,
+      )
+      expect(rollback.configuration.resolvedConfig.intervals.cpu).toBe(10000)
+    } finally {
+      context.close()
+    }
+  })
+})
+
+describe('agent configuration inheritance, profiles and bulk', () => {
+  test('global defaults and profiles propagate deterministically; metadata edits do not create revisions', async () => {
+    const context = createTestContext()
+    try {
+      const machineId = await supportingMachine(context)
+      const service = context.services.agentConfiguration
+      await makeMachineManaged(context, machineId, { monitoredServices: ['ssh.service'] })
+
+      const defaults = service.getDefaults()
+      const profile = service.createProfile(
+        {
+          name: 'Standard server',
+          description: 'baseline',
+          settings: { intervals: { cpu: 12000 }, enabledCollectors: ['cpu', 'memory', 'network'] },
+        },
+        actor(),
+      )
+      expect(profile.version).toBe(1)
+      expect(service.listProfiles().find((item) => item.id === profile.id)?.inUseCount).toBe(0)
+
+      const current = service.getMachineConfiguration(machineId)
+      const assignPreview = service.previewMachine(machineId, {
+        profileId: profile.id,
+        expectedVersion: current.version,
+      })
+      const assigned = service.updateMachineConfiguration(
+        machineId,
+        {
+          profileId: profile.id,
+          expectedVersion: current.version,
+          previewFingerprint: assignPreview.fingerprint,
+        },
+        actor(),
+      )
+      expect(assigned.configuration.profileName).toBe('Standard server')
+      expect(assigned.configuration.resolvedConfig.intervals.cpu).toBe(12000)
+      expect(assigned.configuration.overrides).toEqual({ monitoredServices: ['ssh.service'] })
+      expect(service.getMachineConfiguration(machineId).origins['intervals.cpu']).toBe('profile')
+      expect(service.getMachineConfiguration(machineId).origins.monitoredServices).toBe('machine')
+
+      const revisionsBeforeMeta = service.listRevisions(machineId).total
+      const metaUpdate = service.updateProfile(
+        profile.id,
+        {
+          name: 'Standard server renamed',
+          description: 'renamed only',
+          expectedVersion: profile.version,
+        },
+        actor(),
+      )
+      expect(metaUpdate.profile.version).toBe(profile.version + 1)
+      expect(service.listRevisions(machineId).total).toBe(revisionsBeforeMeta)
+
+      const globalPreview = service.previewGlobal({
+        settings: { intervals: { memory: 14000 } },
+      })
+      expect(globalPreview.summary.changed).toBeGreaterThanOrEqual(1)
+      const globalUpdate = service.updateGlobalDefaults(
+        {
+          settings: { intervals: { memory: 14000 } },
+          expectedVersion: defaults.version,
+          previewFingerprint: globalPreview.fingerprint,
+          reason: 'global tuning',
+        },
+        actor(),
+      )
+      expect(globalUpdate.summary.changed).toBeGreaterThanOrEqual(1)
+      const afterGlobal = service.getMachineConfiguration(machineId)
+      expect(afterGlobal.resolvedConfig.intervals.memory).toBe(14000)
+      expect(afterGlobal.origins['intervals.memory']).toBe('global')
+
+      const settingsPreview = service.previewProfile(profile.id, {
+        settings: { intervals: { cpu: 13000 } },
+      })
+      expect(settingsPreview.summary.changed).toBeGreaterThanOrEqual(1)
+      const settingsUpdate = service.updateProfile(
+        profile.id,
+        {
+          settings: { intervals: { cpu: 13000 } },
+          expectedVersion: metaUpdate.profile.version,
+          previewFingerprint: settingsPreview.fingerprint,
+        },
+        actor(),
+      )
+      expect(settingsUpdate.profile.version).toBeGreaterThan(metaUpdate.profile.version)
+      expect(service.getMachineConfiguration(machineId).resolvedConfig.intervals.cpu).toBe(13000)
+      expect(service.listRevisions(machineId).total).toBeGreaterThan(revisionsBeforeMeta)
+
+      const duplicate = service.duplicateProfile(profile.id, { name: 'Copy' }, actor())
+      expect(duplicate.settings.intervals?.cpu).toBe(13000)
+      expect(() => service.createProfile({ name: 'Copy' }, actor())).toThrow(
+        AgentConfigurationError,
+      )
+
+      const impact = service.deletionImpact(profile.id)
+      expect(impact.assignedCount).toBe(1)
+      expect(impact.options).toContain('keep-as-overrides')
+      expect(() =>
+        service.deleteProfile(profile.id, { expectedVersion: settingsUpdate.version }, actor()),
+      ).toThrow(AgentConfigurationError)
+      const deleted = service.deleteProfile(
+        profile.id,
+        {
+          strategy: 'keep-as-overrides',
+          expectedVersion: settingsUpdate.profile.version,
+        },
+        actor(),
+      )
+      expect(deleted.deleted).toBe(true)
+      const afterDelete = service.getMachineConfiguration(machineId)
+      expect(afterDelete.profileId).toBeNull()
+      // Profile values become explicit overrides while previous machine overrides win.
+      expect(afterDelete.resolvedConfig.intervals.cpu).toBe(13000)
+      expect(afterDelete.resolvedConfig.monitoredServices).toEqual(['ssh.service'])
+    } finally {
+      context.close()
+    }
+  })
+
+  test('bulk preview/apply validates per machine and reports partial results', async () => {
+    const context = createTestContext()
+    try {
+      const first = await supportingMachine(context, 'first')
+      const second = await supportingMachine(context, 'second')
+      const legacyEnroll = enrollMachine(context)
+      const legacyId = legacyEnroll.machineId
+      const service = context.services.agentConfiguration
+
+      const preview = service.previewBulk({
+        machineIds: [first, second, legacyId, 'missing-machine'],
+        action: { type: 'set-mode', mode: 'managed' },
+      })
+      const byId = new Map(preview.results.map((item) => [item.machineId, item]))
+      expect(byId.get(first)?.status).toBe('changed')
+      expect(byId.get(second)?.status).toBe('changed')
+      expect(byId.get('missing-machine')?.status).toBe('error')
+      expect(preview.summary.total).toBe(4)
+
+      const applied = service.applyBulk(
+        {
+          machineIds: [first, second, legacyId, 'missing-machine'],
+          action: { type: 'set-mode', mode: 'managed' },
+          previewFingerprint: preview.fingerprint,
+        },
+        actor(),
+      )
+      expect(applied.summary.changed).toBe(2)
+      expect(applied.summary.errors).toBeGreaterThanOrEqual(1)
+      expect(service.getMachineConfiguration(first).ownership).toBe('managed')
+      expect(service.getMachineConfiguration(second).ownership).toBe('managed')
+      expect(service.getMachineConfiguration(legacyId).ownership).toBe('local')
+
+      const profile = service.createProfile(
+        { name: 'Bulk profile', settings: { intervals: { cpu: 11000 } } },
+        actor(),
+      )
+      const assignPreview = service.previewBulk({
+        machineIds: [first, second],
+        action: { type: 'assign-profile', profileId: profile.id },
+      })
+      expect(assignPreview.summary.changed).toBeGreaterThanOrEqual(2)
+      const assigned = service.applyBulk(
+        {
+          machineIds: [first, second],
+          action: { type: 'assign-profile', profileId: profile.id },
+          previewFingerprint: assignPreview.fingerprint,
+        },
+        actor(),
+      )
+      expect(assigned.summary.errors).toBe(0)
+      expect(service.getMachineConfiguration(first).profileId).toBe(profile.id)
+      expect(service.getMachineConfiguration(second).profileId).toBe(profile.id)
+      // Repeating the same bulk action is idempotent: unchanged, no duplicate revisions.
+      const beforeRevision = service.getMachineConfiguration(first).desiredRevision
+      const repeatPreview = service.previewBulk({
+        machineIds: [first, second],
+        action: { type: 'assign-profile', profileId: profile.id },
+      })
+      service.applyBulk(
+        {
+          machineIds: [first, second],
+          action: { type: 'assign-profile', profileId: profile.id },
+          previewFingerprint: repeatPreview.fingerprint,
+        },
+        actor(),
+      )
+      expect(service.getMachineConfiguration(first).desiredRevision).toBe(beforeRevision)
+    } finally {
+      context.close()
+    }
+  })
+})
+
+describe('agent configuration delivery determinism', () => {
+  test('reconnect sends only latest snapshot and ignores stale acks', async () => {
+    const context = createTestContext()
+    try {
+      const machineId = await supportingMachine(context)
+      const service = context.services.agentConfiguration
+      const sent: MonitoringConfigSnapshot[] = []
+      // No publisher: desired revisions persist as pending-reconnect.
+      service.setPublisher(null)
+      const first = await makeMachineManaged(context, machineId)
+      const version1 = first.configuration.version
+      const preview2 = service.previewMachine(machineId, {
+        overrides: { intervals: { cpu: 17000 } },
+        expectedVersion: version1,
+      })
+      service.updateMachineConfiguration(
+        machineId,
+        {
+          overrides: { intervals: { cpu: 17000 } },
+          expectedVersion: version1,
+          previewFingerprint: preview2.fingerprint,
+        },
+        actor(),
+      )
+      const beforeReconnect = service.getMachineConfiguration(machineId)
+      expect(beforeReconnect.deliveryStatus).toBe('pending-reconnect')
+      expect(beforeReconnect.desiredRevision).toBeGreaterThanOrEqual(2)
+
+      service.setPublisher((_id, snapshot) => {
+        sent.push(snapshot)
+        return true
+      })
+      const hello = service.delivery.prepareHello(
+        machineId,
+        [MONITORING_CONFIG_CAPABILITY],
+        Date.now(),
+      )
+      expect(hello).toBeDefined()
+      expect(hello?.revision).toBe(beforeReconnect.desiredRevision)
+      expect(hello?.config?.intervals.cpu).toBe(17000)
+      service.delivery.confirmHello(machineId, hello!, true, Date.now())
+      expect(service.getMachineConfiguration(machineId).deliveryStatus).toBe('awaiting-ack')
+      expect(sent.length).toBe(0)
+
+      // Ack for an older revision cannot mark the newer desired config synchronized.
+      const stale = service.delivery.handleAck(
+        machineId,
+        {
+          type: 'config_applied',
+          seq: 1,
+          bootId: 'boot',
+          sessionId: 'session-test',
+          schemaVersion: 1,
+          revision: first.configuration.desiredRevision,
+          generation: first.configuration.generation,
+          digest: first.configuration.desiredDigest!,
+          appliedAt: Date.now(),
+          status: 'applied',
+          reasonCode: 'applied',
+          limitations: [],
+          effectiveConfig: first.configuration.desiredConfig,
+        },
+        Date.now(),
+      )
+      expect(stale.accepted).toBe(false)
+      expect(service.getMachineConfiguration(machineId).deliveryStatus).toBe('awaiting-ack')
+      // Digest mismatch for the desired revision is ignored.
+      const mismatch = service.delivery.handleAck(
+        machineId,
+        {
+          type: 'config_applied',
+          seq: 2,
+          bootId: 'boot',
+          sessionId: 'session-test',
+          schemaVersion: 1,
+          revision: hello!.revision,
+          generation: hello!.generation,
+          digest: '0'.repeat(64),
+          appliedAt: Date.now(),
+          status: 'applied',
+          reasonCode: 'applied',
+          limitations: [],
+          effectiveConfig: hello!.config,
+        },
+        Date.now(),
+      )
+      expect(mismatch.accepted).toBe(false)
+      expect(service.getMachineConfiguration(machineId).deliveryStatus).toBe('awaiting-ack')
+      const good = service.delivery.handleAck(
+        machineId,
+        {
+          type: 'config_applied',
+          seq: 3,
+          bootId: 'boot',
+          sessionId: 'session-test',
+          schemaVersion: 1,
+          revision: hello!.revision,
+          generation: hello!.generation,
+          digest: hello!.digest,
+          appliedAt: Date.now(),
+          status: 'limited',
+          reasonCode: 'local_restriction',
+          limitations: [{ code: 'collector_blocked_by_local_restriction', collector: 'docker' }],
+          effectiveConfig: {
+            ...hello!.config!,
+            enabledCollectors: hello!.config!.enabledCollectors.filter((key) => key !== 'docker'),
+          },
+        },
+        Date.now(),
+      )
+      expect(good.accepted).toBe(true)
+      const limited = service.getMachineConfiguration(machineId)
+      expect(limited.deliveryStatus).toBe('limited')
+      expect(limited.reported.limitations[0]?.code).toBe('collector_blocked_by_local_restriction')
+    } finally {
+      context.close()
+    }
+  })
+
+  test('bounded retry marks out-of-sync after attempts; agent-ahead is never overwritten automatically', async () => {
+    const context = createTestContext()
+    try {
+      const machineId = await supportingMachine(context)
+      const service = context.services.agentConfiguration
+      let sends = 0
+      service.setPublisher(() => {
+        sends++
+        return true
+      })
+      const first = await makeMachineManaged(context, machineId)
+      const start = Date.now()
+      // Advance the retry scanner through all bounded attempts.
+      for (let index = 0; index < 8; index++) {
+        service.delivery.tick(start + (index + 1) * 120_000)
+      }
+      const afterTimeout = service.getMachineConfiguration(machineId)
+      expect(afterTimeout.deliveryStatus).toBe('out-of-sync')
+      expect(afterTimeout.lastFailureCode).toBe('ack_timeout')
+      expect(sends).toBeLessThanOrEqual(5)
+      expect(sends).toBeGreaterThanOrEqual(2)
+
+      // Agent ahead of restored database: ack newer revision same generation.
+      const aheadRevision = afterTimeout.desiredRevision + 5
+      const aheadDigest = 'a'.repeat(64)
+      // Insert a fictional revision row so ack validation can match it.
+      const sqlite = context.runtime.sqlite
+      sqlite
+        .query(
+          `INSERT INTO agent_configuration_revisions
+            (machine_id, revision, generation, mode, digest, schema_version, effective_config, source, action, actor_type, created_at)
+           VALUES (?, ?, ?, 'managed', ?, 1, ?, 'test', 'test', 'system', ?)`,
+        )
+        .run(
+          machineId,
+          aheadRevision,
+          afterTimeout.generation,
+          aheadDigest,
+          JSON.stringify(afterTimeout.desiredConfig),
+          Date.now(),
+        )
+      service.delivery.handleAck(
+        machineId,
+        {
+          type: 'config_applied',
+          seq: 4,
+          bootId: 'boot',
+          sessionId: 'session-test',
+          schemaVersion: 1,
+          revision: aheadRevision,
+          generation: afterTimeout.generation,
+          digest: aheadDigest,
+          appliedAt: Date.now(),
+          status: 'applied',
+          reasonCode: 'applied',
+          limitations: [],
+        },
+        Date.now(),
+      )
+      const ahead = service.getMachineConfiguration(machineId)
+      expect(ahead.deliveryStatus).toBe('out-of-sync')
+      expect(ahead.lastFailureCode).toBe('agent_ahead_of_server')
+      const hello = service.delivery.prepareHello(
+        machineId,
+        [MONITORING_CONFIG_CAPABILITY],
+        Date.now(),
+      )
+      expect(hello).toBeUndefined()
+      // Renewing the generation is the explicit operator recovery path.
+      const renewed = service.retryMachine(
+        machineId,
+        {
+          expectedVersion: ahead.version,
+          renewGeneration: true,
+          reason: 'recover after DB restore',
+        },
+        actor(),
+      )
+      expect(renewed.changed).toBe(true)
+      expect(renewed.configuration.generation).not.toBe(ahead.generation)
+      expect(renewed.configuration.deliveryStatus).toBe('awaiting-ack')
+      expect(first.configuration.generation).toBe(afterTimeout.generation)
+    } finally {
+      context.close()
+    }
+  })
+})
+
+describe('availability heartbeat interaction', () => {
+  test('long central heartbeat extends effective thresholds and prevents false offline', async () => {
+    const context = createTestContext()
+    try {
+      const machineId = await supportingMachine(context)
+      const service = context.services.agentConfiguration
+      await makeMachineManaged(context, machineId, { intervals: { heartbeat: 60000 } })
+      const machine = service.getMachineConfiguration(machineId)
+      expect(machine.availability.heartbeatIntervalMs).toBe(60000)
+      expect(machine.availability.effectiveUnreachableAfterSeconds).toBeGreaterThanOrEqual(122)
+      expect(machine.availability.effectiveOfflineAfterSeconds).toBeGreaterThanOrEqual(185)
+      const base = 1_000_000_000
+      service.delivery.handleAck(
+        machineId,
+        {
+          type: 'config_applied',
+          seq: 1,
+          bootId: 'boot',
+          sessionId: 'session-test',
+          schemaVersion: 1,
+          revision: machine.desiredRevision,
+          generation: machine.generation,
+          digest: machine.desiredDigest!,
+          appliedAt: base,
+          status: 'applied',
+          reasonCode: 'applied',
+          limitations: [],
+          effectiveConfig: machine.desiredConfig,
+        },
+        base,
+      )
+      context.services.db
+        .update(machines)
+        .set({ status: 'online', lastHeartbeatAt: base - 70_000, lastSeenAt: base - 70_000 })
+        .where(eq(machines.id, machineId))
+        .run()
+      const availability = new AvailabilityService(
+        context.services.db,
+        context.services.machines,
+        context.services.logger,
+      )
+      availability.tick(base)
+      expect(context.services.machines.getRow(machineId)?.status).toBe('online')
+      availability.tick(base - 70_000 + 130_000)
+      expect(context.services.machines.getRow(machineId)?.status).toBe('unreachable')
+      availability.tick(base - 70_000 + 190_000)
+      expect(context.services.machines.getRow(machineId)?.status).toBe('offline')
+      expect(effectiveAvailabilityWindows(20, 60, 60000).offlineSeconds).toBeGreaterThanOrEqual(185)
+    } finally {
+      context.close()
+    }
+  })
+})

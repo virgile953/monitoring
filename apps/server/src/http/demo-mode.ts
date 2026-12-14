@@ -58,6 +58,22 @@ const LOCAL_ONLY_MUTATIONS: Rule[] = [
   { method: 'POST', path: /^\/api\/v1\/agent-releases\/preview\/?$/ },
   // Local database backup. No external command is executed.
   { method: 'POST', path: /^\/api\/v1\/backups\/?$/ },
+  // Centralized agent configuration is stored locally and simulated for
+  // synthetic machines in demonstration mode. No real agent is contacted.
+  { method: 'PATCH', path: /^\/api\/v1\/agent-configuration\/defaults\/?$/ },
+  { method: 'POST', path: /^\/api\/v1\/agent-configuration\/defaults\/preview\/?$/ },
+  { method: 'POST', path: /^\/api\/v1\/agent-configuration\/profiles\/?$/ },
+  { method: 'POST', path: /^\/api\/v1\/agent-configuration\/profiles\/preview\/?$/ },
+  { method: 'POST', path: /^\/api\/v1\/agent-configuration\/profiles\/[^/]+\/preview\/?$/ },
+  { method: 'POST', path: /^\/api\/v1\/agent-configuration\/profiles\/[^/]+\/duplicate\/?$/ },
+  { method: 'PATCH', path: /^\/api\/v1\/agent-configuration\/profiles\/[^/]+\/?$/ },
+  { method: 'DELETE', path: /^\/api\/v1\/agent-configuration\/profiles\/[^/]+\/?$/ },
+  { method: 'PATCH', path: /^\/api\/v1\/machines\/[^/]+\/configuration\/?$/ },
+  {
+    method: 'POST',
+    path: /^\/api\/v1\/machines\/[^/]+\/configuration\/(preview|reset|retry|rollback\/preview|rollback)\/?$/,
+  },
+  { method: 'POST', path: /^\/api\/v1\/agent-configuration\/bulk\/(preview|apply)\/?$/ },
 ]
 
 export function demoMutationAllowed(method: string, path: string): boolean {

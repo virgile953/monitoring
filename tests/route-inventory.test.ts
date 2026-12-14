@@ -59,6 +59,7 @@ function concretePath(path: string): string {
     .replace(/:name/g, 'missing-service')
     .replace(/:action/g, 'start')
     .replace(/:section/g, 'missing-section')
+    .replace(/:revision/g, '999999')
 }
 
 interface Probe {
@@ -161,7 +162,7 @@ describe('HTTP route inventory', () => {
     const unclassified = registered.filter((route) => !classified.includes(route))
     const stale = classified.filter((route) => !registered.includes(route))
     expect({ unclassified, stale }).toEqual({ unclassified: [], stale: [] })
-    expect(registered.length).toBe(112)
+    expect(registered.length).toBe(138)
   })
 
   test('agent listener surface is documented explicitly', () => {

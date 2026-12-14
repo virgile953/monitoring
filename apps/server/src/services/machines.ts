@@ -24,6 +24,10 @@ import { and, count, desc, eq, inArray } from 'drizzle-orm'
 import type { EventBus } from '../events.ts'
 import type { Logger } from '../logger.ts'
 import { getSettings } from '../settings.ts'
+import {
+  effectiveAvailabilityWindows,
+  effectiveHeartbeatMsForMachine,
+} from './agent-configuration/common.ts'
 
 export type MachineRow = typeof machines.$inferSelect
 
@@ -66,12 +70,16 @@ export class MachineService {
 
   summary(row: MachineRow, activeIncidents = 0): MachineSummary {
     const settings = getSettings(this.db)
-    const offlineThreshold = row.offlineAfterSeconds || settings.monitoring.offlineAfterSeconds
+    const windows = effectiveAvailabilityWindows(
+      row.unreachableAfterSeconds || settings.monitoring.unreachableAfterSeconds,
+      row.offlineAfterSeconds || settings.monitoring.offlineAfterSeconds,
+      effectiveHeartbeatMsForMachine(this.db, row.id),
+    )
     const lastHeartbeat = row.lastHeartbeatAt ?? row.lastSeenAt
     const collecting =
       (row.status === 'online' || row.status === 'degraded') &&
       lastHeartbeat !== null &&
-      Date.now() - lastHeartbeat < offlineThreshold * 1000
+      Date.now() - lastHeartbeat < windows.offlineMs
     return {
       id: row.id,
       displayName: row.displayName,

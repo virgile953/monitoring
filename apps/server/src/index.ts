@@ -1,4 +1,5 @@
 import { provisioningJobs } from '@monitoring/database'
+import { serverConfig } from '@monitoring/protocol'
 import { PROTOCOL_VERSION } from '@monitoring/shared'
 import type { Server } from 'bun'
 import { and, gt, gte } from 'drizzle-orm'
@@ -25,6 +26,7 @@ await services.releases.syncFromArtifacts()
 const hub = new RealtimeHub(
   runtime.db,
   services.machines,
+  services.agentConfiguration,
   services.telemetry,
   services.incidents,
   services.provisioning,
@@ -35,6 +37,9 @@ const hub = new RealtimeHub(
   logger,
 )
 services.commands.attach((machineId, message) => hub.sendToAgent(machineId, message))
+services.agentConfiguration.setPublisher((machineId, snapshot) =>
+  hub.sendToAgent(machineId, serverConfig({}, snapshot)),
+)
 const wsHandlers = hub.handlers()
 const speedtestTransfer = createSpeedtestTransferHandler(services.speedtests, logger)
 const app = createApp({ config, services, auth, logger })
@@ -175,6 +180,7 @@ services.alerts.start()
 services.notifications.start()
 services.monitors.start()
 services.commands.start()
+services.agentConfiguration.start()
 services.latency.start()
 services.speedtests.startWorker()
 services.backups.start()
@@ -228,6 +234,7 @@ async function shutdown(signal: string) {
   services.notifications.stop()
   services.monitors.stop()
   services.commands.stop()
+  services.agentConfiguration.stop()
   services.latency.stop()
   services.speedtests.stopWorker()
   services.backups.stop()

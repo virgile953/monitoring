@@ -13,6 +13,7 @@ import { evaluateDemonstrationExecution } from '../security/permissions.ts'
  */
 export type ExternalOperation =
   | 'agent-command'
+  | 'agent-configuration-publish'
   | 'connectivity-probe'
   | 'enrollment'
   | 'machine-operation'

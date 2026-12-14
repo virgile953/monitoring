@@ -100,6 +100,7 @@ function createHub(context: TestContext) {
   return new RealtimeHub(
     context.services.db,
     context.services.machines,
+    context.services.agentConfiguration,
     context.services.telemetry,
     context.services.incidents,
     context.services.provisioning,

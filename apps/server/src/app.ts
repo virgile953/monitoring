@@ -15,6 +15,7 @@ import { registerErrorHandler } from './http/errors.ts'
 import { registerStaticRoutes } from './http/static-routes.ts'
 import type { AppDependencies } from './http/types.ts'
 import type { Logger } from './logger.ts'
+import { registerAgentConfigurationRoutes } from './modules/agent-configuration/routes.ts'
 import { registerAuthenticationRoutes } from './modules/authentication/routes.ts'
 import { registerEnrollmentRoutes } from './modules/enrollment/routes.ts'
 import { registerEnrollmentTokenRoutes } from './modules/enrollment/token-routes.ts'
@@ -86,6 +87,7 @@ export function createApp(input: {
   app.use('/api/v1/*', demoModeGuard(config))
 
   registerMonitoringRoutes(app, deps)
+  registerAgentConfigurationRoutes(app, deps)
   registerMachineRoutes(app, deps)
   registerMachineManagementRoutes(app, deps)
   registerIncidentRoutes(app, deps)

@@ -14,14 +14,15 @@ export function safeSend(
   logger: Logger,
   maxQueuedBytes = MAX_QUEUED_BYTES,
   serialize: (message: unknown) => string = JSON.stringify,
-): void {
+): boolean {
   try {
     const buffered = ws.getBufferedAmount?.() ?? 0
     if (buffered > maxQueuedBytes) {
       ws.close(1013, 'client too slow')
-      return
+      return false
     }
     ws.send(serialize(message))
+    return true
   } catch (error) {
     logger.warn('websocket.send.failed', {
       error: error instanceof Error ? error.message : String(error),
@@ -29,5 +30,6 @@ export function safeSend(
     try {
       ws.close(1011, 'send failed')
     } catch {}
+    return false
   }
 }

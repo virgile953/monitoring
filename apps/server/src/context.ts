@@ -4,6 +4,7 @@ import type { AppConfig } from './config.ts'
 import { EventBus } from './events.ts'
 import type { Logger } from './logger.ts'
 import { AgentCommandService } from './services/agent-commands.ts'
+import { AgentConfigurationService } from './services/agent-configuration/service.ts'
 import { AggregationService } from './services/aggregation.ts'
 import { AlertEngine } from './services/alerts.ts'
 import { AnalyticsService } from './services/analytics.ts'
@@ -34,6 +35,7 @@ export interface ServiceContainer {
   bus: EventBus
   audit: AuditService
   machines: MachineService
+  agentConfiguration: AgentConfigurationService
   enrollment: EnrollmentService
   telemetry: TelemetryService
   availability: AvailabilityService
@@ -66,6 +68,14 @@ export function createServices(input: {
   const bus = new EventBus(logger)
   const audit = new AuditService(db)
   const machines = new MachineService(db, bus, logger)
+  const agentConfiguration = new AgentConfigurationService(
+    db,
+    sqlite,
+    config,
+    machines,
+    bus,
+    logger,
+  )
   const enrollment = new EnrollmentService(db, config, bus, logger)
   const telemetry = new TelemetryService(db, machines, bus, logger)
   const commands = new AgentCommandService(db, bus, logger, config)
@@ -101,6 +111,7 @@ export function createServices(input: {
     bus,
     audit,
     machines,
+    agentConfiguration,
     enrollment,
     telemetry,
     availability,

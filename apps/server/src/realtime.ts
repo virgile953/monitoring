@@ -22,6 +22,7 @@ import { consumeRateLimit, parseJsonFrame } from './realtime/rate-limit.ts'
 import { MAX_QUEUED_BYTES, safeSend } from './realtime/send.ts'
 import type { AgentSocketData, DashboardSocketData, SocketData } from './realtime/types.ts'
 import type { AgentCommandService } from './services/agent-commands.ts'
+import type { AgentConfigurationService } from './services/agent-configuration/service.ts'
 import type { IncidentService } from './services/incidents.ts'
 import type { LatencyService } from './services/latency.ts'
 import type { MachineService } from './services/machines.ts'
@@ -40,6 +41,7 @@ export class RealtimeHub {
   constructor(
     private readonly db: AppDatabase,
     private readonly machines: MachineService,
+    private readonly agentConfiguration: AgentConfigurationService,
     private readonly telemetry: TelemetryService,
     private readonly incidents: IncidentService,
     private readonly provisioning: ProvisioningService | null,
@@ -230,6 +232,28 @@ export class RealtimeHub {
         }
         this.disconnectMachine(machineId, 'Machine removed')
       }),
+      this.bus.on('agent.configuration.changed', (payload) => {
+        for (const socket of this.dashboardSockets) {
+          if (socket.data.subscriptions && !socket.data.subscriptions.has(payload.machineId))
+            continue
+          this.sendDashboard(socket, {
+            type: 'agent-configuration.updated',
+            machineId: payload.machineId,
+            change: payload.change as never,
+            status: payload.status,
+            revision: payload.revision,
+          })
+        }
+      }),
+      this.bus.on('agent.configuration.summary.changed', () => {
+        for (const socket of this.dashboardSockets) {
+          this.sendDashboard(socket, {
+            type: 'agent-configuration.updated',
+            machineId: null,
+            change: 'desired',
+          })
+        }
+      }),
       this.bus.on('agent.credential.revoked', ({ machineId }) => {
         this.disconnectMachine(machineId, 'Credential revoked')
       }),
@@ -346,7 +370,8 @@ export class RealtimeHub {
       message.type === 'heartbeat' ||
       message.type === 'telemetry' ||
       message.type === 'telemetry_batch' ||
-      message.type === 'processes'
+      message.type === 'processes' ||
+      message.type === 'config_applied'
     ) {
       if (message.bootId !== ws.data.bootId || message.sessionId !== ws.data.sessionId) {
         this.sendAgent(ws, {
@@ -467,6 +492,10 @@ export class RealtimeHub {
           break
         }
         this.speedtests.ingest(ws.data.machineId, message)
+        break
+      }
+      case 'config_applied': {
+        this.agentConfiguration.delivery.handleAck(ws.data.machineId, message, now)
         break
       }
       case 'inventory': {
@@ -618,15 +647,22 @@ export class RealtimeHub {
       now,
     )
     this.latency.reconcileDefaults()
-    this.sendAgent(
-      ws,
-      serverHello({
-        protocolVersion: PROTOCOL_VERSION,
-        serverTime: now,
-        machineId: machine.id,
-        config: {},
-      }),
+    const snapshot = this.agentConfiguration.delivery.prepareHello(
+      machine.id,
+      message.capabilities ?? [],
+      now,
     )
+    const hello = serverHello({
+      protocolVersion: PROTOCOL_VERSION,
+      serverTime: now,
+      machineId: machine.id,
+      config: {},
+      ...(snapshot ? { monitoringConfig: snapshot } : {}),
+    })
+    const helloAccepted = this.sendAgent(ws, hello)
+    if (snapshot) {
+      this.agentConfiguration.delivery.confirmHello(machine.id, snapshot, helloAccepted, now)
+    }
     this.sendLatencyPlan(machine.id)
     if (message.capabilities?.includes('commands')) this.commands.pendingFor(machine.id)
     this.logger.info('agent.connected', {
@@ -696,9 +732,12 @@ export class RealtimeHub {
     })
   }
 
-  private sendAgent(socket: Bun.ServerWebSocket<SocketData>, message: ServerToAgentMessage): void {
+  private sendAgent(
+    socket: Bun.ServerWebSocket<SocketData>,
+    message: ServerToAgentMessage,
+  ): boolean {
     const ws = socket as unknown as Bun.ServerWebSocket<AgentSocketData>
-    safeSend(ws, message, this.logger, MAX_QUEUED_BYTES, (value) =>
+    return safeSend(ws, message, this.logger, MAX_QUEUED_BYTES, (value) =>
       encodeServerMessage(value as ServerToAgentMessage),
     )
   }

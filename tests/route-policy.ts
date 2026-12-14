@@ -72,6 +72,16 @@ export const ROUTE_POLICIES: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/v1/latency/targets': 'authenticated',
   'GET /api/v1/latency/history': 'authenticated',
   'GET /api/v1/settings': 'authenticated',
+  'GET /api/v1/agent-configuration/collectors': 'authenticated',
+  'GET /api/v1/agent-configuration/catalog': 'authenticated',
+  'GET /api/v1/agent-configuration/overview': 'authenticated',
+  'GET /api/v1/agent-configuration/defaults': 'authenticated',
+  'GET /api/v1/agent-configuration/profiles': 'authenticated',
+  'GET /api/v1/agent-configuration/profiles/:id': 'authenticated',
+  'GET /api/v1/agent-configuration/profiles/:id/deletion-impact': 'authenticated',
+  'GET /api/v1/machines/:id/configuration': 'authenticated',
+  'GET /api/v1/machines/:id/configuration/revisions': 'authenticated',
+  'GET /api/v1/machines/:id/configuration/revisions/:revision': 'authenticated',
   'GET /api/v1/backups': 'authenticated',
   'GET /api/v1/system/mode': 'authenticated',
 
@@ -101,6 +111,18 @@ export const ROUTE_POLICIES: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/v1/provisioning/jobs': 'admin',
   'GET /api/v1/provisioning/jobs/:id': 'admin',
   'POST /api/v1/agent-releases/preview': 'admin',
+  'POST /api/v1/agent-configuration/defaults/preview': 'admin',
+  'POST /api/v1/agent-configuration/profiles': 'admin',
+  'POST /api/v1/agent-configuration/profiles/preview': 'admin',
+  'POST /api/v1/agent-configuration/profiles/:id/preview': 'admin',
+  'PATCH /api/v1/agent-configuration/profiles/:id': 'admin',
+  'POST /api/v1/agent-configuration/profiles/:id/duplicate': 'admin',
+  'POST /api/v1/machines/:id/configuration/preview': 'admin',
+  'PATCH /api/v1/machines/:id/configuration': 'admin',
+  'POST /api/v1/machines/:id/configuration/reset': 'admin',
+  'POST /api/v1/machines/:id/configuration/retry': 'admin',
+  'POST /api/v1/machines/:id/configuration/rollback/preview': 'admin',
+  'POST /api/v1/agent-configuration/bulk/preview': 'admin',
 
   // Administrator plus a session younger than the freshness window.
   'POST /api/v1/machines/:id/actions': 'admin-fresh',
@@ -140,6 +162,10 @@ export const ROUTE_POLICIES: Readonly<Record<string, RoutePolicy>> = {
   'PATCH /api/v1/latency/targets/:id': 'admin-fresh',
   'DELETE /api/v1/latency/targets/:id': 'admin-fresh',
   'POST /api/v1/latency/refresh': 'admin-fresh',
+  'PATCH /api/v1/agent-configuration/defaults': 'admin-fresh',
+  'DELETE /api/v1/agent-configuration/profiles/:id': 'admin-fresh',
+  'POST /api/v1/machines/:id/configuration/rollback': 'admin-fresh',
+  'POST /api/v1/agent-configuration/bulk/apply': 'admin-fresh',
 }
 
 /**
