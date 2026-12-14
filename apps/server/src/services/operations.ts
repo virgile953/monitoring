@@ -28,21 +28,26 @@ import type { EventBus } from '../events.ts'
 import type { Logger } from '../logger.ts'
 import type { AgentCommandService } from './agent-commands.ts'
 import type { AuditService } from './audit.ts'
+import { OperationsError } from './operations/errors.ts'
+import {
+  ACTIVE_STATUSES,
+  type AvailabilityContext,
+  actionAvailability,
+  type MachineRow,
+  type ManagementInput,
+  managementUpdate,
+  parseManagementCapabilities,
+  validateManagementInput,
+} from './operations/policy.ts'
+import {
+  actionDto,
+  authorizationDto,
+  jobDto as jobView,
+  managementDto,
+  wolDto,
+} from './operations/views.ts'
 
-type MachineRow = typeof machines.$inferSelect
-
-export class OperationsError extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-    readonly status: 400 | 403 | 404 | 409 | 422 | 503 = 400,
-  ) {
-    super(message)
-    this.name = 'OperationsError'
-  }
-}
-
-const ACTIVE_STATUSES = ['queued', 'retrying', 'running'] as const
+export { OperationsError } from './operations/errors.ts'
 
 export class OperationsService {
   constructor(
@@ -55,23 +60,7 @@ export class OperationsService {
   ) {}
 
   management(machine: MachineRow): MachineManagementDTO {
-    return {
-      enabled: machine.managementEnabled,
-      host: machine.sshHost,
-      port: machine.sshPort ?? 22,
-      username: machine.sshUsername,
-      credentialRef: machine.sshCredentialRef,
-      network: machine.managementNetwork,
-      hostKeyFingerprint: machine.sshHostKeyFingerprint,
-      hostKeyApproved: this.isHostKeyApproved(machine),
-      passwordlessSudo: machine.passwordlessSudo,
-      lastCheckedAt: machine.sshLastCheckedAt,
-      lastSuccessAt: machine.sshLastSuccessAt,
-      capabilities: (machine.managementCapabilities ?? {}) as Record<
-        string,
-        boolean | string | null
-      >,
-    }
+    return managementDto(machine, this.isHostKeyApproved(machine))
   }
 
   actionsFor(machine: MachineRow): MachineActionDTO[] {
@@ -81,7 +70,7 @@ export class OperationsService {
         action.id !== 'agent.reinstall' &&
         action.id !== 'agent.rollback',
     ).map((action) => {
-      let reason = this.unavailableReason(machine, action)
+      let reason = actionAvailability(machine, action, this.availabilityContext(machine))
       if (action.id === 'wol.wake') {
         const target = this.db
           .select()
@@ -90,80 +79,19 @@ export class OperationsService {
           .get()
         if (!target?.enabled) reason = 'Wake-on-LAN is not configured'
         else if (!target.relayMachineId) reason = 'A wake relay machine is required'
-        else reason = this.unavailableReason(this.requireMachine(target.relayMachineId), action)
+        else {
+          const relay = this.requireMachine(target.relayMachineId)
+          reason = actionAvailability(relay, action, this.availabilityContext(relay))
+        }
       }
-      return {
-        id: action.id,
-        name: action.name,
-        description: action.description,
-        group: action.group,
-        risk: action.risk,
-        executor: action.executor,
-        confirmation: action.confirmation,
-        available: reason === null,
-        reason,
-      }
+      return actionDto(action, reason)
     })
   }
 
-  updateManagement(
-    machineId: string,
-    input: Partial<{
-      enabled: boolean
-      host: string | null
-      port: number
-      username: string | null
-      credentialRef: string | null
-      network: string | null
-    }>,
-    actor: string,
-  ): MachineManagementDTO {
+  updateManagement(machineId: string, input: ManagementInput, actor: string): MachineManagementDTO {
     const machine = this.requireMachine(machineId)
-    if (
-      input.port !== undefined &&
-      (!Number.isInteger(input.port) || input.port < 1 || input.port > 65535)
-    ) {
-      throw new OperationsError('invalid_port', 'SSH port must be between 1 and 65535')
-    }
-    if (input.host && !/^[A-Za-z0-9][A-Za-z0-9.:-]{0,252}$/.test(input.host)) {
-      throw new OperationsError('invalid_host', 'Invalid SSH host')
-    }
-    if (input.username && !/^[a-z_][a-z0-9_-]{0,31}$/i.test(input.username)) {
-      throw new OperationsError('invalid_username', 'Invalid SSH username')
-    }
-    if (input.credentialRef && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(input.credentialRef)) {
-      throw new OperationsError('invalid_credential', 'Invalid credential reference')
-    }
-    if (input.network && !['tailscale', 'lan', 'public', 'custom'].includes(input.network)) {
-      throw new OperationsError('invalid_network', 'Invalid management network')
-    }
-    const hostChanged = input.host !== undefined && input.host !== machine.sshHost
-    const next = {
-      sshHost: input.host === undefined ? machine.sshHost : input.host,
-      ...(hostChanged
-        ? {
-            sshHostKeyFingerprint: null,
-            hostKeyStatus: 'unknown',
-            passwordlessSudo: null,
-            managementCapabilities: {},
-            sshLastCheckedAt: null,
-            sshLastSuccessAt: null,
-          }
-        : {}),
-      sshPort: input.port ?? machine.sshPort ?? 22,
-      sshUsername: input.username === undefined ? machine.sshUsername : input.username,
-      sshCredentialRef:
-        input.credentialRef === undefined ? machine.sshCredentialRef : input.credentialRef,
-      managementNetwork: input.network === undefined ? machine.managementNetwork : input.network,
-      managementEnabled: input.enabled ?? machine.managementEnabled,
-      updatedAt: Date.now(),
-    }
-    if (next.managementEnabled && (!next.sshHost || !next.sshUsername || !next.sshCredentialRef)) {
-      throw new OperationsError(
-        'management_incomplete',
-        'Host, username and credential reference are required before enabling remote management',
-      )
-    }
+    validateManagementInput(input)
+    const next = managementUpdate(machine, input, Date.now())
     this.db.update(machines).set(next).where(eq(machines.id, machineId)).run()
     this.audit.log(
       { type: 'user', id: actor },
@@ -181,24 +109,7 @@ export class OperationsService {
   }
 
   setCapabilitiesFromOutput(machineId: string, stdout: string, actor: string): void {
-    const parsed: Record<string, string> = {}
-    for (const line of stdout.split('\n')) {
-      const index = line.indexOf('=')
-      if (index > 0 && index < 40)
-        parsed[line.slice(0, index).trim()] = line.slice(index + 1).trim()
-    }
-    const capabilities = {
-      hostname: parsed.hostname ?? null,
-      arch: parsed.arch ?? null,
-      os: parsed.os ?? null,
-      version: parsed.version ?? null,
-      systemd: !!parsed.systemd,
-      sudo: parsed.sudo === 'available',
-      agent: parsed.agent && parsed.agent !== 'absent' ? parsed.agent : false,
-      docker: parsed.docker === 'available',
-      apt: parsed.apt === 'available',
-      tailscale: parsed.tailscale && parsed.tailscale !== 'absent' ? parsed.tailscale : false,
-    }
+    const capabilities = parseManagementCapabilities(stdout)
     this.db
       .update(machines)
       .set({
@@ -276,7 +187,7 @@ export class OperationsService {
       }
       actionTarget = this.requireMachine(target.relayMachineId)
     }
-    const reason = this.unavailableReason(actionTarget, action)
+    const reason = actionAvailability(actionTarget, action, this.availabilityContext(actionTarget))
     if (reason) throw new OperationsError('action_unavailable', reason, 422)
     if (input.deferredUntil && input.deferredUntil > Date.now() && action.executor === 'agent') {
       throw new OperationsError(
@@ -448,16 +359,7 @@ export class OperationsService {
       .where(eq(machineActionAllowlist.machineId, machineId))
       .orderBy(machineActionAllowlist.kind, machineActionAllowlist.target)
       .all()
-      .map((row) => ({
-        id: row.id,
-        machineId: row.machineId,
-        kind: row.kind as 'service' | 'container' | 'backup',
-        target: row.target,
-        enabled: row.enabled,
-        config: (row.config ?? {}) as Record<string, unknown>,
-        createdAt: row.createdAt,
-        updatedAt: row.updatedAt,
-      }))
+      .map(authorizationDto)
   }
 
   addAuthorization(input: {
@@ -549,7 +451,7 @@ export class OperationsService {
 
   wol(machineId: string): WolTargetDTO | null {
     const row = this.db.select().from(wolTargets).where(eq(wolTargets.machineId, machineId)).get()
-    return row ? this.wolDto(row) : null
+    return row ? wolDto(row) : null
   }
 
   saveWol(
@@ -566,9 +468,10 @@ export class OperationsService {
     }
     if (input.relayMachineId && input.relayMachineId !== machineId) {
       const relay = this.requireMachine(input.relayMachineId)
-      const reason = this.unavailableReason(
+      const reason = actionAvailability(
         relay,
         ACTION_MAP.get('management.test') as ActionDefinition,
+        this.availabilityContext(relay),
       )
       if (reason)
         throw new OperationsError('relay_unavailable', `Wake relay unavailable: ${reason}`, 422)
@@ -619,32 +522,13 @@ export class OperationsService {
     this.bus.emit('machine.changed', { machineId })
   }
 
-  private unavailableReason(machine: MachineRow, action: ActionDefinition): string | null {
-    if (action.executor === 'agent') {
-      if (machine.status !== 'online' && machine.status !== 'degraded') {
-        return 'Agent is not connected'
-      }
-      return null
+  private availabilityContext(machine: MachineRow): AvailabilityContext {
+    return {
+      provisioningEnabled: this.config.provisioningEnabled,
+      provisioningHostsAllowed: this.config.provisioningAllowedHosts.length > 0,
+      hostKeyApproved: this.isHostKeyApproved(machine),
+      authorized: (kind) => this.isAuthorized(machine.id, kind),
     }
-    if (!this.config.provisioningEnabled) return 'Provisioning worker is disabled on this server'
-    if (!machine.managementEnabled) return 'Remote management is not enabled'
-    if (!machine.sshHost || !machine.sshUsername || !machine.sshCredentialRef) {
-      return 'SSH management is incomplete'
-    }
-    if (!this.isHostKeyApproved(machine)) return 'SSH host key is not approved'
-    if (!this.config.provisioningAllowedHosts.length) return 'No SSH hosts are allowlisted'
-    if (action.id.startsWith('service.') || action.id === 'backup.run') {
-      const kind = action.id === 'backup.run' ? 'backup' : 'service'
-      if (!this.isAuthorized(machine.id, kind)) {
-        return kind === 'backup'
-          ? 'No backup action is authorized for this machine'
-          : 'No service actions are authorized for this machine'
-      }
-    }
-    if (action.requiredCapabilities.includes('sudo') && machine.passwordlessSudo === false) {
-      return 'Passwordless sudo is not available'
-    }
-    return null
   }
 
   private resolveTarget(
@@ -783,51 +667,6 @@ export class OperationsService {
           .where(eq(machines.id, row.machineId))
           .get()
       : null
-    const steps = (Array.isArray(row.steps) ? row.steps : []) as ProvisioningJobDTO['steps']
-    return {
-      id: row.id,
-      machineId: row.machineId,
-      machineName: machine?.displayName ?? null,
-      type: row.type,
-      status: row.status,
-      steps,
-      host: row.host,
-      port: row.port,
-      username: row.username,
-      credentialRef: row.credentialRef,
-      hostKeyFingerprint: row.hostKeyFingerprint,
-      releaseId: row.releaseId,
-      previousReleaseId: row.previousReleaseId,
-      action: row.action,
-      actionName: row.action ? (ACTION_MAP.get(row.action)?.name ?? row.action) : null,
-      params: Object.fromEntries(
-        Object.entries((row.params ?? {}) as Record<string, unknown>).filter(
-          ([key]) => !key.startsWith('_'),
-        ),
-      ),
-      rolloutId: row.rolloutId,
-      deferredUntil: row.deferredUntil,
-      output: row.output,
-      error: row.error,
-      requestedBy: row.requestedBy,
-      createdAt: row.createdAt,
-      startedAt: row.startedAt,
-      finishedAt: row.finishedAt,
-      attempt: row.attempt,
-      cancelRequested: row.cancelRequested,
-    }
-  }
-
-  private wolDto(row: typeof wolTargets.$inferSelect): WolTargetDTO {
-    return {
-      machineId: row.machineId,
-      macAddress: row.macAddress,
-      broadcastAddress: row.broadcastAddress,
-      network: row.network,
-      relayMachineId: row.relayMachineId,
-      verifyTimeoutSeconds: row.verifyTimeoutSeconds,
-      enabled: row.enabled,
-      updatedAt: row.updatedAt,
-    }
+    return jobView(row, machine?.displayName ?? null)
   }
 }
