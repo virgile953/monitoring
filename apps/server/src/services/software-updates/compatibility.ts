@@ -9,6 +9,7 @@ import {
 } from '@monitoring/shared/semver.ts'
 
 export interface ResolvedAvailability {
+  latestVersion?: string | null
   state: UpdateAvailabilityState
   release: ReleaseCatalogEntry | null
   availableVersion: string | null
@@ -49,7 +50,7 @@ export function resolveServerAvailability(input: {
   )
   if (!candidate) {
     return {
-      state: isPrerelease(input.installedVersion) ? 'prerelease_installed' : 'up_to_date',
+      state: 'artifact_unavailable',
       release: null,
       availableVersion: null,
       compatible: true,
@@ -90,7 +91,7 @@ export function resolveServerAvailability(input: {
 export type ArtifactAvailability =
   'absent' | 'not_downloaded' | 'ready' | 'verification_failed' | 'failed'
 
-export function resolveAgentAvailability(input: {
+interface AgentInput {
   installedVersion: string | null
   channel: ReleaseChannel
   architecture: string | null | undefined
@@ -102,8 +103,27 @@ export function resolveAgentAvailability(input: {
     entry: ReleaseCatalogEntry,
     architecture: 'amd64' | 'arm64',
   ) => ArtifactAvailability
-}): ResolvedAvailability {
-  if (!input.installedVersion) {
+}
+export function resolveAgentAvailability(input: AgentInput): ResolvedAvailability {
+  const entries = [...input.entries].sort(
+    (a, b) => compareSemVer(b.version, a.version) || a.releaseId.localeCompare(b.releaseId),
+  )
+  let newest: ResolvedAvailability | undefined
+  for (const entry of entries) {
+    const result = resolveSingle({ ...input, entries: [entry] })
+    if (!result.release) continue
+    newest ??= result
+    if (result.compatible)
+      return {
+        ...result,
+        latestVersion: newest.availableVersion,
+        reasons: result === newest ? result.reasons : [...newest.reasons, ...result.reasons],
+      }
+  }
+  return newest ?? resolveSingle({ ...input, entries: [] })
+}
+function resolveSingle(input: AgentInput): ResolvedAvailability {
+  if (!input.installedVersion || !parseSemVer(input.installedVersion)) {
     return {
       state: 'manual_installation_required',
       release: null,
@@ -159,28 +179,6 @@ export function resolveAgentAvailability(input: {
       ],
     }
   }
-  const relation = compareSemVer(candidate.version, input.installedVersion)
-  if (relation < 0) {
-    return {
-      state: 'newer_version_installed',
-      release: candidate,
-      availableVersion: candidate.version,
-      compatible: true,
-      reasons: [],
-    }
-  }
-  if (relation === 0) {
-    return {
-      state:
-        isPrerelease(input.installedVersion) && input.channel === 'stable'
-          ? 'prerelease_installed'
-          : 'up_to_date',
-      release: candidate,
-      availableVersion: candidate.version,
-      compatible: true,
-      reasons: [],
-    }
-  }
   if (
     candidate.minimumServerVersion &&
     compareSemVer(input.installedServerVersion, candidate.minimumServerVersion) < 0
@@ -209,6 +207,28 @@ export function resolveAgentAvailability(input: {
       reasons: [
         `Agent protocol ${protocolVersion} is outside supported range ${candidate.protocolRange.minimum}-${candidate.protocolRange.maximum}`,
       ],
+    }
+  }
+  const relation = compareSemVer(candidate.version, input.installedVersion)
+  if (relation < 0) {
+    return {
+      state: 'newer_version_installed',
+      release: candidate,
+      availableVersion: candidate.version,
+      compatible: true,
+      reasons: [],
+    }
+  }
+  if (relation === 0) {
+    return {
+      state:
+        isPrerelease(input.installedVersion) && input.channel === 'stable'
+          ? 'prerelease_installed'
+          : 'up_to_date',
+      release: candidate,
+      availableVersion: candidate.version,
+      compatible: true,
+      reasons: [],
     }
   }
   const availability = input.artifactAvailability(candidate, architecture)

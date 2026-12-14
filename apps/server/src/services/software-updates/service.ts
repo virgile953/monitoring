@@ -168,6 +168,20 @@ export class SoftwareUpdatesService {
         item.architecture === architecture &&
         item.checksum === artifact.checksum,
     )
+    if (!row || row.status !== 'ready') {
+      const local = this.db
+        .select()
+        .from(agentReleases)
+        .all()
+        .find(
+          (r) =>
+            r.version === entry.version &&
+            r.arch === architecture &&
+            r.checksum === artifact.checksum &&
+            r.sizeBytes === artifact.sizeBytes,
+        )
+      if (local && this.releases.isArtifactVerified(local)) return 'ready'
+    }
     if (!row) return 'not_downloaded'
     if (row.status === 'ready') return row.filePresent ? 'ready' : 'verification_failed'
     if (row.status === 'failed') {
@@ -275,33 +289,7 @@ export class SoftwareUpdatesService {
     const sourceName = this.config.demoMode
       ? 'Demonstration synthetic releases'
       : settings.sourceName
-    const rollbackTargets = new Set(
-      this.db
-        .select()
-        .from(machines)
-        .all()
-        .map((machine) => machine.agentPreviousVersion)
-        .filter((value): value is string => Boolean(value)),
-    )
-    for (const entry of entries) {
-      if (entry.component !== 'agent') continue
-      const hasOlderVerifiedArtifact = downloads.some((download) => {
-        if (
-          download.component !== 'agent' ||
-          download.status !== 'ready' ||
-          !download.filePresent ||
-          download.version === entry.version
-        ) {
-          return false
-        }
-        try {
-          return compareSemVer(download.version, entry.version) < 0
-        } catch {
-          return false
-        }
-      })
-      if (hasOlderVerifiedArtifact) rollbackTargets.add(entry.version)
-    }
+    const rollbackTargets = new Set<string>()
     const releases = entries
       .map((entry) =>
         this.releaseDto(
@@ -445,6 +433,59 @@ export class SoftwareUpdatesService {
         os: machine.os,
         architecture: machine.architecture,
         installedVersion: machine.agentVersion,
+        latestVersion: resolution.latestVersion ?? resolution.availableVersion,
+        blockers: resolution.reasons,
+        previousVersion: machine.agentPreviousVersion,
+        rollbackStatus: (() => {
+          const previous = machine.agentPreviousVersion
+          if (!previous) return 'Previous release unknown'
+          if (
+            !machine.agentVersion ||
+            !architecture ||
+            !resolution.release ||
+            !machine.protocolVersion
+          )
+            return 'Unavailable'
+          const prior = entries.find(
+            (e) =>
+              e.component === 'agent' &&
+              e.version === previous &&
+              e.architectures.includes(architecture),
+          )
+          if (!prior) return 'Unavailable'
+          const check = resolveAgentAvailability({
+            installedVersion: machine.agentVersion,
+            channel: prior.channel,
+            architecture,
+            os: machine.os,
+            protocolVersion: machine.protocolVersion,
+            installedServerVersion: buildInfo.version,
+            entries: [prior],
+            artifactAvailability: () => 'absent',
+          })
+          if (!check.compatible || check.state !== 'newer_version_installed')
+            return 'Previous release incompatible'
+          const artifact = verifiedReleases.find(
+            (r) =>
+              r.version === previous &&
+              r.arch === architecture &&
+              r.protocolVersion === machine.protocolVersion &&
+              prior.artifacts.some(
+                (a) =>
+                  a.architecture === architecture &&
+                  a.checksum === r.checksum &&
+                  a.sizeBytes === r.sizeBytes,
+              ),
+          )
+          if (artifact && this.releases.isArtifactVerified(artifact))
+            return sshConfigured &&
+              !activeJob &&
+              this.config.provisioningEnabled &&
+              machine.status === 'online'
+              ? 'Rollback available'
+              : 'Previous artifact verified'
+          return 'Previous artifact required'
+        })(),
         availableVersion: resolution.availableVersion,
         channel: settings.agentChannel,
         updateState: resolution.state,
@@ -842,6 +883,7 @@ export class SoftwareUpdatesService {
     const canonical = JSON.stringify({
       version: entry.version,
       releaseId: entry.releaseId,
+      metadata: entry,
       checksum: entry.artifacts.map((a) => `${a.architecture}:${a.checksum}`).sort(),
       targets: targets
         .map((target) => ({

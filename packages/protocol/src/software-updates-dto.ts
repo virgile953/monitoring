@@ -149,6 +149,10 @@ export interface ServerUpdateSummaryDTO {
 }
 
 export interface AgentUpdateRowDTO {
+  latestVersion?: string | null
+  previousVersion?: string | null
+  blockers?: string[]
+  rollbackStatus?: string
   machineId: string
   displayName: string
   hostname: string
