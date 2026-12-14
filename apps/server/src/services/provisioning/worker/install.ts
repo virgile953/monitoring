@@ -6,6 +6,7 @@ import { systemdUnit } from '../../../modules/provisioning/agent-install.ts'
 import { ProvisionError } from '../../../modules/provisioning/errors.ts'
 import type { Step } from '../../../modules/provisioning/lifecycle.ts'
 import {
+  evaluateDemonstrationExecution,
   evaluateManagementEnabled,
   evaluateProvisioningEnabled,
 } from '../../../security/permissions.ts'
@@ -22,6 +23,7 @@ export async function runInstall(
     for (const decision of [
       evaluateManagementEnabled(ctx.config),
       evaluateProvisioningEnabled(ctx.config),
+      evaluateDemonstrationExecution(ctx.config, 'provisioning'),
     ]) {
       if (!decision.allowed) throw new ProvisionError(decision.code, decision.message)
     }
@@ -30,6 +32,9 @@ export async function runInstall(
     const username = row.username as string
     const credentialRef = row.credentialRef as string
     const machineId = row.machineId as string
+    if (!ctx.service.isAllowedHost(host)) {
+      throw new ProvisionError('host_not_allowed', 'SSH host is not in PROVISIONING_ALLOWED_HOSTS')
+    }
 
     ctx.store.setStep(row.id, steps, 'connect', 'running')
     const ssh = ctx.ssh(ctx.config, row, { host, port, username, credentialRef })

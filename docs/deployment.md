@@ -8,9 +8,19 @@
 - Tailscale on the monitoring host and on monitored machines (recommended).
 - OpenSSH client only on the **provisioning worker**, never exposed to the browser.
 
-The central process needs outbound network access for notifications and monitors, inbound access
-on the dashboard and agent ports, and a persistent directory for SQLite, backups and artifacts.
-It does not require PostgreSQL, Redis, Kubernetes, Cloudflare or another SaaS.
+The default operating mode is `OPERATING_MODE=monitoring` (monitoring only). It needs no SSH
+client, no SSH keys, no provisioning worker, and no administrative host privileges. Outbound network
+access is used for configured notifications, synthetic monitors and optional speedtests; inbound
+access is limited to the dashboard and agent ports, with a persistent directory for SQLite, backups
+and artifacts. It does not require PostgreSQL, Redis, Kubernetes, Cloudflare or another SaaS.
+
+Management and provisioning are separate opt-ins:
+
+| Mode           | Management worker | SSH provisioning / updates | Typical installation                         |
+| -------------- | ----------------- | -------------------------- | -------------------------------------------- |
+| `monitoring`   | Off               | Off                        | Telemetry, alerts, dashboards, read-only use |
+| `managed`      | On                | Off                        | Adds allowlisted remote operations over SSH  |
+| `provisioning` | On                | On                         | Adds installs, agent updates and rollbacks   |
 
 ### Terminology
 
@@ -76,10 +86,16 @@ MACHINE_TOKEN_PEPPER=<48+ random chars>
 ENCRYPTION_KEY=<48+ random chars>
 ADMIN_EMAIL=you@example.com
 ADMIN_PASSWORD=<at least 12 characters>
+OPERATING_MODE=monitoring
 DASHBOARD_PUBLIC=false
 TRUSTED_PROXIES=127.0.0.1,::1
 LOG_LEVEL=info
 ```
+
+`OPERATING_MODE=monitoring` is the recommended default for a new internet-visible installation.
+Legacy `PROVISIONING_ENABLED=true` without `OPERATING_MODE` is mapped to `provisioning` at startup;
+an explicit non-provisioning `OPERATING_MODE` combined with `PROVISIONING_ENABLED=true` is rejected.
+The selected mode is logged at startup and shown in **Settings → General**.
 
 Generate independent secrets with `openssl rand -base64 48`. Never reuse one value. The server
 refuses to start in production without a strong auth secret and an HTTPS `APP_URL`, unless
@@ -124,12 +140,76 @@ Copy `artifacts/agent/` to `AGENT_ARTIFACTS_DIR` and set `AGENT_SIGNING_PUBLIC_K
 PEM and `AGENT_LATEST_VERSION=0.6.0`. Production release sync rejects unsigned or invalid
 manifests. Keep the private key offline; it is only needed when publishing a release.
 
-## 3. Restricted SSH provisioning worker (optional)
+## 3. Optional remote management
 
-Provisioning is deliberately a separate process and service account. If the dashboard reports
-**SSH provisioning is disabled on this server**, that is expected until all of the following are true:
+Remote management is explicitly opt-in and requires a separate worker process with narrowly scoped
+SSH access. It is off in the default monitoring-only installation. Enable it only on installations
+that need to execute allowlisted machine operations (service, container, backup, reboot/shutdown,
+Wake-on-LAN and agent commands).
 
-1. `PROVISIONING_ENABLED=true` in the central environment.
+### 3.1 Enable managed operations
+
+1. Set `OPERATING_MODE=managed` in `/etc/monitoring/monitoring.env` (or `provisioning` if installs
+   and agent updates are also required). Both processes read this file; legacy
+   `PROVISIONING_ENABLED=true` maps to `provisioning` only when `OPERATING_MODE` is unset.
+2. Install and start the isolated `monitoring-provisioner` service below. It is the only component
+   that opens SSH connections; the dashboard/server process never receives SSH keys.
+3. Put a dedicated deployment key in `PROVISIONING_KEY_DIR`, and authorize its public key on target
+   machines for an account with only the sudo rights required by the enabled actions.
+4. Add target hostnames to `PROVISIONING_ALLOWED_HOSTS` (exact names or `*.suffix`) and approve each
+   observed SSH host key fingerprint in the UI after comparing it with an independent source.
+5. On each machine, explicitly enable remote management with host, port, username and credential
+   reference. Enabling management does not grant actions by itself: service, container and backup
+   targets must be explicitly authorized per machine. Container actions use immutable container ids,
+   not names. Jobs requiring sudo fail closed when the machine is not observed to support
+   passwordless sudo.
+
+In `managed` mode the worker executes allowlisted SSH operations and Wake-on-LAN; installs, agent
+updates and rollbacks remain disabled until `OPERATING_MODE=provisioning`.
+
+### 3.2 Supported operations and least privilege
+
+- Operations are fixed templates from `packages/provisioning/src/actions.ts`; there is no arbitrary
+  shell, general-purpose terminal, SCP path or user-supplied command endpoint.
+- Service and backup actions require an exact per-machine authorization; container actions require
+  an exact immutable container id authorization; Wake-on-LAN requires a configured relay that is
+  itself management-enabled with an approved host key.
+- Reboot and shutdown require typed confirmation, are suppressed from availability alerts while
+  running, and are only considered successful after the expected reconnection or disconnect is
+  observed.
+- SSH accounts should have passwordless sudo only if sudo-requiring actions are needed; otherwise
+  configure `PasswordlessSudo=false` (or use an account without sudo) and those actions fail with
+  `sudo_unavailable`. Do not grant unrestricted sudo to enable monitoring; a normal read-only
+  monitoring installation needs none.
+- The worker re-evaluates policy at execution time. If the mode, machine management settings,
+  allowlist, host-key approval, target authorization, sudo availability or demo mode changed after a
+  job was queued, the job fails closed with a stable reason code instead of executing.
+
+### 3.3 Disable, revoke and audit
+
+- **Disable management:** set `OPERATING_MODE=monitoring` (and stop/disable the provisioner), then
+  restart the server. Mode changes do not delete machine configuration, authorization records or
+  job history. Pending jobs fail closed with `management_disabled` or `provisioning_disabled` when
+  the worker next evaluates them.
+- **Revoke a target:** remove the machine's service/container/backup authorization, disable remote
+  management for the machine, or remove its host from `PROVISIONING_ALLOWED_HOSTS`. Pending jobs
+  fail closed with `target_revoked`, `management_disabled` or `host_not_allowed`.
+- **Revoke a host key:** remove the fingerprint approval; pending jobs fail with
+  `host_key_not_approved` and the host must be rescanned and approved.
+- **Revoke SSH credentials:** remove the key file from `PROVISIONING_KEY_DIR` and the public key
+  from targets. Credential references never expose key material through the API.
+- **Inspect history:** use **Machines → machine → Operations**, `GET /api/v1/machines/:id/operations`,
+  `GET /api/v1/provisioning/jobs/:id`, or **Audit logs** (administrators). Job creation, cancellation,
+  worker completion/failure and configuration changes are recorded with actor, action, target and
+  timestamp; stored job output is redacted.
+
+### 3.4 Optional provisioning worker (installs, updates, rollbacks)
+
+If the dashboard reports **SSH provisioning is disabled on this server**, that is expected until all
+of the following are true:
+
+1. `OPERATING_MODE=provisioning` (or legacy `PROVISIONING_ENABLED=true` with no `OPERATING_MODE`) in
+   the central environment.
 2. The isolated `monitoring-provisioner` worker is installed, running and using the same database.
 3. A dedicated SSH private key exists under `PROVISIONING_KEY_DIR` and its public key is authorized on
    the target for a deployment account with narrowly scoped sudo rights.
@@ -145,7 +225,7 @@ read it). The worker unit also reads `/etc/monitoring/provisioner.env` for value
 worker:
 
 ```dotenv
-PROVISIONING_ENABLED=true
+OPERATING_MODE=provisioning
 PROVISIONING_ALLOWED_HOSTS=server1.example.com,*.internal.example.com
 PROVISIONING_KEY_DIR=/etc/monitoring/ssh-keys
 PROVISIONING_ARTIFACTS_DIR=/opt/monitoring/artifacts/agent
@@ -181,7 +261,8 @@ sudo systemctl enable --now monitoring-provisioner
 sudo systemctl is-active monitoring monitoring-provisioner
 ```
 
-If provisioning is disabled, do not start the worker and leave `PROVISIONING_ENABLED=false`.
+If management and provisioning are disabled, do not start the worker. Keep `OPERATING_MODE=monitoring`
+(and `PROVISIONING_ENABLED=false` if present).
 
 ## 4. Reverse proxy and DNS
 

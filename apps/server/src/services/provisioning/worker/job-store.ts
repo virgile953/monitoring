@@ -8,16 +8,22 @@ import type { Logger } from '../../../logger.ts'
 import { ProvisionError } from '../../../modules/provisioning/errors.ts'
 import type { Step } from '../../../modules/provisioning/lifecycle.ts'
 import { redact } from '../../../modules/provisioning/ssh.ts'
+import { AuditService } from '../../audit.ts'
 
 export type ProvisioningJobRow = typeof provisioningJobs.$inferSelect
 
 /** Owns provisioning job state transitions and lease claiming. */
 export class ProvisioningJobStore {
+  private readonly audit: AuditService
+
   constructor(
     private readonly db: AppDatabase,
     private readonly bus: EventBus,
     private readonly logger: Logger,
-  ) {}
+    audit?: AuditService,
+  ) {
+    this.audit = audit ?? new AuditService(db)
+  }
 
   recoverInterrupted(): void {
     const now = Date.now()
@@ -147,6 +153,10 @@ export class ProvisioningJobStore {
       .run()
     if (changesOf(updated) === 0) return
     this.releaseSuppression(jobId)
+    this.audit.log({ type: 'provisioner' }, 'provisioning.job.completed', {
+      type: 'provisioning_job',
+      id: jobId,
+    })
     this.bus.emit('provisioning.changed', { jobId })
     this.logger.info('provisioning.job.completed', { jobId })
   }
@@ -180,6 +190,12 @@ export class ProvisioningJobStore {
       .run()
     if (changesOf(updated) === 0) return
     this.releaseSuppression(jobId)
+    this.audit.log(
+      { type: 'provisioner' },
+      'provisioning.job.failed',
+      { type: 'provisioning_job', id: jobId },
+      { cancelled, error: redact(message).slice(0, 500) },
+    )
     const failed = this.get(jobId)
     if (failed?.rolloutId) {
       const rollout = this.db.select().from(rollouts).where(eq(rollouts.id, failed.rolloutId)).get()

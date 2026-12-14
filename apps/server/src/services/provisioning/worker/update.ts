@@ -5,6 +5,7 @@ import { and, desc, eq, gte, isNull } from 'drizzle-orm'
 import { ProvisionError } from '../../../modules/provisioning/errors.ts'
 import type { Step } from '../../../modules/provisioning/lifecycle.ts'
 import {
+  evaluateDemonstrationExecution,
   evaluateManagementEnabled,
   evaluateProvisioningEnabled,
 } from '../../../security/permissions.ts'
@@ -23,6 +24,7 @@ export async function runUpdate(
     for (const decision of [
       evaluateManagementEnabled(ctx.config),
       evaluateProvisioningEnabled(ctx.config),
+      evaluateDemonstrationExecution(ctx.config, 'provisioning'),
     ]) {
       if (!decision.allowed) throw new ProvisionError(decision.code, decision.message)
     }
@@ -31,6 +33,45 @@ export async function runUpdate(
     const username = row.username as string
     const credentialRef = row.credentialRef as string
     const machineId = row.machineId as string
+    if (!ctx.service.isAllowedHost(host)) {
+      throw new ProvisionError('host_not_allowed', 'SSH host is not in PROVISIONING_ALLOWED_HOSTS')
+    }
+    const machine = ctx.db.select().from(machines).where(eq(machines.id, machineId)).get()
+    if (!machine) throw new ProvisionError('machine_missing', 'Machine no longer exists')
+    if (
+      !machine.managementEnabled ||
+      !machine.sshHost ||
+      !machine.sshPort ||
+      !machine.sshUsername ||
+      !machine.sshCredentialRef ||
+      !machine.sshHostKeyFingerprint
+    ) {
+      throw new ProvisionError(
+        'management_disabled',
+        'Remote management was disabled or changed after this update was queued',
+      )
+    }
+    if (
+      row.host !== machine.sshHost ||
+      row.port !== machine.sshPort ||
+      row.username !== machine.sshUsername ||
+      row.credentialRef !== machine.sshCredentialRef ||
+      row.hostKeyFingerprint !== machine.sshHostKeyFingerprint
+    ) {
+      throw new ProvisionError(
+        'management_changed',
+        'SSH management configuration changed after queueing',
+      )
+    }
+    if (
+      !ctx.service.isFingerprintApproved(
+        machine.sshHost,
+        machine.sshPort,
+        machine.sshHostKeyFingerprint,
+      )
+    ) {
+      throw new ProvisionError('host_key_not_approved', 'SSH host key is no longer approved')
+    }
     const ssh = ctx.ssh(ctx.config, row, { host, port, username, credentialRef })
     const sudoPrefix = username === 'root' ? '' : 'sudo -n '
     previousVersion =

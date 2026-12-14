@@ -4,7 +4,10 @@ import { and, eq } from 'drizzle-orm'
 import { ProvisionError } from '../../../modules/provisioning/errors.ts'
 import type { Step } from '../../../modules/provisioning/lifecycle.ts'
 import { parseCapabilityOutput } from '../../../modules/provisioning/ssh.ts'
-import { evaluateManagementEnabled } from '../../../security/permissions.ts'
+import {
+  evaluateDemonstrationExecution,
+  evaluateManagementEnabled,
+} from '../../../security/permissions.ts'
 import type { ProvisioningWorkerContext } from './context.ts'
 import type { ProvisioningJobRow } from './job-store.ts'
 
@@ -21,6 +24,24 @@ export async function runOperation(
     const management = evaluateManagementEnabled(ctx.config)
     if (!management.allowed) {
       throw new ProvisionError('management_disabled', management.message)
+    }
+    const demonstration = evaluateDemonstrationExecution(
+      ctx.config,
+      action.id === 'wol.wake' ? 'wake-on-lan' : 'machine-operation',
+    )
+    if (!demonstration.allowed) {
+      throw new ProvisionError(demonstration.code, demonstration.message)
+    }
+    if (
+      action.executor !== 'ssh' ||
+      action.id === 'agent.update' ||
+      action.id === 'agent.reinstall' ||
+      action.id === 'agent.rollback'
+    ) {
+      throw new ProvisionError(
+        'unsupported_operation',
+        'This action cannot be dispatched through the provisioning worker',
+      )
     }
     const machine = ctx.db.select().from(machines).where(eq(machines.id, machineId)).get()
     if (!machine) throw new ProvisionError('machine_missing', 'Machine no longer exists')
@@ -55,6 +76,9 @@ export async function runOperation(
         'SSH management configuration changed after queueing',
       )
     }
+    if (!ctx.service.isAllowedHost(machine.sshHost)) {
+      throw new ProvisionError('host_not_allowed', 'SSH host is not in PROVISIONING_ALLOWED_HOSTS')
+    }
     if (
       !ctx.service.isFingerprintApproved(
         machine.sshHost,
@@ -63,6 +87,12 @@ export async function runOperation(
       )
     ) {
       throw new ProvisionError('host_key_not_approved', 'SSH host key is no longer approved')
+    }
+    if (action.requiredCapabilities.includes('sudo') && machine.passwordlessSudo === false) {
+      throw new ProvisionError(
+        'sudo_unavailable',
+        'Passwordless sudo is no longer available for this machine',
+      )
     }
     const params = (row.params ?? {}) as Record<string, unknown>
     const target = String(params._target ?? '')
@@ -281,6 +311,9 @@ async function runWake(
     !relay.sshHostKeyFingerprint
   ) {
     throw new ProvisionError('wol_relay_unavailable', 'Wake relay is not remotely manageable')
+  }
+  if (!ctx.service.isAllowedHost(relay.sshHost)) {
+    throw new ProvisionError('host_not_allowed', 'SSH host is not in PROVISIONING_ALLOWED_HOSTS')
   }
   if (
     !ctx.service.isFingerprintApproved(relay.sshHost, relay.sshPort, relay.sshHostKeyFingerprint)

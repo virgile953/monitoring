@@ -84,7 +84,14 @@ snapshot interval and heartbeat interval changes require an agent restart (known
 4. Queue the installation. Watch persistent steps over WebSocket/Jobs. Success requires authenticated
    enrollment and the first valid telemetry snapshot; SSH success alone is not enough.
 5. If a job is interrupted, the worker recovers leases after expiry. Retry is safe/idempotent. Cancel
-   is honored between steps and cannot interrupt an in-flight SSH command.
+   is honored between steps and cannot interrupt an in-flight SSH command; cancelling a queued job
+   completes immediately and releases its maintenance suppression.
+6. The worker re-evaluates operating mode, demonstration mode, host allowlist, host-key approval,
+   current machine SSH configuration, target authorization and sudo availability immediately before
+   execution. If any changed after queueing, the job fails closed with a stable reason code (for
+   example `management_disabled`, `provisioning_disabled`, `host_not_allowed`,
+   `host_key_not_approved`, `management_changed`, `target_revoked`, `sudo_unavailable`). Job
+   completion and failure are recorded in the audit log by the provisioner.
 
 For a machine without SSH, use a manual enrollment token and the generated install command. The token
 is short-lived and single-use; it is removed from the agent config after successful enrollment.

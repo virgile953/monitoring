@@ -9,7 +9,7 @@ import {
 } from '@monitoring/database'
 import type { ProvisioningJobDTO } from '@monitoring/protocol'
 import { DEFAULT_AVAILABILITY, PROTOCOL_VERSION } from '@monitoring/shared'
-import { and, desc, eq, inArray } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull } from 'drizzle-orm'
 import type { AppConfig } from '../config.ts'
 import type { EventBus } from '../events.ts'
 import type { Logger } from '../logger.ts'
@@ -354,15 +354,26 @@ export class ProvisioningService {
     if (row.status === 'completed' || row.status === 'failed' || row.status === 'cancelled') {
       return this.toDto(row)
     }
-    this.db
-      .update(provisioningJobs)
-      .set({
-        cancelRequested: true,
-        ...(row.status === 'queued' ? { status: 'cancelled', finishedAt: Date.now() } : {}),
-        updatedAt: Date.now(),
-      })
-      .where(eq(provisioningJobs.id, id))
-      .run()
+    const now = Date.now()
+    this.db.transaction((tx) => {
+      if (row.status === 'queued') {
+        tx.update(provisioningJobs)
+          .set({ cancelRequested: true, status: 'cancelled', finishedAt: now, updatedAt: now })
+          .where(eq(provisioningJobs.id, id))
+          .run()
+        tx.update(maintenanceSuppressions)
+          .set({ releasedAt: now })
+          .where(
+            and(eq(maintenanceSuppressions.jobId, id), isNull(maintenanceSuppressions.releasedAt)),
+          )
+          .run()
+      } else {
+        tx.update(provisioningJobs)
+          .set({ cancelRequested: true, updatedAt: now })
+          .where(eq(provisioningJobs.id, id))
+          .run()
+      }
+    })
     this.bus.emit('provisioning.changed', { jobId: id })
     return this.getJob(id)
   }

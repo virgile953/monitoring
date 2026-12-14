@@ -181,7 +181,10 @@ describe('provisioning job store', () => {
 
 describe('provisioning worker boundaries', () => {
   test('records an isolated SSH failure without touching a host', async () => {
-    const context = createTestContext({ operatingMode: 'provisioning' })
+    const context = createTestContext({
+      operatingMode: 'provisioning',
+      provisioningAllowedHosts: ['10.10.0.10'],
+    })
     try {
       const machine = enrollMachine(context)
       const id = addJob(context, {
