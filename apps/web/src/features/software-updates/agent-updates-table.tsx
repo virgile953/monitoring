@@ -616,7 +616,12 @@ function AgentRow({
         {row.os ?? 'unknown'} · {row.architecture ?? 'unknown'}
       </td>
       <td className="px-2 py-2 font-mono">{row.installedVersion ?? '—'}</td>
-      <td className="px-2 py-2 font-mono">{row.availableVersion ?? '—'}</td>
+      <td className="px-2 py-2 font-mono">
+        {row.availableVersion ?? '—'}
+        <div className="text-muted-foreground text-xs">
+          {row.blockers?.join(' ')} {row.previousVersion} {row.rollbackStatus}
+        </div>
+      </td>
       <td className="px-2 py-2">{row.channel}</td>
       <td className="px-2 py-2">
         <div className="space-y-1">

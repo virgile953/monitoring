@@ -53,7 +53,7 @@ function SoftwareUpdatesPage() {
     <div>
       <PageHeader
         title="Software updates"
-        description="Version discovery, compatibility, verified release caching and installation-specific upgrade guidance. Existing Agent deployments and Agent versions remain the execution controls for rollouts and rollback."
+        description="Manage Rackonte server releases, agent updates and verified artifacts."
         actions={
           <Button
             size="sm"
@@ -79,9 +79,11 @@ function SoftwareUpdatesPage() {
           </Button>
         }
       />
-      <SettingsTabs active="software-updates" />
+      <div className="md:hidden">
+        <SettingsTabs active="software-updates" />
+      </div>
       <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList>
+        <TabsList className="h-auto max-w-full flex-wrap">
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="server">Server</TabsTrigger>
           <TabsTrigger value="agents">Agents</TabsTrigger>
@@ -89,13 +91,7 @@ function SoftwareUpdatesPage() {
           <TabsTrigger value="settings">Update settings</TabsTrigger>
         </TabsList>
         <TabsContent value="overview" className="mt-3">
-          <UpdatesOverview
-            data={data}
-            isAdmin={isAdmin}
-            checking={actions.check.isPending}
-            onCheck={() => actions.check.mutate()}
-            onOpenTab={(tab) => setActiveTab(tab)}
-          />
+          <UpdatesOverview data={data} onOpenTab={(tab) => setActiveTab(tab)} />
         </TabsContent>
         <TabsContent value="server" className="mt-3">
           <ServerUpdateCard server={data.serverUpdate} isAdmin={isAdmin} />

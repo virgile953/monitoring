@@ -1,19 +1,11 @@
 import type { SoftwareUpdateOverviewDTO } from '@monitoring/protocol'
 import { formatBytes } from '@monitoring/shared'
-import {
-  AlertTriangleIcon,
-  CheckCircle2Icon,
-  DownloadCloudIcon,
-  RefreshCwIcon,
-  ServerIcon,
-  Settings2Icon,
-} from 'lucide-react'
-import { StatCard } from '@/components/page'
+import { AlertTriangleIcon, ServerIcon } from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { DownloadStatusBadge, UpdateStatusBadge } from './update-status-badge'
+import { UpdateStatusBadge } from './update-status-badge'
 
 function timestamp(value: number | null): string {
   return value ? new Date(value).toLocaleString() : 'Never'
@@ -21,20 +13,19 @@ function timestamp(value: number | null): string {
 
 export function UpdatesOverview({
   data,
-  isAdmin,
-  checking,
-  onCheck,
   onOpenTab,
 }: {
   data: SoftwareUpdateOverviewDTO
-  isAdmin: boolean
-  checking: boolean
-  onCheck: () => void
   onOpenTab: (tab: 'server' | 'agents' | 'releases' | 'settings') => void
 }) {
   const server = data.serverUpdate
   const discovery = data.discovery
-  const latestServer = server.availableVersion ?? server.installedVersion
+  const artifacts = data.releases.flatMap((r) => r.artifacts)
+  const recent = artifacts
+    .filter((a) => a.status !== 'available')
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, 5)
+  const fleet = data.agents
   return (
     <div className="space-y-3">
       {discovery.demoMode ? (
@@ -74,137 +65,101 @@ export function UpdatesOverview({
         </Alert>
       ) : null}
 
-      <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard
-          label="Installed server"
-          value={<span className="font-mono">{server.installedVersion}</span>}
-          detail={`${server.installationMethod} · ${server.development ? 'development build' : server.verifiedOfficial ? 'verified official release' : 'not marked official'}`}
-          icon={<ServerIcon className="size-4" />}
-        />
-        <StatCard
-          label="Latest compatible server"
-          value={<span className="font-mono">{latestServer}</span>}
-          detail={
-            server.state === 'update_available' ? 'Update available' : 'No server update available'
-          }
-          icon={<DownloadCloudIcon className="size-4" />}
-        />
-        <StatCard
-          label="Agents requiring attention"
-          value={data.agents.updateAvailable + data.agents.manualIntervention}
-          detail={`${data.agents.upToDate} up to date · ${data.agents.offline} offline outdated · ${data.agents.unsupported} unsupported`}
-          icon={<AlertTriangleIcon className="size-4" />}
-        />
-        <StatCard
-          label="Verified artifact cache"
-          value={formatBytes(data.cache.totalBytes)}
-          detail={`${data.cache.readyArtifacts} ready · ${data.cache.failedArtifacts} failed · ${data.cache.pinnedArtifacts} pinned`}
-          icon={<CheckCircle2Icon className="size-4" />}
-        />
-      </div>
-
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm">Update summary</CardTitle>
-        </CardHeader>
-        <CardContent className="grid gap-3 text-xs lg:grid-cols-[1fr_auto] lg:items-center">
-          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-            <div>
-              <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
-                Server update
-              </div>
-              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+      <div className="grid gap-3 md:grid-cols-2 [&>div]:min-w-0">
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <ServerIcon className="size-4" />
+              Rackonte Server
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span>Installed server</span>
+              <strong className="font-mono text-lg">{server.installedVersion}</strong>
+              {server.availableVersion ? (
                 <UpdateStatusBadge state={server.state} />
-                {server.availableVersion ? (
-                  <span className="font-mono text-[11px]">
-                    {server.installedVersion} → {server.availableVersion}
-                  </span>
-                ) : null}
-              </div>
+              ) : (
+                <Badge variant="outline">No release information</Badge>
+              )}
             </div>
-            <div>
-              <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
-                Release channel
-              </div>
-              <div className="mt-1 flex flex-wrap gap-1.5">
-                <Badge variant="outline">server: {discovery.serverChannel}</Badge>
-                <Badge variant="outline">agents: {discovery.agentChannel}</Badge>
-              </div>
-            </div>
-            <div>
-              <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
-                Outdated / incompatible agents
-              </div>
-              <div className="mt-1">
-                {data.agents.outdated} outdated · {data.agents.incompatible} incompatible ·{' '}
-                {data.agents.updateInProgress} updating
-              </div>
-            </div>
-            <div>
-              <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
-                Last successful check
-              </div>
-              <div className="mt-1">{timestamp(discovery.lastSuccessAt)}</div>
-              <div className="text-[10px] text-muted-foreground">
-                Source: {discovery.sourceName} ({discovery.effectiveSource})
-              </div>
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              onClick={onCheck}
-              disabled={!isAdmin || checking || discovery.offline || discovery.demoMode}
-              title={
-                !isAdmin
-                  ? 'Administrator access required'
-                  : discovery.offline
-                    ? 'Remote discovery is disabled in offline mode'
-                    : undefined
-              }
-            >
-              <RefreshCwIcon className={checking ? 'animate-spin' : undefined} />
-              {checking ? 'Checking…' : 'Check for updates'}
-            </Button>
+            <p>
+              Latest compatible server · {server.availableVersion ?? 'Unknown'} ·{' '}
+              {discovery.serverChannel}
+            </p>
+            <p className="text-muted-foreground">
+              {server.installationMethod} · {server.databaseMigration}
+            </p>
             <Button size="sm" variant="outline" onClick={() => onOpenTab('server')}>
               Review server update
             </Button>
-            <Button size="sm" variant="outline" onClick={() => onOpenTab('agents')}>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle>Agent fleet · {fleet.total}</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3 text-xs">
+            <div className="grid grid-cols-3 gap-3">
+              {Object.entries({
+                'Up to date': fleet.upToDate,
+                'Updates available': fleet.updateAvailable,
+                'Offline outdated': fleet.offline,
+                Incompatible: fleet.incompatible,
+                Updating: fleet.updateInProgress,
+                Failed: fleet.updateFailed,
+              }).map(([label, count]) => (
+                <div key={label}>
+                  <strong className="block text-base tabular-nums">{count}</strong>
+                  <span className="text-muted-foreground">{label}</span>
+                </div>
+              ))}
+            </div>
+            <Button variant="outline" size="sm" onClick={() => onOpenTab('agents')}>
               Review agent updates
             </Button>
-            <Button size="sm" variant="outline" onClick={() => onOpenTab('releases')}>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle>Recent artifact activity</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2 text-xs">
+            {recent.length ? (
+              recent.map((a) => (
+                <div key={a.id} className="flex flex-wrap justify-between gap-1 border-b pb-2">
+                  <span>
+                    {a.component} {a.version} · {a.architecture} · {a.status}
+                  </span>
+                  <span className="text-muted-foreground">{timestamp(a.updatedAt)}</span>
+                </div>
+              ))
+            ) : (
+              <p>No downloads recorded yet.</p>
+            )}
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle>Verified release cache · {formatBytes(data.cache.totalBytes)}</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3 text-xs">
+            <p>
+              {data.cache.readyArtifacts} ready ·{' '}
+              {artifacts.filter((a) => a.status === 'downloading').length} downloading ·{' '}
+              {data.cache.failedArtifacts} failed · {data.cache.pinnedArtifacts} pinned
+            </p>
+            <p>Retaining {data.cache.retention} releases per architecture</p>
+            <p className="break-all text-muted-foreground">
+              {discovery.sourceName} · {discovery.effectiveSource}
+              <br />
+              Last successful check · {timestamp(discovery.lastSuccessAt)}
+            </p>
+            <Button variant="outline" size="sm" onClick={() => onOpenTab('releases')}>
               Manage cached releases
             </Button>
-            <Button size="sm" variant="outline" onClick={() => onOpenTab('settings')}>
-              <Settings2Icon /> Configure update source
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
-
-      <div className="grid gap-2 text-[11px] text-muted-foreground sm:grid-cols-3">
-        <div className="rounded-md border px-3 py-2">
-          Automatic server replacement:{' '}
-          <span className="font-medium text-foreground">unsupported</span>
-        </div>
-        <div className="rounded-md border px-3 py-2">
-          Automatic agent installation:{' '}
-          <span className="font-medium text-foreground">disabled by default</span>
-        </div>
-        <div className="rounded-md border px-3 py-2">
-          Cache retention:{' '}
-          <span className="font-medium text-foreground">
-            {data.cache.retention} releases per architecture
-          </span>
-        </div>
-      </div>
-      <div className="flex flex-wrap gap-1.5 text-[10px]">
-        {data.releases
-          .flatMap((release) => release.artifacts)
-          .slice(0, 8)
-          .map((artifact) => (
-            <DownloadStatusBadge key={artifact.id} status={artifact.status} />
-          ))}
+          </CardContent>
+        </Card>
       </div>
     </div>
   )

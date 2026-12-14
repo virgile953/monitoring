@@ -137,7 +137,7 @@ function AppShellLayout() {
   useEffect(() => {
     const title =
       groups.flatMap((g) => g.items).find((item) => item.to === path)?.label ?? pageTitle(path)
-    document.title = title + ' · ' + PRODUCT.name
+    document.title = `${title} · ${PRODUCT.name}`
     return () => {
       document.title = PRODUCT.name
     }

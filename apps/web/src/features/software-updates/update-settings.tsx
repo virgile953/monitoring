@@ -301,7 +301,9 @@ export function UpdateSettings({ isAdmin, demoMode }: { isAdmin: boolean; demoMo
                 Environment override: {name}
               </Badge>
             ))}
-            <Badge variant="outline">Automatic server replacement: unsupported</Badge>
+            <Badge variant="outline">
+              Manual installation · See Server for provider instructions
+            </Badge>
             <Badge variant="outline">Automatic agent installation: disabled by default</Badge>
           </div>
 

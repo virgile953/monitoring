@@ -28,6 +28,8 @@ async function openSoftwareUpdates(page: Page) {
     .getByRole('link', { name: 'Software updates', exact: true })
     .click()
   await expect(page).toHaveURL(/\/settings\/software-updates$/)
+  await expect(page.getByRole('button', { name: 'Check for updates' })).toHaveCount(1)
+  await expect(page).toHaveTitle('Software updates · Rackonte')
   await expect(page.getByRole('heading', { name: 'Software updates' })).toBeVisible()
 }
 
