@@ -1,0 +1,423 @@
+/**
+ * Compare observable HTTP responses between the pre-refactoring application
+ * and the current one, using identical seeded fixtures and a fake session.
+ *
+ * Usage:
+ *   bun run test:api-compat --baseline /path/to/pre-refactor-worktree
+ *
+ * The baseline worktree must have its dependencies installed. The script
+ * deliberately uses each tree's own application composition and database
+ * package so that the comparison exercises the real handlers of both
+ * versions. No network listeners or production data are used.
+ */
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+const baselineDir =
+  process.argv.find((arg) => arg.startsWith('--baseline='))?.slice('--baseline='.length) ??
+  (process.argv.includes('--baseline')
+    ? process.argv[process.argv.indexOf('--baseline') + 1]
+    : process.env.API_COMPAT_BASELINE)
+
+if (!baselineDir) {
+  console.error('Usage: bun run test:api-compat --baseline <pre-refactor worktree>')
+  process.exit(2)
+}
+
+const baselineHelpers = await import(
+  pathToFileURL(path.resolve(baselineDir, 'tests/helpers.ts')).href
+)
+const baselineAppModule = await import(
+  pathToFileURL(path.resolve(baselineDir, 'apps/server/src/app.ts')).href
+)
+
+const currentHelpers = await import(pathToFileURL(path.resolve('tests/helpers.ts')).href)
+const currentAppModule = await import(pathToFileURL(path.resolve('apps/server/src/app.ts')).href)
+
+const MACHINE_ID = 'compat-machine'
+const NOW = Date.now() - 5 * 60_000
+
+interface ContextLike {
+  services: {
+    config: { appUrl: string }
+    logger: unknown
+  }
+  runtime: { sqlite: { exec: (sql: string) => unknown } }
+  close: () => void
+}
+
+function seed(context: ContextLike) {
+  const ts = NOW
+  context.runtime.sqlite.exec(`
+    INSERT INTO machines (
+      id, display_name, hostname, status, category, availability_policy, provider,
+      tags, notes, os, os_version, kernel, architecture, agent_version, protocol_version,
+      boot_id, session_id, first_seen_at, last_seen_at, last_heartbeat_at,
+      last_observation_at, last_status_change_at, uptime_seconds, cpu_pct, cpu_cores,
+      memory_pct, memory_used_bytes, memory_total_bytes, storage_pct, storage_used_bytes,
+      storage_total_bytes, net_rx_bps, net_tx_bps, ip_addresses, tailscale_dns_name,
+      monitoring_enabled, maintenance_until, incidents_muted, unreachable_after_seconds,
+      offline_after_seconds, incident_grace_seconds, agent_update_available,
+      agent_previous_version, simulated, enrollment_method, ssh_host, ssh_port,
+      ssh_username, ssh_credential_ref, ssh_host_key_fingerprint, tailscale_hostname,
+      host_key_status, management_enabled, management_network, passwordless_sudo,
+      ssh_last_checked_at, ssh_last_success_at, management_capabilities, capabilities,
+      created_by, created_at, updated_at
+    ) VALUES (
+      '${MACHINE_ID}', 'Compat machine', 'compat-host', 'online', 'server', 'always-on', 'test',
+      '["lab"]', 'fixture', 'Ubuntu', '24.04', '6.8.0-generic', 'x86_64', '0.9.0', 1,
+      'boot-1', 'session-1', ${ts - 3_600_000}, ${ts}, ${ts},
+      ${ts}, ${ts - 86_400_000}, 3600, 12.5, 4,
+      34.2, 4294967296, 8589934592, 41.5, 42949672960, 107374182400, 1024, 2048,
+      '["10.0.0.10"]', NULL,
+      1, NULL, 0, 20,
+      60, 120, 0,
+      NULL, 0, 'token', '10.0.0.10', 22,
+      'root', 'default', NULL, NULL,
+      'trusted', 0, NULL, NULL,
+      NULL, NULL, NULL, '["telemetry"]',
+      NULL, ${ts - 86_400_000}, ${ts}
+    );
+
+    INSERT INTO telemetry_snapshots (
+      machine_id, session_id, boot_id, sequence, observed_at, received_at,
+      cpu_pct, cpu_user_pct, cpu_system_pct, cpu_iowait_pct, cpu_steal_pct,
+      per_core, load1, load5, load15, memory_total_bytes, memory_used_bytes,
+      memory_available_bytes, memory_cached_bytes, swap_total_bytes, swap_used_bytes,
+      net_rx_bps, net_tx_bps, disk_read_bps, disk_write_bps, storage_pct,
+      storage_used_bytes, storage_total_bytes, temperature_max_c, uptime_seconds,
+      process_count, gpu
+    ) VALUES (
+      '${MACHINE_ID}', 'session-1', 'boot-1', 1, ${ts}, ${ts},
+      12.5, 8.5, 4, 0, 0,
+      '[10,15,12.5,11]', 0.5, 0.6, 0.7, 8589934592, 4294967296,
+      4294967296, 1073741824, 0, 0,
+      1024, 2048, 4096, 8192, 41.5,
+      42949672960, 107374182400, 45, 3600,
+      210, NULL
+    );
+
+    INSERT INTO network_interfaces (
+      machine_id, name, classification, addresses, speed_mbps, link_up, monitored,
+      accounting, last_seen_at
+    ) VALUES ('${MACHINE_ID}', 'eth0', 'public', '["10.0.0.10"]', 1000, 1, 1, 1, ${ts});
+
+    INSERT INTO network_interface_samples (
+      machine_id, snapshot_sequence, observed_at, interface, rx_bytes, tx_bytes,
+      rx_packets, tx_packets, rx_errors, tx_errors, rx_dropped, tx_dropped, rx_bps,
+      tx_bps, classification
+    ) VALUES (
+      '${MACHINE_ID}', 1, ${ts}, 'eth0', 1000000, 2000000, 1000, 2000, 0, 0, 0, 0,
+      1024, 2048, 'public'
+    );
+
+    INSERT INTO filesystem_samples (
+      machine_id, snapshot_sequence, observed_at, mount, fs_type, device, total_bytes,
+      used_bytes, available_bytes, read_only
+    ) VALUES (
+      '${MACHINE_ID}', 1, ${ts}, '/', 'ext4', '/dev/sda1', 107374182400, 42949672960,
+      64424509440, 0
+    );
+
+    UPDATE speedtest_servers SET created_at = ${ts}, updated_at = ${ts};
+  `)
+}
+
+function fakeAuth(role: string | null) {
+  const session =
+    role === null
+      ? null
+      : {
+          user: {
+            id: `compat-${role}`,
+            email: `${role}@example.test`,
+            name: role,
+            role,
+          },
+          session: {
+            id: `session-${role}`,
+            createdAt: new Date(NOW),
+            updatedAt: new Date(NOW),
+            expiresAt: new Date(NOW + 86_400_000),
+          },
+        }
+  return {
+    api: {
+      getSession: async () => session,
+      signOut: async () => new Response(null, { status: 200 }),
+    },
+    handler: async () => Response.json({ ok: true }),
+  }
+}
+
+const TIMESTAMP_KEYS = new Set([
+  'time',
+  'serverTime',
+  'generatedAt',
+  'currentTime',
+  'asOf',
+  'ageSeconds',
+  'nextRunAt',
+  'nextCheckAt',
+  'nextScheduledAt',
+  'scannedAt',
+  'checkedAt',
+  'probedAt',
+  'startedAt',
+  'finishedAt',
+  'lastUsedAt',
+])
+
+function normalize(value: unknown, key = ''): unknown {
+  if (TIMESTAMP_KEYS.has(key)) return '<variable>'
+  if (Array.isArray(value)) return value.map((item) => normalize(item))
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {}
+    for (const [childKey, child] of Object.entries(value)) {
+      out[childKey] = normalize(child, childKey)
+    }
+    return out
+  }
+  return value
+}
+
+interface Case {
+  name: string
+  method: string
+  path: string
+  role: 'anonymous' | 'viewer' | 'admin'
+  body?: unknown
+  headers?: Record<string, string>
+}
+
+const cases: Case[] = [
+  { name: 'health', method: 'GET', path: '/api/v1/health', role: 'anonymous' },
+  { name: 'auth me', method: 'GET', path: '/api/v1/auth/me', role: 'admin' },
+  { name: 'machines list', method: 'GET', path: '/api/v1/machines', role: 'admin' },
+  {
+    name: 'machine detail',
+    method: 'GET',
+    path: `/api/v1/machines/${MACHINE_ID}`,
+    role: 'admin',
+  },
+  {
+    name: 'machine latest',
+    method: 'GET',
+    path: `/api/v1/machines/${MACHINE_ID}/latest`,
+    role: 'admin',
+  },
+  {
+    name: 'machine history',
+    method: 'GET',
+    path: `/api/v1/machines/${MACHINE_ID}/history?range=1h`,
+    role: 'admin',
+  },
+  {
+    name: 'machine interfaces',
+    method: 'GET',
+    path: `/api/v1/machines/${MACHINE_ID}/interfaces`,
+    role: 'admin',
+  },
+  {
+    name: 'machine network usage',
+    method: 'GET',
+    path: `/api/v1/machines/${MACHINE_ID}/network-usage?range=24h`,
+    role: 'admin',
+  },
+  {
+    name: 'machine processes',
+    method: 'GET',
+    path: `/api/v1/machines/${MACHINE_ID}/processes`,
+    role: 'admin',
+  },
+  {
+    name: 'machine credentials',
+    method: 'GET',
+    path: `/api/v1/machines/${MACHINE_ID}/credentials`,
+    role: 'admin',
+  },
+  { name: 'overview', method: 'GET', path: '/api/v1/overview', role: 'admin' },
+  { name: 'incidents', method: 'GET', path: '/api/v1/incidents', role: 'admin' },
+  { name: 'alert rules', method: 'GET', path: '/api/v1/alert-rules', role: 'admin' },
+  { name: 'settings', method: 'GET', path: '/api/v1/settings', role: 'admin' },
+  { name: 'speedtest servers', method: 'GET', path: '/api/v1/speedtest/servers', role: 'admin' },
+  { name: 'monitors', method: 'GET', path: '/api/v1/monitors', role: 'admin' },
+  { name: 'notifications', method: 'GET', path: '/api/v1/notifications', role: 'admin' },
+  { name: 'latency targets', method: 'GET', path: '/api/v1/latency/targets', role: 'admin' },
+  { name: 'operations', method: 'GET', path: '/api/v1/operations', role: 'admin' },
+  {
+    name: 'provisioning options',
+    method: 'GET',
+    path: '/api/v1/provisioning/options',
+    role: 'admin',
+  },
+  { name: 'agent releases', method: 'GET', path: '/api/v1/agent-releases', role: 'admin' },
+  { name: 'enrollment tokens', method: 'GET', path: '/api/v1/enrollment-tokens', role: 'admin' },
+  { name: 'backups', method: 'GET', path: '/api/v1/backups', role: 'admin' },
+  { name: 'events', method: 'GET', path: '/api/v1/events', role: 'admin' },
+  { name: 'containers', method: 'GET', path: '/api/v1/containers', role: 'admin' },
+  { name: 'services', method: 'GET', path: '/api/v1/services', role: 'admin' },
+  { name: 'network', method: 'GET', path: '/api/v1/network', role: 'admin' },
+  { name: 'quotas', method: 'GET', path: '/api/v1/quotas', role: 'admin' },
+  { name: 'rollouts', method: 'GET', path: '/api/v1/rollouts', role: 'admin' },
+  { name: 'audit', method: 'GET', path: '/api/v1/audit', role: 'admin' },
+  { name: 'storage', method: 'GET', path: '/api/v1/system/storage', role: 'admin' },
+  {
+    name: 'missing machine',
+    method: 'GET',
+    path: '/api/v1/machines/does-not-exist',
+    role: 'admin',
+  },
+  {
+    name: 'invalid history range',
+    method: 'GET',
+    path: `/api/v1/machines/${MACHINE_ID}/history?range=bogus`,
+    role: 'admin',
+  },
+  { name: 'anonymous machines', method: 'GET', path: '/api/v1/machines', role: 'anonymous' },
+  {
+    name: 'viewer cannot create monitor',
+    method: 'POST',
+    path: '/api/v1/monitors',
+    role: 'viewer',
+    body: {},
+  },
+  {
+    name: 'validation failure',
+    method: 'PATCH',
+    path: '/api/v1/settings/general',
+    role: 'admin',
+    body: { displayName: 42 },
+  },
+]
+
+function makeApp(
+  module: { createApp: (input: unknown) => { request: Function } },
+  context: ContextLike,
+  role: string | null,
+) {
+  return module.createApp({
+    config: context.services.config,
+    services: context.services,
+    auth: fakeAuth(role),
+    logger: context.services.logger,
+  })
+}
+
+function firstDifference(a: unknown, b: unknown, at = '$'): string | null {
+  if (typeof a !== typeof b) return `${at}: type ${typeof a} != ${typeof b}`
+  if (a === null || b === null || typeof a !== 'object') {
+    return Object.is(a, b) ? null : `${at}: ${JSON.stringify(a)} != ${JSON.stringify(b)}`
+  }
+  if (Array.isArray(a) !== Array.isArray(b)) return `${at}: array mismatch`
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) return `${at}: length ${a.length} != ${b.length}`
+    for (let index = 0; index < a.length; index++) {
+      const diff = firstDifference(a[index], b[index], `${at}[${index}]`)
+      if (diff) return diff
+    }
+    return null
+  }
+  const aRecord = a as Record<string, unknown>
+  const bRecord = b as Record<string, unknown>
+  const keys = new Set([...Object.keys(aRecord), ...Object.keys(bRecord)])
+  for (const key of keys) {
+    if (!(key in aRecord)) return `${at}.${key}: missing on baseline`
+    if (!(key in bRecord)) return `${at}.${key}: missing on current`
+    const diff = firstDifference(aRecord[key], bRecord[key], `${at}.${key}`)
+    if (diff) return diff
+  }
+  return null
+}
+
+async function runCase(app: { request: Function }, testCase: Case, appUrl: string) {
+  const role = testCase.role === 'anonymous' ? null : testCase.role
+  const headers = new Headers({ origin: appUrl, ...testCase.headers })
+  if (testCase.body !== undefined) headers.set('content-type', 'application/json')
+  if (role) headers.set('x-compat-role', role)
+  const response = await app.request(
+    testCase.path,
+    {
+      method: testCase.method,
+      headers,
+      body: testCase.body === undefined ? undefined : JSON.stringify(testCase.body),
+    },
+    { remoteAddress: '10.0.0.1' },
+  )
+  const text = await response.text()
+  let body: unknown = text
+  try {
+    body = text ? JSON.parse(text) : null
+  } catch {
+    // keep text
+  }
+  return {
+    status: response.status,
+    contentType: response.headers.get('content-type')?.split(';')[0] ?? null,
+    body: normalize(body),
+  }
+}
+
+const baselineContext = baselineHelpers.createTestContext() as ContextLike
+const currentContext = currentHelpers.createTestContext() as ContextLike
+const cleanup = () => {
+  baselineContext.close()
+  currentContext.close()
+}
+
+try {
+  seed(baselineContext)
+  seed(currentContext)
+
+  const results: Array<{ name: string; ok: boolean; message?: string }> = []
+  for (const testCase of cases) {
+    const baselineApp = makeApp(baselineAppModule, baselineContext, testCase.role)
+    const currentApp = makeApp(currentAppModule, currentContext, testCase.role)
+    const [baseline, current] = await Promise.all([
+      runCase(baselineApp, testCase, baselineContext.services.config.appUrl),
+      runCase(currentApp, testCase, currentContext.services.config.appUrl),
+    ])
+    const diff = firstDifference(baseline, current)
+    results.push({
+      name: testCase.name,
+      ok: diff === null,
+      message: diff ?? undefined,
+    })
+  }
+
+  // The only deliberate addition in Phase 6.5A: expose the application mode so
+  // clients can adapt without probing a mutating endpoint.
+  const currentApp = makeApp(currentAppModule, currentContext, 'admin')
+  const modeResponse = await currentApp.request(
+    '/api/v1/system/mode',
+    {
+      headers: { 'x-compat-role': 'admin', origin: currentContext.services.config.appUrl },
+    },
+    { remoteAddress: '10.0.0.1' },
+  )
+  const modeBody = (await modeResponse.json()) as Record<string, unknown>
+  const modeOk =
+    modeResponse.status === 200 &&
+    modeBody.demoMode === false &&
+    modeBody.simulatorEnabled === false &&
+    typeof modeBody.speedtestEnabled === 'boolean' &&
+    typeof modeBody.provisioningEnabled === 'boolean'
+  results.push({
+    name: 'system mode (new endpoint)',
+    ok: modeOk,
+    message: modeOk
+      ? undefined
+      : `unexpected response ${modeResponse.status} ${JSON.stringify(modeBody)}`,
+  })
+
+  const failed = results.filter((result) => !result.ok)
+  for (const result of results) {
+    console.log(
+      `${result.ok ? 'ok  ' : 'FAIL'} ${result.name}${result.message ? ` - ${result.message}` : ''}`,
+    )
+  }
+  console.log(`\n${results.length - failed.length}/${results.length} compatibility cases matched`)
+  if (failed.length > 0) process.exitCode = 1
+} finally {
+  cleanup()
+}

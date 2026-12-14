@@ -27,6 +27,7 @@
     "test": "bun run scripts/test.ts",
     "test:e2e": "playwright test",
     "test:protocol": "bun run scripts/protocol-test.ts",
+    "test:api-compat": "bun run scripts/api-compat.ts",
     "test:go": "go -C apps/agent test ./...",
     "test:go:race": "go -C apps/agent test -race ./...",
     "go:vet": "go -C apps/agent vet ./...",
