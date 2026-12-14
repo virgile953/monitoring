@@ -51,6 +51,7 @@ export function BulkConfigurationCard({
               <option value="assign-profile">Assign profile</option>
               <option value="remove-profile">Remove profile</option>
               <option value="reset-overrides">Reset machine overrides</option>
+              <option value="enable-docker">Enable Docker collection</option>
               <option value="retry">Retry delivery</option>
             </select>
           </div>

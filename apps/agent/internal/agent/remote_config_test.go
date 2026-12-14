@@ -417,7 +417,7 @@ func TestRemoteConfigLocalRestrictionsAndBlockedLocal(t *testing.T) {
 		t.Fatalf("limited effective intervals = %+v", ack.EffectiveConfig)
 	}
 	enabled := ack.EffectiveConfig.EnabledCollectors
-	if len(enabled) != 2 || enabled[0] != protocol.CollectorCPU || enabled[1] != protocol.CollectorMemory {
+	if len(enabled) != 3 || enabled[0] != protocol.CollectorCPU || enabled[1] != protocol.CollectorMemory || enabled[2] != protocol.CollectorDocker {
 		t.Fatalf("limited effective collectors = %v", enabled)
 	}
 	codes := map[string]bool{}
@@ -425,13 +425,13 @@ func TestRemoteConfigLocalRestrictionsAndBlockedLocal(t *testing.T) {
 		codes[limitation.Code+"|"+limitation.Collector+"|"+limitation.Field] = true
 	}
 	if !codes["collector_blocked_by_local_restriction|network|"] ||
-		!codes["collector_blocked_by_local_restriction|docker|"] ||
+		codes["collector_blocked_by_local_restriction|docker|"] ||
 		!codes["interval_raised_to_local_minimum||intervals.cpu"] ||
 		!codes["interval_raised_to_local_minimum||intervals.heartbeat"] {
 		t.Fatalf("limitations = %+v", ack.Limitations)
 	}
 	got := runtime.Config()
-	if got.DockerEnabled || got.Intervals["cpu"] != 15000 || len(got.EnabledCollectors) != 2 {
+	if !got.DockerEnabled || got.Intervals["cpu"] != 15000 || len(got.EnabledCollectors) != 3 {
 		t.Fatalf("limited effective runtime = %+v", got)
 	}
 
@@ -662,21 +662,50 @@ func TestRemoteConfigLocalCollectorRestrictions(t *testing.T) {
 	if ack.Status != "limited" || ack.ReasonCode != "local_restriction" {
 		t.Fatalf("restricted ack = %+v", ack)
 	}
-	if ack.EffectiveConfig == nil || !sameStrings(ack.EffectiveConfig.EnabledCollectors, []string{protocol.CollectorCPU, protocol.CollectorMemory}) {
+	if ack.EffectiveConfig == nil || !sameStrings(ack.EffectiveConfig.EnabledCollectors, []string{protocol.CollectorCPU, protocol.CollectorMemory, protocol.CollectorDocker, protocol.CollectorUpdates}) {
 		t.Fatalf("effective collectors = %+v", ack.EffectiveConfig)
 	}
 	if ack.EffectiveConfig.Intervals["cpu"] != 20000 {
 		t.Fatalf("local minimum interval not enforced: %+v", ack.EffectiveConfig.Intervals)
 	}
-	if len(ack.Limitations) != 3 {
+	if len(ack.Limitations) != 1 || ack.Limitations[0].Code != "interval_raised_to_local_minimum" {
 		t.Fatalf("limitations = %+v", ack.Limitations)
 	}
 	effective := runtime.Config()
-	if effective.DockerEnabled || effective.UpdatesEnabled {
-		t.Fatalf("local Docker/Updates disablement lost: docker=%v updates=%v", effective.DockerEnabled, effective.UpdatesEnabled)
+	if !effective.DockerEnabled || !effective.UpdatesEnabled {
+		t.Fatalf("centralized Docker/Updates desired not applied: docker=%v updates=%v", effective.DockerEnabled, effective.UpdatesEnabled)
 	}
-	if !sameStrings(effective.EnabledCollectors, []string{protocol.CollectorCPU, protocol.CollectorMemory}) {
+	if !sameStrings(effective.EnabledCollectors, []string{protocol.CollectorCPU, protocol.CollectorMemory, protocol.CollectorDocker, protocol.CollectorUpdates}) {
 		t.Fatalf("runtime collectors = %v", effective.EnabledCollectors)
+	}
+
+	allowlisted := []string{protocol.CollectorCPU, protocol.CollectorMemory}
+	allowlistedLocal := remoteTestLocalConfig(t, t.TempDir())
+	allowlistedLocal.DockerEnabled = false
+	allowlistedLocal.UpdatesEnabled = false
+	allowlistedLocal.LocalRestrictions = &config.LocalRestrictions{AllowedCollectors: &allowlisted}
+	allowlistedRuntime, allowlistedSession := newRemoteTestRuntime(t, allowlistedLocal)
+	allowlistedRuntime.applyMonitoringSnapshot(*remote)
+	allowlistedAck := readRemoteConfigAck(t, allowlistedSession)
+	if allowlistedAck.Status != "limited" || allowlistedAck.EffectiveConfig == nil ||
+		!sameStrings(allowlistedAck.EffectiveConfig.EnabledCollectors, []string{protocol.CollectorCPU, protocol.CollectorMemory}) {
+		t.Fatalf("explicit allowlist ack = %+v", allowlistedAck)
+	}
+	allowlistedEffective := allowlistedRuntime.Config()
+	if allowlistedEffective.DockerEnabled || allowlistedEffective.UpdatesEnabled {
+		t.Fatalf("explicit allowlist did not block Docker/Updates: %+v", allowlistedEffective)
+	}
+
+	// Returning to local ownership restores the original local Docker/Updates baseline.
+	localReturn := localTestSnapshot(7, "generation-local-restore")
+	runtime.applyMonitoringSnapshot(*localReturn)
+	localAck := readRemoteConfigAck(t, session)
+	if localAck.Status != "applied" || localAck.ReasonCode != "applied" || localAck.EffectiveConfig != nil {
+		t.Fatalf("local restore ack = %+v", localAck)
+	}
+	restored := runtime.Config()
+	if restored.DockerEnabled || restored.UpdatesEnabled || !sameStrings(restored.EnabledCollectors, []string{protocol.CollectorCPU, protocol.CollectorMemory}) {
+		t.Fatalf("local restoration lost Docker/Updates baseline: %+v", restored)
 	}
 
 	// An explicit empty local allowlist blocks every collector, including the

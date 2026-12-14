@@ -252,10 +252,12 @@ export interface BulkConfigurationAction {
     | 'reset-overrides'
     | 'set-mode'
     | 'retry'
+    | 'enable-collector'
   profileId?: string | null
   overrides?: MonitoringConfigPatch
   resetOverrides?: string[]
   mode?: AgentConfigurationMode
+  collector?: string
   reason?: string
 }
 

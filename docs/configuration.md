@@ -26,7 +26,7 @@ Values marked **sensitive** must never be committed, logged or copied into an im
 | `ALLOW_INSECURE_HTTP`  | bool   | `false`                 | Allows an `http://` `APP_URL` in production. Evaluation installs only. |
 | `LOG_LEVEL`            | enum   | `info`                  | `debug`, `info`, `warn` or `error`.                                    |
 | `METRICS_ENABLED`      | bool   | `false`                 | Reserved; no metrics endpoint is exposed by the current server.        |
-| `AGENT_LATEST_VERSION` | string | `0.6.2`                 | Version label used when a machine does not report one.                 |
+| `AGENT_LATEST_VERSION` | string | `0.6.3`                 | Version label used when a machine does not report one.                 |
 
 ## HTTP listeners
 
@@ -150,6 +150,13 @@ authoritative:
   }
 }
 ```
+
+In local ownership, top-level `dockerEnabled` and `updatesEnabled` configure the local baseline
+(provisioning templates write `dockerEnabled: false`). In centralized managed mode, the resolved
+`enabledCollectors` list controls Docker/update collection; explicit
+`localRestrictions.allowedCollectors` remains the local opt-out and produces a
+`collector_blocked_by_local_restriction` limitation. When returning to local ownership the
+saved local values are restored unchanged.
 
 Accepted centralized overlays are cached separately in `<dataDir>/monitoring-config-cache.json`.
 When `localRestrictions.disableRemoteManagement` is true, managed snapshots and cached overlays are

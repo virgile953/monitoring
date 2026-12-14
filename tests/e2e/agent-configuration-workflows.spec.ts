@@ -68,7 +68,7 @@ async function getMachineConfiguration(page: Page, machineName: string) {
     desiredRevision: number
     deliveryStatus: string
     overrides: { intervals?: Record<string, number>; monitoredServices?: string[] }
-    resolvedConfig: { intervals: Record<string, number> }
+    resolvedConfig: { intervals: Record<string, number>; enabledCollectors: string[] }
     origins: Record<string, string>
   }
 }
@@ -313,4 +313,28 @@ test('rejected config retries honestly and offline config stays pending', async 
   expect(offline.deliveryStatus).toBe('pending-reconnect')
   expect(offline.overrides.intervals?.cpu).toBe(18000)
   expect(offline.desiredRevision).toBeGreaterThanOrEqual(2)
+})
+
+test('enable Docker collection from machine configuration and bulk overview', async ({ page }) => {
+  await openMachineConfiguration(page, 'SIM-OCI-Free')
+  const initial = await getMachineConfiguration(page, 'SIM-OCI-Free')
+  expect(initial.resolvedConfig.enabledCollectors).not.toContain('docker')
+  await page.getByRole('button', { name: 'Enable Docker collection…' }).click()
+  await confirmPreviewAndWaitForSave(page)
+  const quick = await getMachineConfiguration(page, 'SIM-OCI-Free')
+  expect(quick.resolvedConfig.enabledCollectors).toContain('docker')
+
+  await openAgentConfiguration(page)
+  await page.getByRole('checkbox', { name: 'Select SIM-OVH-Production' }).check()
+  const bulk = page.getByTestId('bulk-configuration-card')
+  await bulk.locator('#bulk-action').selectOption('enable-docker')
+  await bulk.getByRole('button', { name: 'Preview (1 selected)' }).click()
+  const preview = page.getByTestId('bulk-preview')
+  await expect(preview).toBeVisible()
+  await expect(preview).toContainText('SIM-OVH-Production')
+  await expect(preview).toContainText('changed')
+  await bulk.getByRole('button', { name: 'Confirm and apply' }).click()
+  await expect(page.getByTestId('bulk-applied')).toContainText('1 changed')
+  const bulkEnabled = await getMachineConfiguration(page, 'SIM-OVH-Production')
+  expect(bulkEnabled.resolvedConfig.enabledCollectors).toContain('docker')
 })

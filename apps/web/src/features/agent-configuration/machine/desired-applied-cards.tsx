@@ -1,16 +1,43 @@
-import type { AgentConfigurationCatalogDTO, MachineConfigurationDTO } from '@monitoring/protocol'
+import type {
+  AgentConfigurationCatalogDTO,
+  ConfigLimitation,
+  MachineConfigurationDTO,
+} from '@monitoring/protocol'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { formatDurationMs, StatusBadge } from '../shared'
 import { ConfigChangeList } from './configuration-change-list'
 
+function limitationDescription(item: ConfigLimitation): string {
+  if (item.code === 'collector_blocked_by_local_restriction') {
+    return `${item.collector ?? 'This collector'} is blocked by this machine's local agent allowlist (localRestrictions.allowedCollectors). Centralized configuration cannot override that local restriction.`
+  }
+  if (item.code === 'interval_raised_to_local_minimum') {
+    return `${item.field ?? 'This interval'} was raised to the minimum enforced by this machine's local agent restrictions.`
+  }
+  return item.code
+}
+
 export function DesiredAppliedCards({
   data,
   catalog,
+  isAdmin = false,
+  previewPending = false,
+  controlsDisabled = false,
+  onEnableDocker,
 }: {
   data: MachineConfigurationDTO
   catalog?: AgentConfigurationCatalogDTO
+  isAdmin?: boolean
+  previewPending?: boolean
+  controlsDisabled?: boolean
+  onEnableDocker?: () => void
 }) {
+  const dockerDesired = data.resolvedConfig.enabledCollectors.includes('docker')
+  const dockerBlocked = data.appliedLimitations.some(
+    (item) => item.code === 'collector_blocked_by_local_restriction' && item.collector === 'docker',
+  )
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       <Card>
@@ -64,6 +91,32 @@ export function DesiredAppliedCards({
                 {data.availability.effectiveOfflineAfterSeconds}s with{' '}
                 {formatDurationMs(data.availability.heartbeatIntervalMs)} heartbeat.
               </div>
+              {!dockerDesired && (
+                <div className="space-y-2 rounded border border-muted-foreground/20 p-2 text-xs">
+                  <div className="text-muted-foreground">
+                    Docker collection is not enabled in this machine&apos;s desired configuration.
+                  </div>
+                  {isAdmin && onEnableDocker && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={previewPending || controlsDisabled}
+                      onClick={onEnableDocker}
+                    >
+                      Enable Docker collection…
+                    </Button>
+                  )}
+                </div>
+              )}
+              {dockerDesired && dockerBlocked && (
+                <div className="rounded border border-amber-500/40 bg-amber-500/10 p-2 text-xs">
+                  Docker is requested by the desired configuration but is blocked by this
+                  machine&apos;s local agent allowlist. Add <code>docker</code> to{' '}
+                  <code>localRestrictions.allowedCollectors</code> in the agent&apos;s local{' '}
+                  <code>agent.json</code> and restart <code>monitoring-agent</code>; centralized
+                  settings cannot override a local allowlist.
+                </div>
+              )}
             </>
           ) : (
             <p className="text-xs text-muted-foreground">
@@ -97,9 +150,12 @@ export function DesiredAppliedCards({
               <ul className="mt-1 list-disc pl-4">
                 {data.appliedLimitations.map((item, index) => (
                   <li key={`${item.code}-${item.collector ?? item.field ?? index}`}>
-                    <code>{item.code}</code>
-                    {item.collector ? ` · ${item.collector}` : ''}
-                    {item.field ? ` · ${item.field}` : ''}
+                    <div>{limitationDescription(item)}</div>
+                    <div className="mt-0.5 text-[10px] text-muted-foreground">
+                      <code>{item.code}</code>
+                      {item.collector ? ` · ${item.collector}` : ''}
+                      {item.field ? ` · ${item.field}` : ''}
+                    </div>
                   </li>
                 ))}
               </ul>

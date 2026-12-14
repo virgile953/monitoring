@@ -7,7 +7,7 @@ enabled or presented as complete.
 
 - **The TypeScript agent is retired.** Historical Bun releases remain in the signed manifest so
   existing installations stay verifiable, but the source is no longer maintained. The Go agent in
-  `apps/agent` (`0.6.2`) is the only supported runtime; see
+  `apps/agent` (`0.6.3`) is the only supported runtime; see
   [`agent-migration.md`](agent-migration.md).
 - **Docker monitoring is optional and not provisioned by default.** The agent can read the Docker
   API over a Unix socket, but a read-only socket mount is not truly read-only. The shipped systemd
@@ -62,7 +62,7 @@ enabled or presented as complete.
   candidate. Multiple registry servers, port fallback and server fallback are documented in
   [`speedtest.md`](speedtest.md).
 - **The process view is deliberately bounded and Linux-specific.** It requires agent 0.3.0 or newer
-  (the current Go agent is `0.6.2`), shows up to 160 live processes, and persists at most 48
+  (the current Go agent is `0.6.3`), shows up to 160 live processes, and persists at most 48
   processes per machine per minute for the raw-retention window. It is an operational top view, not a complete process audit or per-thread
   breakdown. Processes owned by other users may expose only their `/proc` comm name when the agent
   cannot read the executable link. CPU is top-style (100% = one logical core) and CPU-lazy is a

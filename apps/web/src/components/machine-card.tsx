@@ -17,36 +17,19 @@ import { Card, CardContent } from '@/components/ui/card'
 import { useChartPreferences } from '@/hooks/use-chart-preferences'
 import { useLiveTelemetry } from '@/hooks/use-live'
 import { cardSmoothingEnabled } from '@/lib/chart-preferences'
+import { mergeSparklinePoints } from '@/lib/sparkline'
 import { cn } from '@/lib/utils'
 
 export function MachineCard({ machine }: { machine: MachineSummary }) {
-  const live = useLiveTelemetry(machine.id, 40)
+  const live = useLiveTelemetry(machine.id, 180)
   const chartPreferences = useChartPreferences()
   const smoothingEnabled = cardSmoothingEnabled(chartPreferences)
-  // Start from persisted samples so a reload shows history immediately, then overlay live points.
-  const points = useMemo(() => {
-    const byTime = new Map<
-      number,
-      {
-        t: number
-        cpu: number | null
-        memory: number | null
-        netRx: number | null
-        netTx: number | null
-      }
-    >()
-    for (const point of machine.sparkline ?? []) byTime.set(point.t, point)
-    for (const point of live) {
-      byTime.set(point.t, {
-        t: point.t,
-        cpu: point.cpu,
-        memory: point.memory,
-        netRx: point.netRx,
-        netTx: point.netTx,
-      })
-    }
-    return [...byTime.values()].sort((a, b) => a.t - b.t).slice(-60)
-  }, [machine.sparkline, live])
+  // Start from persisted samples so a reload shows history immediately, then overlay live points
+  // for the full recent window instead of truncating by point count.
+  const points = useMemo(
+    () => mergeSparklinePoints(machine.sparkline, live),
+    [machine.sparkline, live],
+  )
   const cpuData = points.map((point) => ({ t: point.t, value: point.cpu }))
   const netData = points.map((point) => ({
     t: point.t,

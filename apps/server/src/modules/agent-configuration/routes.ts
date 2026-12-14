@@ -135,11 +135,13 @@ const bulkActionSchema = z
       'reset-overrides',
       'set-mode',
       'retry',
+      'enable-collector',
     ]),
     profileId: z.string().max(128).nullable().optional(),
     overrides: patchSchema.optional(),
     resetOverrides: resetFieldsSchema.optional(),
     mode: z.enum(['local', 'managed']).optional(),
+    collector: z.string().min(1).max(64).optional(),
     reason: reasonSchema,
   })
   .strict()

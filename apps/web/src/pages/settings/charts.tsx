@@ -73,10 +73,11 @@ function ChartSmoothingSettings() {
               <div>
                 <CardTitle>Where curves apply</CardTitle>
                 <CardDescription>
-                  Machine-card sparklines use a fixed recent window. Machine-detail charts follow
-                  the selected time range below. The speedtest graph uses phase-relative elapsed
-                  time, so it has its own switch and ignores machine time ranges. Curves are
-                  rendering only.
+                  Machine-card sparklines show a fixed five-minute window ending at the latest
+                  sample, independent of collector poll frequency. Machine-detail charts follow the
+                  selected time range below. The speedtest graph uses phase-relative elapsed time,
+                  so it has its own switch and ignores machine time ranges. Curves are rendering
+                  only.
                 </CardDescription>
               </div>
               <Badge variant="outline">Saved in this browser</Badge>

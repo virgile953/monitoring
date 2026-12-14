@@ -583,6 +583,103 @@ describe('agent configuration inheritance, profiles and bulk', () => {
       context.close()
     }
   })
+
+  test('bulk enable-collector adds docker only where desired and handles unsupported targets', async () => {
+    const context = createTestContext()
+    try {
+      const missingDocker = await supportingMachine(context, 'missing-docker')
+      const alreadyDocker = await supportingMachine(context, 'already-docker')
+      const localCapable = await supportingMachine(context, 'local-capable')
+      const legacy = enrollMachine(context).machineId
+      const service = context.services.agentConfiguration
+
+      await makeMachineManaged(context, missingDocker)
+      await makeMachineManaged(context, alreadyDocker)
+      // Make the first machine explicitly disable docker in desired overrides.
+      const withoutDockerConfig = service.getMachineConfiguration(missingDocker)
+      const removePreview = service.previewMachine(missingDocker, {
+        overrides: { enabledCollectors: ['cpu', 'memory'] },
+        expectedVersion: withoutDockerConfig.version,
+      })
+      service.updateMachineConfiguration(
+        missingDocker,
+        {
+          overrides: { enabledCollectors: ['cpu', 'memory'] },
+          expectedVersion: withoutDockerConfig.version,
+          previewFingerprint: removePreview.fingerprint,
+        },
+        actor(),
+      )
+      // The second managed machine already has docker in its desired configuration.
+      const secondConfig = service.getMachineConfiguration(alreadyDocker)
+      const withDockerPreview = service.previewMachine(alreadyDocker, {
+        overrides: { enabledCollectors: ['cpu', 'memory', 'docker'] },
+        expectedVersion: secondConfig.version,
+      })
+      service.updateMachineConfiguration(
+        alreadyDocker,
+        {
+          overrides: { enabledCollectors: ['cpu', 'memory', 'docker'] },
+          expectedVersion: secondConfig.version,
+          previewFingerprint: withDockerPreview.fingerprint,
+        },
+        actor(),
+      )
+      expect(
+        service.getMachineConfiguration(alreadyDocker).resolvedConfig.enabledCollectors,
+      ).toContain('docker')
+
+      const action = { type: 'enable-collector' as const, collector: 'docker' }
+      const preview = service.previewBulk({
+        machineIds: [missingDocker, alreadyDocker, localCapable, legacy, 'missing-machine'],
+        action,
+      })
+      const byId = new Map(preview.results.map((item) => [item.machineId, item]))
+      expect(byId.get(missingDocker)?.status).toBe('changed')
+      expect(byId.get(missingDocker)?.preview.proposedConfig?.enabledCollectors).toContain('docker')
+      expect(byId.get(alreadyDocker)?.status).toBe('unchanged')
+      expect(byId.get(localCapable)?.status).toBe('error')
+      expect(byId.get(localCapable)?.code).toBe('ownership_transition_required')
+      expect(byId.get(legacy)?.status).toBe('error')
+      expect(byId.get(legacy)?.code).toBe('unsupported_agent')
+      expect(byId.get('missing-machine')?.code).toBe('machine_not_found')
+      expect(preview.summary.changed).toBe(1)
+
+      const revisionBefore = service.getMachineConfiguration(missingDocker).desiredRevision
+      const applied = service.applyBulk(
+        {
+          machineIds: [missingDocker, alreadyDocker, localCapable, legacy, 'missing-machine'],
+          action,
+          previewFingerprint: preview.fingerprint,
+        },
+        actor(),
+      )
+      expect(applied.summary.changed).toBe(1)
+      const after = service.getMachineConfiguration(missingDocker)
+      expect(after.resolvedConfig.enabledCollectors).toContain('docker')
+      expect(after.desiredRevision).toBe(revisionBefore + 1)
+
+      // Repeat is idempotent and leaves revision unchanged.
+      const repeat = service.previewBulk({ machineIds: [missingDocker], action })
+      expect(repeat.results[0]?.status).toBe('unchanged')
+      service.applyBulk(
+        { machineIds: [missingDocker], action, previewFingerprint: repeat.fingerprint },
+        actor(),
+      )
+      expect(service.getMachineConfiguration(missingDocker).desiredRevision).toBe(
+        revisionBefore + 1,
+      )
+
+      expect(() =>
+        service.previewBulk({
+          machineIds: [missingDocker],
+          action: { type: 'enable-collector', collector: 'not-a-collector' },
+        }),
+      ).toThrow(AgentConfigurationError)
+    } finally {
+      context.close()
+    }
+  })
 })
 
 describe('agent configuration delivery determinism', () => {

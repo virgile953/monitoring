@@ -50,9 +50,11 @@ operator.
 
 - Agents accept `enabledCollectors` to restrict which collectors run (an explicitly empty list
   disables all collectors) and per-collector intervals.
-- Docker collection can be disabled (`dockerEnabled: false`, the provisioning default); update
-  checking can be disabled (`updatesEnabled: false`). Docker monitoring may require access to a
-  narrowly scoped socket proxy, never the host Docker socket.
+- In local ownership, Docker collection can be disabled (`dockerEnabled: false`, written by
+  provisioning as the local-mode baseline); update checking can be disabled (`updatesEnabled: false`).
+  In centralized mode, desired `enabledCollectors` enables or disables them unless the local
+  `agent.json` sets an explicit `localRestrictions.allowedCollectors` opt-out. Docker monitoring may
+  require access to a narrowly scoped socket proxy, never the host Docker socket.
 - Network accounting interfaces, monitored services and speedtest/latency features are opt-in or
   configured by the operator. Speedtests are only run on explicit user request and can be disabled
   with `SPEEDTEST_ENABLED=false`; latency measurements use configured targets (`LATENCY_ENABLED=false`

@@ -21,6 +21,9 @@ import { and, asc, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm'
 import type { IncidentService } from './incidents.ts'
 import type { MachineService } from './machines.ts'
 
+const SPARKLINE_WINDOW_MS = 5 * 60_000
+const SPARKLINE_MAX_POINTS = 600
+
 export class AnalyticsService {
   constructor(
     private readonly db: AppDatabase,
@@ -29,12 +32,27 @@ export class AnalyticsService {
   ) {}
 
   /**
-   * Latest persisted samples per machine. These make card sparklines useful immediately after a
-   * page load, without waiting for the live WebSocket buffer to fill.
+   * Latest persisted samples per machine over the card sparkline window. The window is based on
+   * time rather than a fixed point count so faster collection intervals still fill the 5-minute
+   * chart instead of compressing into a short segment.
    */
-  recentSparklines(machineIds: string[], limit = 60): Map<string, MachineSparklinePoint[]> {
+  recentSparklines(
+    machineIds: string[],
+    maxPoints = SPARKLINE_MAX_POINTS,
+  ): Map<string, MachineSparklinePoint[]> {
     const output = new Map<string, MachineSparklinePoint[]>()
     for (const machineId of machineIds) {
+      const latest = this.db
+        .select({ observedAt: telemetrySnapshots.observedAt })
+        .from(telemetrySnapshots)
+        .where(eq(telemetrySnapshots.machineId, machineId))
+        .orderBy(desc(telemetrySnapshots.observedAt))
+        .limit(1)
+        .get()
+      if (!latest) {
+        output.set(machineId, [])
+        continue
+      }
       const rows = this.db
         .select({
           observedAt: telemetrySnapshots.observedAt,
@@ -45,9 +63,14 @@ export class AnalyticsService {
           netTxBps: telemetrySnapshots.netTxBps,
         })
         .from(telemetrySnapshots)
-        .where(eq(telemetrySnapshots.machineId, machineId))
+        .where(
+          and(
+            eq(telemetrySnapshots.machineId, machineId),
+            gte(telemetrySnapshots.observedAt, latest.observedAt - SPARKLINE_WINDOW_MS),
+          ),
+        )
         .orderBy(desc(telemetrySnapshots.observedAt))
-        .limit(limit)
+        .limit(maxPoints)
         .all()
         .reverse()
       output.set(

@@ -3,10 +3,11 @@ import type {
   BulkConfigurationAction,
   BulkConfigurationApplyDTO,
   BulkConfigurationPreviewDTO,
+  CollectorId,
   MachineConfigurationPreviewDTO,
   MonitoringConfigPatch,
 } from '@monitoring/protocol'
-import { MONITORING_CONFIG_SCHEMA_VERSION } from '@monitoring/protocol'
+import { COLLECTOR_IDS, MONITORING_CONFIG_SCHEMA_VERSION } from '@monitoring/protocol'
 import { eq } from 'drizzle-orm'
 import { AgentConfigurationError, previewFingerprint } from './common.ts'
 import { allOverrideFields } from './helpers.ts'
@@ -41,6 +42,11 @@ export function validateBulkAction(
     case 'set-mode':
       if (action.mode !== 'local' && action.mode !== 'managed') {
         throw new AgentConfigurationError(400, 'invalid_action', 'A target mode is required')
+      }
+      break
+    case 'enable-collector':
+      if (!action.collector || !(COLLECTOR_IDS as readonly string[]).includes(action.collector)) {
+        throw new AgentConfigurationError(400, 'invalid_collector', 'A known collector is required')
       }
       break
     case 'remove-profile':
@@ -110,6 +116,7 @@ export function planBulkMachine(
     action.type === 'assign-profile' ||
     action.type === 'set-overrides' ||
     action.type === 'reset-overrides' ||
+    action.type === 'enable-collector' ||
     (action.type === 'set-mode' && action.mode === 'managed')
   if (!supports && requiresManagedCapability) {
     const basePlan = ctx.planMachine(machineId, {})
@@ -213,6 +220,49 @@ export function planBulkMachine(
       preview,
     }
   }
+  if (action.type === 'enable-collector') {
+    const collector = action.collector as CollectorId
+    const basePlan = ctx.planMachine(machineId, {})
+    const currentEnabled = basePlan.proposedConfig?.enabledCollectors ?? []
+    if (currentEnabled.includes(collector)) {
+      const fingerprint = previewFingerprint({
+        kind: 'bulk',
+        machineId,
+        fingerprint: basePlan.fingerprint,
+        action: action.type,
+        collector,
+      })
+      return {
+        plan: { ...basePlan, fingerprint },
+        status: 'unchanged',
+        preview: { ...basePlan.preview, changed: false },
+      }
+    }
+    const plan = ctx.planMachine(machineId, {
+      overrides: { enabledCollectors: [...currentEnabled, collector] },
+      expectedVersion: row.version,
+      reason: action.reason,
+    })
+    const fingerprint = previewFingerprint({
+      kind: 'bulk',
+      machineId,
+      fingerprint: plan.fingerprint,
+      action: action.type,
+      collector,
+    })
+    const changedAction =
+      plan.revisionNeeded ||
+      JSON.stringify(plan.proposedOverrides) !== JSON.stringify(row.overrides)
+    const status =
+      plan.validationIssues.length > 0 ? 'error' : changedAction ? 'changed' : 'unchanged'
+    return {
+      plan: { ...plan, fingerprint },
+      status,
+      code: plan.validationIssues[0]?.code,
+      message: plan.validationIssues[0]?.message,
+      preview: plan.preview,
+    }
+  }
   let input: MachineProposalInput
   if (action.type === 'assign-profile') {
     input = { profileId: action.profileId ?? null, expectedVersion: row.version }
@@ -243,6 +293,7 @@ export function planBulkMachine(
     profileId: action.profileId ?? null,
     overrides: action.overrides ? patchFingerprintValue(action.overrides) : null,
     resetOverrides: action.resetOverrides ?? null,
+    collector: action.collector ?? null,
   })
   const changedAction =
     plan.revisionNeeded ||
@@ -295,6 +346,7 @@ export function bulkFingerprint(
       overrides: action.overrides ? patchFingerprintValue(action.overrides) : null,
       resetOverrides: action.resetOverrides ?? null,
       mode: action.mode ?? null,
+      collector: action.collector ?? null,
     },
     machines: entries.map((entry) => ({
       machineId: entry.machineId,

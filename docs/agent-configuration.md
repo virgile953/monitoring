@@ -219,7 +219,18 @@ and never loses identity, credentials or enrollment state. Re-enabling remote ma
 an explicit server snapshot before the cached overlay can become active again. Locally allowed
 collectors/interval minimums are applied without silent clamping and reported as a limited
 acknowledgement, and the agent reports its actual active state after rejecting stale/conflicting
-snapshots.
+snapshots. In managed mode the resolved `enabledCollectors` list activates or stops Docker and
+update collectors; legacy top-level `dockerEnabled`/`updatesEnabled` values in `agent.json` are
+only the local-mode baseline restored when ownership returns to local. An explicit
+`localRestrictions.allowedCollectors` list remains authoritative and can still block `docker` or
+`updates`, which is reported as `collector_blocked_by_local_restriction`.
+
+To enable Docker collection from the dashboard, edit the desired `enabledCollectors` in the
+relevant profile, global defaults or machine overrides, use the **Enable Docker collection**
+bulk action on the Overview page for selected managed machines, or click **Enable Docker
+collection…** on a machine's Configuration tab to preview and apply the override. These
+actions change desired configuration only; they cannot override a local allowlist in
+`agent.json`.
 
 Accepted managed snapshots are persisted atomically before runtime application; if persistence
 fails the agent reports `persistence_failure` and keeps the last working configuration. The cache is
@@ -240,6 +251,8 @@ All endpoints are under `/api/v1/agent-configuration` (machine configuration/rev
 - Profiles: `GET /profiles`, `POST /profiles`, `POST /profiles/preview`, `GET /profiles/:id`,
   `POST /profiles/:id/preview`, `PATCH /profiles/:id`, `POST /profiles/:id/duplicate`,
   `GET /profiles/:id/deletion-impact`, `DELETE /profiles/:id`.
+- Bulk actions: `POST /bulk/preview` and `POST /bulk/apply` support set-mode, profile assignment,
+  override updates/reset, retry and `enable-collector` (`collector`, e.g. `docker`).
 - Machine configuration: `GET /machines/:id/configuration`,
   `POST /machines/:id/configuration/preview`, `PATCH /machines/:id/configuration`,
   `POST /machines/:id/configuration/reset`, `POST /machines/:id/configuration/retry`,

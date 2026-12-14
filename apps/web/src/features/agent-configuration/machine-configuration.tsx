@@ -217,6 +217,16 @@ export function MachineConfigurationPanel({ machine, isAdmin }: MachineConfigura
     requestPreview({ kind: 'ownership', mode, proposal: { mode } })
   }
 
+  const requestEnableDocker = () => {
+    if (!config || !isAdmin || controlsDisabled) return
+    const enabled = config.resolvedConfig.enabledCollectors
+    if (enabled.includes('docker')) return
+    requestPreview({
+      kind: 'override',
+      proposal: { overrides: { enabledCollectors: [...enabled, 'docker'] } },
+    })
+  }
+
   const handleRetry = async (renewGeneration: boolean) => {
     if (!isAdmin || !config) return
     setRetrying(true)
@@ -327,7 +337,14 @@ export function MachineConfigurationPanel({ machine, isAdmin }: MachineConfigura
         onRetry={(renew) => void handleRetry(renew)}
       />
 
-      <DesiredAppliedCards data={data} catalog={catalog} />
+      <DesiredAppliedCards
+        data={data}
+        catalog={catalog}
+        isAdmin={isAdmin}
+        previewPending={previewMutation.isPending}
+        controlsDisabled={controlsDisabled}
+        onEnableDocker={requestEnableDocker}
+      />
 
       {data.ownership === 'managed' && isAdmin && (
         <ProfileOverridesCard

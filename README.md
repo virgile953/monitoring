@@ -38,7 +38,7 @@ The detailed architecture, security boundaries and limitations are in [`docs/`](
 ```text
 apps/server        Hono API, WebSocket hub, dashboard/agent listeners, provisioning worker
 apps/web           React + Vite + TanStack frontend (shadcn/ui)
-apps/agent         Go agent: supported runtime (`0.6.2`, stable, signed)
+apps/agent         Go agent: supported runtime (`0.6.3`, stable, signed)
 packages/protocol  Shared Zod protocol and DTO contracts
 packages/database  Drizzle SQLite schema and migrations
 packages/shared    Shared constants, formatting, time, redaction and crypto helpers

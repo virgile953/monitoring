@@ -5,9 +5,11 @@ same protocol v1 and reads the same `agent.json` format as the retired TypeScrip
 with existing servers, service units and fleet tooling. The optional `//go:build linux` collectors
 read `/proc`, `/sys`, systemd and Docker sockets directly.
 
-Current Go-agent version: **0.6.2**, published in the signed manifest as `stable` for
-`linux/amd64` and `linux/arm64`. 0.6.2 adds the `monitoring_config.v1` capability and
-centralized configuration snapshot/ack handling; `speedtest-fallback` remains supported.
+Current Go-agent version: **0.6.3**, published in the signed manifest as `stable` for
+`linux/amd64` and `linux/arm64`. 0.6.3 carries the `monitoring_config.v1` capability,
+centralized configuration snapshot/ack handling, and makes centralized desired collectors
+authoritative for Docker and update collection unless blocked by an explicit local allowlist;
+`speedtest-fallback` remains supported.
 
 ## Requirements and layout
 
@@ -38,14 +40,14 @@ Local development binaries:
 cd apps/agent
 make build
 # or
-VERSION=0.6.2 ./scripts/build.sh
+VERSION=0.6.3 ./scripts/build.sh
 ```
 
 The build uses `CGO_ENABLED=0`, `GOOS=linux`, `-trimpath`, and writes:
 
 ```text
-dist/monitoring-agent-go-0.6.2-linux-amd64
-dist/monitoring-agent-go-0.6.2-linux-arm64
+dist/monitoring-agent-go-0.6.3-linux-amd64
+dist/monitoring-agent-go-0.6.3-linux-arm64
 dist/SHA256SUMS
 ```
 
@@ -101,21 +103,21 @@ service manager for restart. It opens no inbound socket.
 
 The same JSON fields are accepted and persisted:
 
-| Field                     | Behavior                                                                                                                         |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `serverUrl`               | WebSocket endpoint. Bare `ws(s)://host` becomes `/ws/agent`.                                                                     |
-| `machineId`, `credential` | Persisted server identity; credential must be at least 20 chars.                                                                 |
-| `enrollmentToken`         | Used only when identity is absent, then removed from the saved file.                                                             |
-| `dataDir`                 | Defaults to `/var/lib/monitoring-agent`; stores the separately persisted remote monitoring cache `monitoring-config-cache.json`. |
-| `intervals`               | Milliseconds; validated bounds are 2 s..24 h for collectors and 5..60 s for heartbeat.                                           |
-| `enabledCollectors`       | Missing means all; an explicit `[]` means none.                                                                                  |
-| `monitoredServices`       | Passed through for config compatibility; all systemd units are reported, as in the legacy Bun agent.                             |
-| `accountingInterfaces`    | Accepted for compatibility; accounting is server-side.                                                                           |
-| `dockerEnabled`           | Defaults true; false disables Docker collection even if the collector is enabled.                                                |
-| `updatesEnabled`          | Defaults true; controls apt package-update collection.                                                                           |
-| `allowInsecureTls`        | Opt-in TLS certificate verification bypass for self-signed agent ingress.                                                        |
-| `bufferLimit`             | Bounded telemetry queue length, 30..20,000 (default 720).                                                                        |
-| `logLevel`                | `debug`, `info`, `warn`, `error` (default `info`).                                                                               |
+| Field                     | Behavior                                                                                                                                                                                       |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `serverUrl`               | WebSocket endpoint. Bare `ws(s)://host` becomes `/ws/agent`.                                                                                                                                   |
+| `machineId`, `credential` | Persisted server identity; credential must be at least 20 chars.                                                                                                                               |
+| `enrollmentToken`         | Used only when identity is absent, then removed from the saved file.                                                                                                                           |
+| `dataDir`                 | Defaults to `/var/lib/monitoring-agent`; stores the separately persisted remote monitoring cache `monitoring-config-cache.json`.                                                               |
+| `intervals`               | Milliseconds; validated bounds are 2 s..24 h for collectors and 5..60 s for heartbeat.                                                                                                         |
+| `enabledCollectors`       | Missing means all; an explicit `[]` means none.                                                                                                                                                |
+| `monitoredServices`       | Passed through for config compatibility; all systemd units are reported, as in the legacy Bun agent.                                                                                           |
+| `accountingInterfaces`    | Accepted for compatibility; accounting is server-side.                                                                                                                                         |
+| `dockerEnabled`           | Defaults true; local-mode baseline for Docker collection (provisioning writes false). Centralized desired collectors can enable Docker unless `localRestrictions.allowedCollectors` blocks it. |
+| `updatesEnabled`          | Defaults true; local-mode baseline for apt package-update collection. Centralized desired collectors control it in managed mode unless blocked by an explicit allowlist.                       |
+| `allowInsecureTls`        | Opt-in TLS certificate verification bypass for self-signed agent ingress.                                                                                                                      |
+| `bufferLimit`             | Bounded telemetry queue length, 30..20,000 (default 720).                                                                                                                                      |
+| `logLevel`                | `debug`, `info`, `warn`, `error` (default `info`).                                                                                                                                             |
 
 Configuration is written atomically through a same-directory temporary file, mode `0600`, and the
 parent directory is created mode `0700`. The Go `MarshalJSON` preserves the difference between a
@@ -286,7 +288,7 @@ Unsupported tools/methods produce an explicit error with null RTT where no measu
 
 ## Remaining differences and limitations
 
-- **Release identity:** the Go agent reports `0.6.2`, advertises `monitoring_config.v1` and `speedtest-fallback` and is
+- **Release identity:** the Go agent reports `0.6.3`, advertises `monitoring_config.v1` and `speedtest-fallback` and is
   published in the signed manifest as `stable`; `latestCompatible` selects it over the historical
   Bun `0.3.0` release, which remains in the manifest for verifiability.
 - **Disk field mapping correction:** the legacy Bun collector reads `reads completed` as sectors
@@ -319,6 +321,7 @@ Unsupported tools/methods produce an explicit error with null RTT where no measu
 
 The agent is designed for the `monitoring-agent` service account and hardening used by earlier
 releases: no inbound listener, no privileged capabilities, config `0600`/directory `0700`,
-outbound WebSocket/HTTP only. Optional collectors can be disabled with `enabledCollectors`,
-`dockerEnabled` or `updatesEnabled`. Docker socket access should use an endpoint-restricted proxy. The
+outbound WebSocket/HTTP only. In local ownership, optional collectors can be disabled with `enabledCollectors`,
+`dockerEnabled` or `updatesEnabled`; in centralized mode use `enabledCollectors` and, when a
+local opt-out is required, `localRestrictions.allowedCollectors`. Docker socket access should use an endpoint-restricted proxy. The
 agent never stores or logs credentials/tokens; `allowInsecureTls` is an explicit opt-in.

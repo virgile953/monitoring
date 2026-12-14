@@ -25,7 +25,9 @@ migration does not require re-enrolling the machine or changing the systemd unit
 - **Configuration:** both runtimes read the same JSON keys (`serverUrl`, `intervals`,
   `enabledCollectors`, `monitoredServices`, `accountingInterfaces`, `dockerEnabled`,
   `updatesEnabled`, `allowInsecureTls`, `bufferLimit`, `logLevel`). `dataDir` is accepted and
-  currently unused by both runtimes.
+  stores the separate centralized monitoring cache. The legacy `dockerEnabled`/`updatesEnabled`
+  booleans are local-mode baselines; centralized `enabledCollectors` can enable those collectors
+  unless `localRestrictions.allowedCollectors` explicitly excludes them.
 - **Protocol:** protocol v1 message types and field names are unchanged. The server continues to
   accept telemetry from 0.3.0 agents, and historical release verification is untouched.
 - **Service unit:** `deploy/systemd/monitoring-agent.service` starts
@@ -51,7 +53,7 @@ migration does not require re-enrolling the machine or changing the systemd unit
    ```bash
    sudo systemctl stop monitoring-agent
    sudo cp /usr/local/bin/monitoring-agent /usr/local/bin/monitoring-agent-0.3.0
-   sudo install -m 0755 monitoring-agent-0.6.2-linux-amd64 /usr/local/bin/monitoring-agent
+   sudo install -m 0755 monitoring-agent-0.6.3-linux-amd64 /usr/local/bin/monitoring-agent
    sudo systemctl start monitoring-agent
    ```
 

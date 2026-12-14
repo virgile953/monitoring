@@ -8,6 +8,7 @@ export type BulkActionKind =
   | 'remove-profile'
   | 'reset-overrides'
   | 'retry'
+  | 'enable-docker'
 
 export const STATUS_FILTERS = [
   'all',
@@ -57,6 +58,8 @@ export function toBulkAction(
       return { type: 'reset-overrides', ...base }
     case 'retry':
       return { type: 'retry', ...base }
+    case 'enable-docker':
+      return { type: 'enable-collector', collector: 'docker', ...base }
   }
 }
 

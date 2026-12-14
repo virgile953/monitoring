@@ -98,8 +98,11 @@ Then create `/etc/monitoring-agent/agent.json` manually.
 }
 ```
 
-Set ownership `monitoring-agent:monitoring-agent` and mode `0600`, install the unit from
-`deploy/systemd/monitoring-agent.service`, then start it. A locally built agent is not a signed
+`dockerEnabled` and `updatesEnabled` in this local file are the local-mode baseline and are
+restored if a centrally managed machine returns to local ownership. Centralized desired
+`enabledCollectors` can enable Docker/update collection unless `localRestrictions.allowedCollectors`
+explicitly excludes a collector. Set ownership `monitoring-agent:monitoring-agent` and mode `0600`,
+install the unit from `deploy/systemd/monitoring-agent.service`, then start it. A locally built agent is not a signed
 release; it cannot be delivered through the signed update flow unless the manifest is signed with
 the installation's key. See [deployment.md](deployment.md#agent-artifacts-and-signing).
 

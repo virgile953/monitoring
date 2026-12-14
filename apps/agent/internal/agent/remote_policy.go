@@ -54,13 +54,11 @@ func (policy localMonitoringPolicy) centralizedPermitted() bool {
 }
 
 func (policy localMonitoringPolicy) collectorAllowed(key string) bool {
+	// Legacy top-level dockerEnabled/updatesEnabled booleans configure the
+	// local-mode baseline and are restored when returning to local ownership.
+	// In centralized mode the desired enabledCollectors list governs collector
+	// activation; only explicit localRestrictions.allowedCollectors opts out.
 	if policy.hasCollectorAllowlist && !policy.collectorAllowlist[key] {
-		return false
-	}
-	if key == protocol.CollectorDocker && !policy.local.DockerEnabled {
-		return false
-	}
-	if key == protocol.CollectorUpdates && !policy.local.UpdatesEnabled {
 		return false
 	}
 	return true
@@ -131,8 +129,8 @@ func (policy localMonitoringPolicy) resolve(state *remoteCacheState) monitoringR
 	effective.EnabledCollectors = append([]string{}, effectiveRemote.EnabledCollectors...)
 	effective.MonitoredServices = append([]string{}, effectiveRemote.MonitoredServices...)
 	effective.AccountingInterfaces = append([]string{}, effectiveRemote.AccountingInterfaces...)
-	effective.DockerEnabled = policy.local.DockerEnabled && containsString(effective.EnabledCollectors, protocol.CollectorDocker)
-	effective.UpdatesEnabled = policy.local.UpdatesEnabled && containsString(effective.EnabledCollectors, protocol.CollectorUpdates)
+	effective.DockerEnabled = containsString(effective.EnabledCollectors, protocol.CollectorDocker)
+	effective.UpdatesEnabled = containsString(effective.EnabledCollectors, protocol.CollectorUpdates)
 	status := "applied"
 	reasonCode := "applied"
 	if len(limitations) > 0 {
