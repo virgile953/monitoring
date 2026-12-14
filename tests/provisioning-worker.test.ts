@@ -73,7 +73,7 @@ function jobRow(context: TestContext, id: string): typeof provisioningJobs.$infe
 
 describe('provisioning job store', () => {
   test('claims a job exactly once under concurrent workers', () => {
-    const context = createTestContext()
+    const context = createTestContext({ operatingMode: 'provisioning' })
     try {
       const machine = enrollMachine(context)
       const id = addJob(context, {
@@ -101,7 +101,7 @@ describe('provisioning job store', () => {
   })
 
   test('does not claim cancelled or deferred work', () => {
-    const context = createTestContext()
+    const context = createTestContext({ operatingMode: 'provisioning' })
     try {
       const machine = enrollMachine(context)
       const cancelledId = addJob(context, { machineId: machine.machineId, cancelRequested: true })
@@ -124,7 +124,7 @@ describe('provisioning job store', () => {
   })
 
   test('recovers expired leases without touching active or cancelled work', () => {
-    const context = createTestContext()
+    const context = createTestContext({ operatingMode: 'provisioning' })
     try {
       const machine = enrollMachine(context)
       const expired = addJob(context, {
@@ -158,7 +158,7 @@ describe('provisioning job store', () => {
   })
 
   test('preserves terminal status against duplicate completion and failure', () => {
-    const context = createTestContext()
+    const context = createTestContext({ operatingMode: 'provisioning' })
     try {
       const machine = enrollMachine(context)
       const id = addJob(context, { machineId: machine.machineId, status: 'running' })
@@ -181,7 +181,7 @@ describe('provisioning job store', () => {
 
 describe('provisioning worker boundaries', () => {
   test('records an isolated SSH failure without touching a host', async () => {
-    const context = createTestContext()
+    const context = createTestContext({ operatingMode: 'provisioning' })
     try {
       const machine = enrollMachine(context)
       const id = addJob(context, {
@@ -210,7 +210,7 @@ describe('provisioning worker boundaries', () => {
   })
 
   test('cancellation before execution terminalizes the job without connecting', async () => {
-    const context = createTestContext()
+    const context = createTestContext({ operatingMode: 'provisioning' })
     try {
       const machine = enrollMachine(context)
       const id = addJob(context, {
@@ -235,7 +235,7 @@ describe('provisioning worker boundaries', () => {
   })
 
   test('revalidates management boundaries before dispatching operations', async () => {
-    const context = createTestContext()
+    const context = createTestContext({ operatingMode: 'provisioning' })
     try {
       const machine = enrollMachine(context)
       context.services.db

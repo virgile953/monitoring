@@ -115,7 +115,9 @@ async function call(actor: Actor, probe: Probe): Promise<Result> {
 }
 
 beforeAll(() => {
-  context = createTestContext()
+  // Exercise route authorization independently of the default monitoring-only
+  // operating mode so configuration denials do not mask middleware behavior.
+  context = createTestContext({ operatingMode: 'provisioning' })
   const config = { ...context.services.config, dashboardPublic: true }
   apps = new Map(
     [ANONYMOUS, VIEWER, ADMIN, STALE_ADMIN, FRESH_ADMIN].map((actor) => [

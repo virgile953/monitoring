@@ -1,4 +1,5 @@
 import type { AppConfig } from '../config.ts'
+import { evaluateDemonstrationExecution } from '../security/permissions.ts'
 
 /**
  * External execution boundaries.
@@ -34,12 +35,12 @@ export class DemoModeError extends Error {
 }
 
 export function externalExecutionAllowed(config: Pick<AppConfig, 'demoMode'>): boolean {
-  return !config.demoMode
+  return evaluateDemonstrationExecution(config, 'machine-operation').allowed
 }
 
 export function assertExternalExecutionAllowed(
   config: Pick<AppConfig, 'demoMode'>,
   operation: ExternalOperation,
 ): void {
-  if (!externalExecutionAllowed(config)) throw new DemoModeError(operation)
+  if (!evaluateDemonstrationExecution(config, operation).allowed) throw new DemoModeError(operation)
 }

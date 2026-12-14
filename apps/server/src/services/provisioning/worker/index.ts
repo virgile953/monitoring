@@ -54,8 +54,7 @@ export class ProvisioningWorker {
 
   private async tick(): Promise<void> {
     const now = Date.now()
-    if (this.busy || !this.context.config.provisioningEnabled || this.context.config.demoMode)
-      return
+    if (this.busy || !this.context.config.managementEnabled || this.context.config.demoMode) return
     this.busy = true
     try {
       const fresh = this.store.claim(now)

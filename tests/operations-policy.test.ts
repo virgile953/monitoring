@@ -186,11 +186,11 @@ describe('operations availability policy', () => {
     ).toBe('Agent does not accept commands')
   })
 
-  test('ssh actions enforce provisioning and host trust in order', () => {
+  test('ssh actions enforce operating mode and host trust in order', () => {
     expect(actionAvailability(machine(), managementTest, context())).toBeNull()
     expect(
-      actionAvailability(machine(), managementTest, context({ provisioningEnabled: false })),
-    ).toBe('Provisioning worker is disabled on this server')
+      actionAvailability(machine(), managementTest, context({ managementEnabled: false })),
+    ).toBe('Remote management is disabled: this installation is in monitoring-only mode')
     expect(
       actionAvailability(machine({ managementEnabled: false }), managementTest, context()),
     ).toBe('Remote management is not enabled')

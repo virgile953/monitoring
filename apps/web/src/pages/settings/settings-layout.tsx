@@ -150,6 +150,67 @@ const FIELDS: Record<SettingsSection, FieldDef[]> = {
   speedtest: [],
 }
 
+interface SystemModeSummary {
+  operatingMode: 'monitoring' | 'managed' | 'provisioning'
+  managementEnabled: boolean
+  demoMode: boolean
+  speedtestEnabled: boolean
+  features: {
+    telemetry: boolean
+    alerts: boolean
+    remoteOperations: boolean
+    sshManagement: boolean
+    provisioning: boolean
+    agentUpdates: boolean
+    speedtests: boolean
+    syntheticMonitors: boolean
+  }
+}
+
+function OperatingModeCard() {
+  const mode = useQuery({
+    queryKey: queryKeys.systemMode,
+    queryFn: () => api.get<SystemModeSummary>('/system/mode'),
+    staleTime: Number.POSITIVE_INFINITY,
+  })
+  if (!mode.data) return null
+  const data = mode.data
+  const enabled: string[] = []
+  if (data.features.telemetry) enabled.push('Telemetry and inventory')
+  if (data.features.alerts) enabled.push('Alerts and notifications')
+  if (data.features.remoteOperations) enabled.push('Machine operations')
+  if (data.features.sshManagement) enabled.push('SSH management worker')
+  if (data.features.provisioning) enabled.push('Agent provisioning and updates')
+  if (data.features.agentUpdates) enabled.push('Rollout-based agent updates')
+  if (data.features.speedtests) enabled.push('Speedtests')
+  if (data.features.syntheticMonitors) enabled.push('Synthetic monitors')
+  return (
+    <Card className="mt-4">
+      <CardHeader>
+        <CardTitle className="text-sm">Operating mode: {data.operatingMode}</CardTitle>
+        <CardDescription>
+          Configured by the server environment (<code>OPERATING_MODE</code>). Restart the server
+          after changing it. Monitoring-only is the default for new installations.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-2 text-xs">
+        <div className="flex flex-wrap gap-1.5">
+          {enabled.map((feature) => (
+            <span key={feature} className="rounded-md bg-muted px-2 py-1">
+              {feature}
+            </span>
+          ))}
+        </div>
+        {data.demoMode ? (
+          <p className="text-muted-foreground">
+            Demonstration mode is active: external actions and real delivery are disabled.
+          </p>
+        ) : null}
+      </CardContent>
+    </Card>
+  )
+}
+
 export function SettingsFormPage({
   section,
   title,
@@ -247,6 +308,7 @@ export function SettingsFormPage({
           ))}
         </CardContent>
       </Card>
+      {section === 'general' ? <OperatingModeCard /> : null}
       {children}
     </div>
   )

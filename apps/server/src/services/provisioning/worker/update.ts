@@ -4,6 +4,10 @@ import { agentReleases, agentSessions, machines, telemetrySnapshots } from '@mon
 import { and, desc, eq, gte, isNull } from 'drizzle-orm'
 import { ProvisionError } from '../../../modules/provisioning/errors.ts'
 import type { Step } from '../../../modules/provisioning/lifecycle.ts'
+import {
+  evaluateManagementEnabled,
+  evaluateProvisioningEnabled,
+} from '../../../security/permissions.ts'
 import type { ProvisioningWorkerContext } from './context.ts'
 import type { ProvisioningJobRow } from './job-store.ts'
 
@@ -16,6 +20,12 @@ export async function runUpdate(
   let previousVersion: string | null = null
   try {
     ctx.store.ensureNotCancelled(row)
+    for (const decision of [
+      evaluateManagementEnabled(ctx.config),
+      evaluateProvisioningEnabled(ctx.config),
+    ]) {
+      if (!decision.allowed) throw new ProvisionError(decision.code, decision.message)
+    }
     const host = row.host as string
     const port = row.port as number
     const username = row.username as string

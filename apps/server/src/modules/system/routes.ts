@@ -8,10 +8,22 @@ export function registerSystemRoutes(app: Hono<AppEnv>, deps: AppDependencies): 
 
   app.get('/api/v1/system/mode', (c) =>
     c.json({
+      operatingMode: config.operatingMode,
+      managementEnabled: config.managementEnabled,
       demoMode: config.demoMode,
       simulatorEnabled: config.simulatorEnabled,
       speedtestEnabled: config.speedtestEnabled,
       provisioningEnabled: config.provisioningEnabled,
+      features: {
+        telemetry: true,
+        alerts: true,
+        remoteOperations: config.managementEnabled,
+        sshManagement: config.managementEnabled,
+        provisioning: config.provisioningEnabled,
+        agentUpdates: config.provisioningEnabled,
+        speedtests: config.speedtestEnabled,
+        syntheticMonitors: true,
+      },
     }),
   )
 

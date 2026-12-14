@@ -9,6 +9,8 @@ import {
 } from '@monitoring/shared/env.ts'
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error'
+export type OperatingMode = 'monitoring' | 'managed' | 'provisioning'
+export const OPERATING_MODES: readonly OperatingMode[] = ['monitoring', 'managed', 'provisioning']
 
 export interface AppConfig {
   env: 'development' | 'test' | 'production'
@@ -30,6 +32,11 @@ export interface AppConfig {
   trustedOrigins: string[]
   dashboardPublic: boolean
   trustedProxies: string[]
+  /** Installation operating policy. `monitoring` is read-only regarding machines. */
+  operatingMode: OperatingMode
+  /** True when remote management (agent commands, SSH actions, WOL) is enabled. */
+  managementEnabled: boolean
+  /** Derived compatibility flag: true only when the SSH provisioning worker is enabled. */
   provisioningEnabled: boolean
   provisioningAllowedHosts: string[]
   provisioningKeyDir: string
@@ -127,6 +134,17 @@ function validateConfig(config: AppConfig): AppConfig {
   if (!['development', 'test', 'production'].includes(config.env)) {
     throw new ConfigError(`NODE_ENV must be development, test or production, got "${config.env}"`)
   }
+  if (!OPERATING_MODES.includes(config.operatingMode)) {
+    throw new ConfigError(
+      `OPERATING_MODE must be one of ${OPERATING_MODES.join(', ')}, got "${config.operatingMode}"`,
+    )
+  }
+  if (config.managementEnabled !== (config.operatingMode !== 'monitoring')) {
+    throw new ConfigError('managementEnabled is derived from OPERATING_MODE')
+  }
+  if (config.provisioningEnabled !== (config.operatingMode === 'provisioning')) {
+    throw new ConfigError('provisioningEnabled is derived from OPERATING_MODE')
+  }
   parseUrl(config.appUrl, 'APP_URL', ['http:', 'https:'])
   parseUrl(config.agentPublicUrl, 'AGENT_PUBLIC_URL', ['http:', 'https:', 'ws:', 'wss:'])
   parseUrl(config.speedtestBaseUrl, 'SPEEDTEST_BASE_URL', ['http:', 'https:'])
@@ -185,10 +203,25 @@ export function createConfig(overrides: Partial<AppConfig> = {}): AppConfig {
 
   const trustedOrigins = [
     appUrl,
-    'http://localhost:5173',
-    'http://127.0.0.1:5173',
+    ...(isProduction ? [] : ['http://localhost:5173', 'http://127.0.0.1:5173']),
     ...parseCommaList(optionalEnv('TRUSTED_ORIGINS')),
   ]
+
+  const rawOperatingMode = optionalEnv('OPERATING_MODE')
+  const legacyProvisioning = envBool('PROVISIONING_ENABLED', false)
+  if (rawOperatingMode && !OPERATING_MODES.includes(rawOperatingMode as OperatingMode)) {
+    throw new ConfigError(
+      `OPERATING_MODE must be one of ${OPERATING_MODES.join(', ')}, got "${rawOperatingMode}"`,
+    )
+  }
+  const explicitMode = rawOperatingMode as OperatingMode | undefined
+  if (explicitMode && explicitMode !== 'provisioning' && legacyProvisioning) {
+    throw new ConfigError(
+      `OPERATING_MODE=${explicitMode} conflicts with PROVISIONING_ENABLED=true; use OPERATING_MODE=provisioning`,
+    )
+  }
+  const operatingMode: OperatingMode =
+    explicitMode ?? (legacyProvisioning ? 'provisioning' : 'monitoring')
 
   const config: AppConfig = {
     env,
@@ -214,7 +247,9 @@ export function createConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     trustedOrigins: [...new Set(trustedOrigins)],
     dashboardPublic: envBool('DASHBOARD_PUBLIC', false),
     trustedProxies: parseCommaList(optionalEnv('TRUSTED_PROXIES') ?? '127.0.0.1,::1'),
-    provisioningEnabled: envBool('PROVISIONING_ENABLED', false),
+    operatingMode,
+    managementEnabled: operatingMode !== 'monitoring',
+    provisioningEnabled: operatingMode === 'provisioning',
     provisioningAllowedHosts: parseCommaList(optionalEnv('PROVISIONING_ALLOWED_HOSTS')),
     provisioningKeyDir: path.resolve(
       optionalEnv('PROVISIONING_KEY_DIR') ?? '/etc/monitoring/ssh-keys',
@@ -282,5 +317,19 @@ export function createConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     console.warn('[config] SIMULATOR_ENABLED=true: simulated machines will be marked in the UI')
   }
 
-  return validateConfig({ ...config, ...overrides })
+  const merged = { ...config, ...overrides }
+  // Programmatic callers (tests and embedding) may still request the legacy
+  // boolean instead of the operating mode. Normalize both inputs here so the
+  // derived flags can never disagree with the policy.
+  if (overrides.operatingMode !== undefined) {
+    merged.operatingMode = overrides.operatingMode
+  } else if (
+    overrides.provisioningEnabled !== undefined &&
+    overrides.provisioningEnabled !== config.provisioningEnabled
+  ) {
+    merged.operatingMode = overrides.provisioningEnabled ? 'provisioning' : 'monitoring'
+  }
+  merged.managementEnabled = merged.operatingMode !== 'monitoring'
+  merged.provisioningEnabled = merged.operatingMode === 'provisioning'
+  return validateConfig(merged)
 }

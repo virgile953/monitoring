@@ -26,6 +26,7 @@ import type { AppConfig } from '../config.ts'
 import { changesOf } from '../db-utils.ts'
 import type { EventBus } from '../events.ts'
 import type { Logger } from '../logger.ts'
+import { evaluateManagementEnabled } from '../security/permissions.ts'
 import type { AgentCommandService } from './agent-commands.ts'
 import type { AuditService } from './audit.ts'
 import { assertExternalExecutionAllowed } from './execution.ts'
@@ -37,6 +38,7 @@ import {
   type MachineRow,
   type ManagementInput,
   managementUpdate,
+  operationDecision,
   parseManagementCapabilities,
   validateManagementInput,
 } from './operations/policy.ts'
@@ -90,6 +92,10 @@ export class OperationsService {
   }
 
   updateManagement(machineId: string, input: ManagementInput, actor: string): MachineManagementDTO {
+    const permission = evaluateManagementEnabled(this.config)
+    if (!permission.allowed) {
+      throw new OperationsError('management_disabled', permission.message, 403)
+    }
     const machine = this.requireMachine(machineId)
     validateManagementInput(input)
     const next = managementUpdate(machine, input, Date.now())
@@ -192,8 +198,11 @@ export class OperationsService {
       }
       actionTarget = this.requireMachine(target.relayMachineId)
     }
-    const reason = actionAvailability(actionTarget, action, this.availabilityContext(actionTarget))
-    if (reason) throw new OperationsError('action_unavailable', reason, 422)
+    const decision = operationDecision(actionTarget, action, this.availabilityContext(actionTarget))
+    if (!decision.allowed) {
+      const status = decision.status === 200 || decision.status === 401 ? 403 : decision.status
+      throw new OperationsError(decision.code, decision.message, status)
+    }
     if (input.deferredUntil && input.deferredUntil > Date.now() && action.executor === 'agent') {
       throw new OperationsError(
         'deferred_not_supported',
@@ -529,6 +538,7 @@ export class OperationsService {
 
   private availabilityContext(machine: MachineRow): AvailabilityContext {
     return {
+      managementEnabled: this.config.managementEnabled,
       provisioningEnabled: this.config.provisioningEnabled,
       provisioningHostsAllowed: this.config.provisioningAllowedHosts.length > 0,
       hostKeyApproved: this.isHostKeyApproved(machine),

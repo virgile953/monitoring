@@ -4,6 +4,7 @@ import { and, eq } from 'drizzle-orm'
 import { ProvisionError } from '../../../modules/provisioning/errors.ts'
 import type { Step } from '../../../modules/provisioning/lifecycle.ts'
 import { parseCapabilityOutput } from '../../../modules/provisioning/ssh.ts'
+import { evaluateManagementEnabled } from '../../../security/permissions.ts'
 import type { ProvisioningWorkerContext } from './context.ts'
 import type { ProvisioningJobRow } from './job-store.ts'
 
@@ -17,6 +18,10 @@ export async function runOperation(
     const action = row.action ? ACTION_MAP.get(row.action) : null
     if (!action) throw new ProvisionError('unknown_action', 'Unknown operation action')
     const machineId = row.machineId as string
+    const management = evaluateManagementEnabled(ctx.config)
+    if (!management.allowed) {
+      throw new ProvisionError('management_disabled', management.message)
+    }
     const machine = ctx.db.select().from(machines).where(eq(machines.id, machineId)).get()
     if (!machine) throw new ProvisionError('machine_missing', 'Machine no longer exists')
     if (action.id === 'wol.wake') {

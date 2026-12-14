@@ -205,6 +205,8 @@ logger.info('server.started', {
   appUrl: config.appUrl,
   app: `http://${config.appHost}:${config.appPort}`,
   agent: `http://${config.agentHost}:${config.agentPort}`,
+  operatingMode: config.operatingMode,
+  managementEnabled: config.managementEnabled,
   provisioningEnabled: config.provisioningEnabled,
   protocolVersion: PROTOCOL_VERSION,
 })

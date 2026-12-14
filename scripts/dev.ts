@@ -11,7 +11,12 @@ const processes = [
     env: Bun.env,
   }),
 ]
-if (Bun.env.PROVISIONING_ENABLED === 'true') {
+const operatingMode = Bun.env.OPERATING_MODE
+const needsProvisioner =
+  operatingMode === 'managed' ||
+  operatingMode === 'provisioning' ||
+  (!operatingMode && Bun.env.PROVISIONING_ENABLED === 'true')
+if (needsProvisioner) {
   processes.push(
     Bun.spawn(['bun', 'run', 'apps/server/src/provisioner.ts'], {
       stdout: 'inherit',

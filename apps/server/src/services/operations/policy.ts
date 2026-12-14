@@ -1,5 +1,6 @@
 import type { machines } from '@monitoring/database'
 import type { ActionDefinition } from '@monitoring/provisioning'
+import { evaluateMachineOperation, type PermissionDecision } from '../../security/permissions.ts'
 import { OperationsError } from './errors.ts'
 
 export type MachineRow = typeof machines.$inferSelect
@@ -119,10 +120,29 @@ export function parseManagementCapabilities(stdout: string): {
 }
 
 export type AvailabilityContext = {
+  managementEnabled?: boolean
   provisioningEnabled: boolean
   provisioningHostsAllowed: boolean
   hostKeyApproved: boolean
   authorized: (kind: 'service' | 'backup') => boolean
+}
+
+export function operationDecision(
+  machine: MachineRow,
+  action: ActionDefinition,
+  context: AvailabilityContext,
+): PermissionDecision {
+  return evaluateMachineOperation({
+    machine,
+    action,
+    context: {
+      managementEnabled: context.managementEnabled ?? true,
+      provisioningEnabled: context.provisioningEnabled,
+      provisioningHostsAllowed: context.provisioningHostsAllowed,
+      hostKeyApproved: context.hostKeyApproved,
+      authorized: context.authorized,
+    },
+  })
 }
 
 export function actionAvailability(
@@ -130,32 +150,6 @@ export function actionAvailability(
   action: ActionDefinition,
   context: AvailabilityContext,
 ): string | null {
-  if (action.executor === 'agent') {
-    if (machine.status !== 'online' && machine.status !== 'degraded') {
-      return 'Agent is not connected'
-    }
-    if (!machine.capabilities.includes('commands')) {
-      return 'Agent does not accept commands'
-    }
-    return null
-  }
-  if (!context.provisioningEnabled) return 'Provisioning worker is disabled on this server'
-  if (!machine.managementEnabled) return 'Remote management is not enabled'
-  if (!machine.sshHost || !machine.sshUsername || !machine.sshCredentialRef) {
-    return 'SSH management is incomplete'
-  }
-  if (!context.hostKeyApproved) return 'SSH host key is not approved'
-  if (!context.provisioningHostsAllowed) return 'No SSH hosts are allowlisted'
-  if (action.id.startsWith('service.') || action.id === 'backup.run') {
-    const kind = action.id === 'backup.run' ? 'backup' : 'service'
-    if (!context.authorized(kind)) {
-      return kind === 'backup'
-        ? 'No backup action is authorized for this machine'
-        : 'No service actions are authorized for this machine'
-    }
-  }
-  if (action.requiredCapabilities.includes('sudo') && machine.passwordlessSudo === false) {
-    return 'Passwordless sudo is not available'
-  }
-  return null
+  const decision = operationDecision(machine, action, context)
+  return decision.allowed ? null : decision.message
 }

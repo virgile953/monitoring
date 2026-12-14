@@ -14,9 +14,10 @@ import { ProvisioningWorker } from './services/provisioning.ts'
 const config = createConfig()
 const logger = createLogger(config.logLevel)
 
-if (!config.provisioningEnabled) {
+if (!config.managementEnabled) {
   logger.error('provisioner.disabled', {
-    message: 'Set PROVISIONING_ENABLED=true before starting the provisioner',
+    message:
+      'Remote management is disabled. Set OPERATING_MODE=managed or OPERATING_MODE=provisioning before starting the provisioner',
   })
   process.exit(1)
 }
@@ -46,6 +47,7 @@ const worker = new ProvisioningWorker(
 worker.start()
 
 logger.info('provisioner.started', {
+  operatingMode: config.operatingMode,
   allowedHosts: config.provisioningAllowedHosts.length,
   keyDir: config.provisioningKeyDir,
 })

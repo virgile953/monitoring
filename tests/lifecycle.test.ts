@@ -30,6 +30,8 @@ function online(context: ReturnType<typeof createTestContext>, id: string) {
 
 function configureManagement(context: ReturnType<typeof createTestContext>, id: string) {
   Object.assign(context.services.config, {
+    operatingMode: 'provisioning',
+    managementEnabled: true,
     provisioningEnabled: true,
     provisioningAllowedHosts: ['10.10.0.10'],
   })
@@ -90,7 +92,7 @@ describe('agent operations', () => {
   })
 
   test('queues a scoped agent command with active-operation protection', () => {
-    const context = createTestContext()
+    const context = createTestContext({ operatingMode: 'managed' })
     try {
       const machine = enrollMachine(context)
       online(context, machine.machineId)

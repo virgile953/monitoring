@@ -56,16 +56,16 @@ file/directory type at startup.
 
 ## Authentication and first administrator
 
-| Variable               | Type   | Required           | Notes                                                                                         |
-| ---------------------- | ------ | ------------------ | --------------------------------------------------------------------------------------------- |
-| `BETTER_AUTH_SECRET`   | secret | production         | At least 32 characters. Signs dashboard sessions. Never reuse another secret.                 |
-| `MACHINE_TOKEN_PEPPER` | secret | recommended        | Peppers hashed agent credentials. Defaults to the auth secret for development only.           |
-| `ENCRYPTION_KEY`       | secret | recommended        | Encrypts stored integration secrets. Defaults to the auth secret for development only.        |
-| `ADMIN_EMAIL`          | email  | first start        | Used only while the user table is empty.                                                      |
-| `ADMIN_PASSWORD`       | secret | first start        | Minimum 12 characters. Remove after the first administrator exists if you prefer.             |
-| `DASHBOARD_PUBLIC`     | bool   | no (default false) | Allow non-private dashboard clients. Enable only behind a trusted TLS proxy.                  |
-| `TRUSTED_ORIGINS`      | list   | no                 | Extra CSRF/auth origins, comma-separated. `APP_URL` and the Vite origins are always accepted. |
-| `TRUSTED_PROXIES`      | list   | `127.0.0.1,::1`    | Proxies whose forwarding headers are trusted.                                                 |
+| Variable               | Type   | Required           | Notes                                                                                                                                                                                              |
+| ---------------------- | ------ | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BETTER_AUTH_SECRET`   | secret | production         | At least 32 characters. Signs dashboard sessions. Never reuse another secret.                                                                                                                      |
+| `MACHINE_TOKEN_PEPPER` | secret | recommended        | Peppers hashed agent credentials. Falls back to `BETTER_AUTH_SECRET` when unset; set a distinct value so secrets can be rotated independently. Changing it invalidates existing agent credentials. |
+| `ENCRYPTION_KEY`       | secret | recommended        | Encrypts stored integration secrets. Falls back to `BETTER_AUTH_SECRET` when unset; set a distinct value before storing secrets. Changing it can make existing encrypted settings unreadable.      |
+| `ADMIN_EMAIL`          | email  | first start        | Used only while the user table is empty.                                                                                                                                                           |
+| `ADMIN_PASSWORD`       | secret | first start        | Minimum 12 characters. Remove after the first administrator exists if you prefer.                                                                                                                  |
+| `DASHBOARD_PUBLIC`     | bool   | no (default false) | Allow non-private dashboard clients. Enable only behind a trusted TLS proxy.                                                                                                                       |
+| `TRUSTED_ORIGINS`      | list   | no                 | Extra CSRF/auth origins, comma-separated. `APP_URL` is always accepted. The Vite development origins (`localhost:5173`, `127.0.0.1:5173`) are added only outside production.                       |
+| `TRUSTED_PROXIES`      | list   | `127.0.0.1,::1`    | Proxies whose forwarding headers are trusted.                                                                                                                                                      |
 
 ## Backups and retention
 
@@ -115,21 +115,41 @@ the request; disabling this feature does not affect telemetry.
 Server registries, ports and per-machine defaults are managed in **Settings → Speedtests** and are
 stored in SQLite.
 
-## SSH provisioning (optional)
+## Operating mode and SSH management (optional)
 
-Provisioning is disabled by default. It runs in a separate worker with no HTTP listener; the
-dashboard server never opens SSH connections.
+New installations default to **monitoring-only**: telemetry, inventory, history, network
+accounting, alerts and notifications work, while agent commands, SSH operations and provisioning
+are disabled.
 
-| Variable                       | Type | Default                    | Notes                                        |
-| ------------------------------ | ---- | -------------------------- | -------------------------------------------- |
-| `PROVISIONING_ENABLED`         | bool | `false`                    | Enables the worker and the provisioning API. |
-| `PROVISIONING_ALLOWED_HOSTS`   | list | empty (deny all)           | Exact hosts or `*.suffix` wildcards.         |
-| `PROVISIONING_KEY_DIR`         | path | `/etc/monitoring/ssh-keys` | Read-only SSH key directory for the worker.  |
-| `PROVISIONING_KNOWN_HOSTS_DIR` | path | `<data>/known-hosts`       | Approved host keys.                          |
-| `PROVISIONING_ARTIFACTS_DIR`   | path | `<repo>/artifacts/agent`   | Signed agent artifacts to install.           |
+| Variable               | Type | Default      | Notes                                                                                                                                                                                               |
+| ---------------------- | ---- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OPERATING_MODE`       | enum | `monitoring` | `monitoring`, `managed` or `provisioning`. See the table below.                                                                                                                                     |
+| `PROVISIONING_ENABLED` | bool | `false`      | Legacy compatibility input. When `OPERATING_MODE` is unset, `true` selects `provisioning`. An explicit non-provisioning `OPERATING_MODE` with `PROVISIONING_ENABLED=true` is a configuration error. |
+
+| Mode                   | Management (agent commands, SSH operations, WOL) | Provisioning worker (install, agent update, rollback) |
+| ---------------------- | ------------------------------------------------ | ----------------------------------------------------- |
+| `monitoring` (default) | Disabled                                         | Disabled                                              |
+| `managed`              | Enabled                                          | Disabled                                              |
+| `provisioning`         | Enabled                                          | Enabled                                               |
+
+The separate provisioning process is started only in a management-capable mode; it still exits when
+provisioning is not enabled. Existing private installations that used remote operations without any
+flag must set `OPERATING_MODE=managed` (or `provisioning`) after upgrading. Installations that
+already set `PROVISIONING_ENABLED=true` keep provisioning enabled through the compatibility mapping.
+
+SSH provisioning runs in a separate worker with no HTTP listener; the dashboard server never opens
+SSH connections and holds no SSH keys.
+
+| Variable                       | Type | Default                    | Notes                                       |
+| ------------------------------ | ---- | -------------------------- | ------------------------------------------- |
+| `PROVISIONING_ALLOWED_HOSTS`   | list | empty (deny all)           | Exact hosts or `*.suffix` wildcards.        |
+| `PROVISIONING_KEY_DIR`         | path | `/etc/monitoring/ssh-keys` | Read-only SSH key directory for the worker. |
+| `PROVISIONING_KNOWN_HOSTS_DIR` | path | `<data>/known-hosts`       | Approved host keys.                         |
+| `PROVISIONING_ARTIFACTS_DIR`   | path | `<repo>/artifacts/agent`   | Agent artifacts to install.                 |
 
 Host keys must be approved explicitly before a job can run. Keep the key directory readable only by
-the worker account.
+the worker account. `managed` mode enables SSH machine operations and Wake-on-LAN but not installing
+or updating agents; `provisioning` mode additionally enables agent install/update/rollback jobs.
 
 ## Agent release signing
 
@@ -137,8 +157,12 @@ the worker account.
 | -------------------------- | ---- | ------- | ---------------------------------------------------- |
 | `AGENT_SIGNING_PUBLIC_KEY` | PEM  | empty   | Ed25519 public key used to verify release manifests. |
 
-Production installs should require signed manifests. The corresponding private key belongs only to
-the release builder and must never be stored in the repository or image.
+Production installs should configure a verification key and sign manifests. When
+`AGENT_SIGNING_PUBLIC_KEY` is unset, development/test environments accept unsigned local manifests
+with a warning while production logs an error and rejects them. The corresponding private key
+belongs only to the release builder and must never be stored in the repository or image. See
+[`security.md`](./security.md) and [`agent-compatibility.md`](./agent-compatibility.md) for signing
+ownership.
 
 ## Development, testing and demonstration
 
