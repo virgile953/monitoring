@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import path from 'node:path'
 import {
   ConfigError,
@@ -35,6 +36,7 @@ export interface AppConfig {
   provisioningArtifactsDir: string
   provisioningKnownHostsDir: string
   simulatorEnabled: boolean
+  demoMode: boolean
   logLevel: LogLevel
   rawRetentionHours: number
   oneMinuteRetentionDays: number
@@ -80,6 +82,80 @@ function toHttpBase(value: string): string {
     .trim()
     .replace(/\/+$/, '')
     .replace(/^ws(s?):\/\//, 'http$1://')
+}
+
+function parseUrl(value: string, name: string, protocols: string[]): URL {
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch {
+    throw new ConfigError(`${name} must be an absolute URL, got "${value}"`)
+  }
+  if (!protocols.includes(url.protocol)) {
+    throw new ConfigError(`${name} must use ${protocols.join(' or ')}, got "${url.protocol}"`)
+  }
+  if (!url.hostname) throw new ConfigError(`${name} must include a hostname`)
+  return url
+}
+
+function assertPort(value: number, name: string): void {
+  if (!Number.isInteger(value) || value < 1 || value > 65_535) {
+    throw new ConfigError(`${name} must be an integer between 1 and 65535, got ${value}`)
+  }
+}
+
+function assertExistingPathType(value: string, name: string, kind: 'file' | 'directory'): void {
+  if (!fs.existsSync(value)) return
+  const stats = fs.statSync(value)
+  if (kind === 'file' ? !stats.isFile() : !stats.isDirectory()) {
+    throw new ConfigError(
+      `${name} points to a ${stats.isDirectory() ? 'directory' : 'file'}: ${value}`,
+    )
+  }
+}
+
+function assertWritableDirectory(value: string, name: string): void {
+  if (!fs.existsSync(value)) return
+  try {
+    fs.accessSync(value, fs.constants.W_OK)
+  } catch {
+    throw new ConfigError(`${name} is not writable by the application user: ${value}`)
+  }
+}
+
+function validateConfig(config: AppConfig): AppConfig {
+  if (!['development', 'test', 'production'].includes(config.env)) {
+    throw new ConfigError(`NODE_ENV must be development, test or production, got "${config.env}"`)
+  }
+  parseUrl(config.appUrl, 'APP_URL', ['http:', 'https:'])
+  parseUrl(config.agentPublicUrl, 'AGENT_PUBLIC_URL', ['http:', 'https:', 'ws:', 'wss:'])
+  parseUrl(config.speedtestBaseUrl, 'SPEEDTEST_BASE_URL', ['http:', 'https:'])
+  assertPort(config.appPort, 'APP_PORT')
+  assertPort(config.agentPort, 'AGENT_PORT')
+  if (config.appPort === config.agentPort) {
+    throw new ConfigError('APP_PORT and AGENT_PORT must differ')
+  }
+  if (!config.appHost.trim()) throw new ConfigError('APP_BIND_HOST must not be empty')
+  if (!config.agentHost.trim()) throw new ConfigError('AGENT_BIND_HOST must not be empty')
+  if (!['debug', 'info', 'warn', 'error'].includes(config.logLevel)) {
+    throw new ConfigError(`LOG_LEVEL must be debug, info, warn or error, got "${config.logLevel}"`)
+  }
+  if (config.adminPassword !== undefined && config.adminPassword.length < 12) {
+    throw new ConfigError('ADMIN_PASSWORD must be at least 12 characters')
+  }
+  if (config.env === 'production' && config.demoMode) {
+    throw new ConfigError('DEMO_MODE is for development only and cannot be enabled in production')
+  }
+  assertExistingPathType(config.databasePath, 'DATABASE_PATH', 'file')
+  assertExistingPathType(config.dataDir, 'DATA_DIR', 'directory')
+  assertExistingPathType(config.backupsDir, 'BACKUP_DIR', 'directory')
+  assertExistingPathType(config.staticDir, 'STATIC_DIR', 'directory')
+  assertExistingPathType(config.artifactsDir, 'AGENT_ARTIFACTS_DIR', 'directory')
+  assertWritableDirectory(config.dataDir, 'DATA_DIR')
+  assertWritableDirectory(config.backupsDir, 'BACKUP_DIR')
+  assertWritableDirectory(config.artifactsDir, 'AGENT_ARTIFACTS_DIR')
+  assertWritableDirectory(path.dirname(config.databasePath), 'DATABASE_PATH parent')
+  return config
 }
 
 export function createConfig(overrides: Partial<AppConfig> = {}): AppConfig {
@@ -150,6 +226,7 @@ export function createConfig(overrides: Partial<AppConfig> = {}): AppConfig {
       optionalEnv('PROVISIONING_KNOWN_HOSTS_DIR') ?? path.join(dataDir, 'known-hosts'),
     ),
     simulatorEnabled: envBool('SIMULATOR_ENABLED', false),
+    demoMode: envBool('DEMO_MODE', false),
     logLevel: (optionalEnv('LOG_LEVEL') as LogLevel) ?? 'info',
     rawRetentionHours: envInt('RAW_RETENTION_HOURS', 24),
     oneMinuteRetentionDays: envInt('ROLLUP_1M_RETENTION_DAYS', 30),
@@ -205,5 +282,5 @@ export function createConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     console.warn('[config] SIMULATOR_ENABLED=true: simulated machines will be marked in the UI')
   }
 
-  return { ...config, ...overrides }
+  return validateConfig({ ...config, ...overrides })
 }

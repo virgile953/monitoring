@@ -22,9 +22,13 @@ export function envInt(name: string, fallback?: number): number {
     if (fallback !== undefined) return fallback
     throw new ConfigError(`Missing required environment variable ${name}`)
   }
-  const parsed = Number.parseInt(raw, 10)
-  if (!Number.isFinite(parsed))
-    throw new ConfigError(`Environment variable ${name} must be an integer`)
+  if (!/^-?\d+$/.test(raw.trim())) {
+    throw new ConfigError(`Environment variable ${name} must be an integer, got "${raw}"`)
+  }
+  const parsed = Number(raw)
+  if (!Number.isSafeInteger(parsed)) {
+    throw new ConfigError(`Environment variable ${name} is outside the safe integer range`)
+  }
   return parsed
 }
 
