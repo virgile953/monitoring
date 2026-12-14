@@ -415,7 +415,9 @@ function RolloutsPanel() {
                   <PauseIcon />
                 </Button>
               ) : null}
-              {isAdmin && item.status === 'paused' ? (
+              {isAdmin &&
+              item.status === 'paused' &&
+              !(item.options.grouped && item.jobs.some((j) => j.status === 'failed')) ? (
                 <Button
                   size="icon-sm"
                   variant="ghost"
@@ -425,7 +427,9 @@ function RolloutsPanel() {
                   <PlayIcon />
                 </Button>
               ) : null}
-              {isAdmin && item.status === 'failed' ? (
+              {isAdmin &&
+              item.jobs.some((j) => j.status === 'failed') &&
+              !['completed', 'cancelled'].includes(item.status) ? (
                 <Button
                   size="icon-sm"
                   variant="ghost"
@@ -448,6 +452,12 @@ function RolloutsPanel() {
             </div>
           </CardHeader>
           <CardContent className="space-y-1 p-3 pt-0 text-[11px]">
+            {item.architectureProgress?.map((g) => (
+              <div key={g.architecture}>
+                {g.architecture} · {g.completed}/{g.total} completed · {g.failed} failed ·{' '}
+                {g.completed ? 'Verified on at least one target' : 'Awaiting validation'}
+              </div>
+            ))}
             {item.jobs.map((job) => (
               <div
                 key={job.id}

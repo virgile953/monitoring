@@ -546,6 +546,10 @@ describe('release discovery, verified cache and existing deployment integration'
     })
     expect(rollout.status).toBe('running')
     expect(rollout.jobs).toHaveLength(2)
+    expect(rollout.architectureProgress?.map((g) => g.architecture).sort()).toEqual([
+      'amd64',
+      'arm64',
+    ])
     for (const t of mixed.targets)
       expect(
         context.services.db

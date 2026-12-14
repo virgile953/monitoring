@@ -113,6 +113,15 @@ export class RolloutService {
     const rolloutId = randomUUID()
     const options = {
       grouped: Boolean(plan),
+      ...(plan
+        ? {
+            artifacts: groups.map((id) => {
+              const r = this.releases.get(id)!
+              return { id, architecture: r.arch, checksum: r.checksum }
+            }),
+            installed: Object.fromEntries(ordered.map((m) => [m.machineId, m.agentVersion])),
+          }
+        : {}),
       canaryMachineId: canaryId ?? null,
       stopOnFailure: input.stopOnFailure ?? true,
       deferOffline: input.deferOffline ?? false,
@@ -271,12 +280,31 @@ export class RolloutService {
   }
 
   retryFailed(id: string, actor: string): RolloutDTO {
-    this.require(id)
+    const rollout = this.require(id)
+    if (['completed', 'cancelled', 'preparing'].includes(rollout.status))
+      throw new RolloutError('invalid_state', 'Only unfinished deployments may be retried', 409)
     const failed = this.db
       .select()
       .from(provisioningJobs)
       .where(and(eq(provisioningJobs.rolloutId, id), eq(provisioningJobs.status, 'failed')))
       .all()
+    if (rollout.options.grouped) {
+      for (const job of failed) {
+        const candidate = job.releaseId ? this.releases.get(job.releaseId) : null
+        if (
+          !candidate ||
+          !job.machineId ||
+          !this.releases.verifyArtifact(candidate) ||
+          this.releases.preview({ releaseId: candidate.id, machineIds: [job.machineId] }).eligible
+            .length !== 1
+        )
+          throw new RolloutError(
+            'stale_preview',
+            'Failed target must be eligible before retrying',
+            409,
+          )
+      }
+    }
     for (const job of failed) {
       this.db
         .update(provisioningJobs)
@@ -368,7 +396,17 @@ export class RolloutService {
         .run()
       row.status = failed ? 'paused' : 'completed'
     }
+    const artifacts = (row.options.artifacts ?? []) as Array<{ id: string; architecture: string }>
     return {
+      architectureProgress: artifacts.map((artifact) => {
+        const group = jobs.filter((job) => job.releaseId === artifact.id)
+        return {
+          architecture: artifact.architecture,
+          total: group.length,
+          completed: group.filter((j) => j.status === 'completed').length,
+          failed: group.filter((j) => j.status === 'failed').length,
+        }
+      }),
       id: row.id,
       name: row.name,
       status: row.status,

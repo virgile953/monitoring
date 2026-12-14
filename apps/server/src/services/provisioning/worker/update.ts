@@ -1,6 +1,12 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { agentReleases, agentSessions, machines, telemetrySnapshots } from '@monitoring/database'
+import {
+  agentReleases,
+  agentSessions,
+  machines,
+  rollouts,
+  telemetrySnapshots,
+} from '@monitoring/database'
 import { and, desc, eq, gte, isNull } from 'drizzle-orm'
 import { ProvisionError } from '../../../modules/provisioning/errors.ts'
 import type { Step } from '../../../modules/provisioning/lifecycle.ts'
@@ -91,6 +97,24 @@ export async function runUpdate(
       ? ctx.db.select().from(agentReleases).where(eq(agentReleases.id, row.releaseId)).get()
       : null
     if (!release) throw new ProvisionError('release_missing', 'Agent release not found')
+    if (row.rolloutId) {
+      const rollout = ctx.db.select().from(rollouts).where(eq(rollouts.id, row.rolloutId)).get()
+      if (rollout?.options.grouped) {
+        const expected = (
+          rollout.options.artifacts as Array<{ id: string; checksum: string; architecture: string }>
+        ).find((a) => a.id === release.id)
+        const installed = rollout.options.installed as Record<string, string>
+        if (
+          expected?.checksum !== release.checksum ||
+          expected.architecture !== release.arch ||
+          installed[machineId] !== machine.agentVersion
+        )
+          throw new ProvisionError(
+            'artifact_invalid',
+            'Deployment state changed. Re-preview the selected machines.',
+          )
+      }
+    }
     const remoteArch = await ssh.run('uname -m')
     const architecture =
       remoteArch.stdout.trim() === 'aarch64'
