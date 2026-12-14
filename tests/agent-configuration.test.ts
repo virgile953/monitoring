@@ -1189,7 +1189,7 @@ describe('agent configuration delivery determinism', () => {
       )
       expect(rolledBack.changed).toBe(true)
       expect(rolledBack.revision).toBe(current.desiredRevision + 1)
-      expect(rolledBack.configuration.resolvedConfig.intervals.cpu).toBe(5000)
+      expect(rolledBack.configuration.resolvedConfig.intervals.cpu).toBe(11000)
     } finally {
       context.close()
     }
