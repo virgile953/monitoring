@@ -4,23 +4,15 @@ import { agentCommands, machines, speedTests } from '@monitoring/database'
 import type {
   SpeedtestAttempt,
   SpeedtestConfigSnapshot,
-  SpeedtestDirectionMode,
   SpeedtestDTO,
   SpeedtestErrorCode,
-  SpeedtestIpVersion,
-  SpeedtestLaunchOverrides,
-  SpeedtestMode,
   SpeedtestPhase,
   SpeedtestPoint,
   SpeedtestPortStrategy,
   SpeedtestPreviewDTO,
   SpeedtestProgressMessage,
-  SpeedtestSelectionStrategy,
-  SpeedtestServerCandidate,
   SpeedtestServerFallbackEvent,
-  SpeedtestSettingsDTO,
   SpeedtestStatus,
-  SpeedtestTargetKind,
   SpeedtestTransport,
 } from '@monitoring/protocol'
 import {
@@ -28,9 +20,7 @@ import {
   isSpeedtestActiveStatus,
   isSpeedtestErrorCode,
   isSpeedtestTerminalPhase,
-  parsePortExpression,
   SPEEDTEST_RETRYABLE_PORT_CODES,
-  speedtestTargetLabel,
 } from '@monitoring/protocol'
 import { and, desc, eq, inArray, lt } from 'drizzle-orm'
 import type { AppConfig } from '../config.ts'
@@ -52,18 +42,25 @@ import {
   tokensMatch,
 } from '../modules/speedtests/state.ts'
 import type { AgentCommandService } from './agent-commands.ts'
+import {
+  buildHttpPayload,
+  buildIperf3Payload,
+  iperf3Timeout,
+  type ResolvedTarget,
+  type SpeedtestStartOptions,
+} from './speedtest/payload.ts'
+import {
+  applyProgress,
+  type SpeedtestFinalizeInput,
+  terminalFinalizeInput,
+} from './speedtest/progress.ts'
+import { resolveTarget } from './speedtest/target.ts'
 import { SpeedtestError } from './speedtest-errors.ts'
-import type {
-  EffectiveSpeedtestConfig,
-  SpeedtestSettingsService,
-  SpeedtestTrafficEstimate,
-} from './speedtest-settings.ts'
+import type { SpeedtestSettingsService } from './speedtest-settings.ts'
 import { checkTargetHostSyntax } from './speedtest-validation.ts'
 
 const ACTIVE_STATUSES = ['queued', 'running', 'cancel_requested'] as const
 const NEW_AGENT_CAPABILITY = 'speedtest-fallback'
-const MAX_IPERF3_TIMEOUT_MS = 420_000
-const HTTP_ESTIMATED_MULTIPLIER = 1
 
 type TransferKind = 'latency' | 'download' | 'upload'
 
@@ -73,48 +70,6 @@ interface TransferTicket {
   token: string
   expiresAt: number
   remaining: Record<TransferKind, number>
-}
-
-export interface SpeedtestStartOptions {
-  provider?: string
-  host?: string
-  port?: number
-  portExpression?: string
-  durationSeconds?: number
-  mode?: string
-  transport?: SpeedtestTransport
-  serverSelection?: SpeedtestSelectionStrategy
-  preferredServerId?: string
-  serverId?: string
-  direction?: SpeedtestDirectionMode
-  downloadDurationSeconds?: number
-  uploadDurationSeconds?: number
-  warmupSeconds?: number
-  streams?: number
-  reportingIntervalMs?: number
-  ipVersion?: SpeedtestIpVersion
-  interfaceName?: string | null
-  connectionTimeoutMs?: number
-  confirmHighBandwidth?: boolean
-}
-
-interface ResolvedTarget {
-  mode: SpeedtestMode
-  provider: string
-  targetKind: SpeedtestTargetKind
-  effective: EffectiveSpeedtestConfig
-  settings: SpeedtestSettingsDTO
-  candidates: SpeedtestServerCandidate[]
-  primary: SpeedtestServerCandidate | null
-  host: string
-  port: number
-  portExpression: string | null
-  durationSeconds: number
-  timeoutMs: number
-  estimate: SpeedtestTrafficEstimate
-  snapshot: SpeedtestConfigSnapshot
-  /** Present for the legacy self-hosted HTTP transfer mode. */
-  base?: string
 }
 
 /**
@@ -231,8 +186,6 @@ export class SpeedtestService {
     if (target.mode === 'http') {
       const base = target.base ?? this.transferBase()
       const token = randomBytes(24).toString('base64url')
-      const at = (kind: string) =>
-        `${base}/speedtest/${kind}?test=${encodeURIComponent(id)}&token=${encodeURIComponent(token)}`
       ticket = {
         testId: id,
         machineId: input.machineId,
@@ -245,26 +198,17 @@ export class SpeedtestService {
         },
       }
       this.tickets.set(id, ticket)
-      payload = {
-        testId: id,
-        mode: 'http',
-        latencyUrl: at('latency'),
-        downloadUrl: at('download'),
-        uploadUrl: at('upload'),
-        latencyProbes: this.config.speedtestLatencyProbes,
-        downloadDurationMs: this.config.speedtestDownloadDurationMs,
-        uploadDurationMs: this.config.speedtestUploadDurationMs,
-        maxDownloadBytes: this.config.speedtestMaxDownloadBytes,
-        maxUploadBytes: this.config.speedtestMaxUploadBytes,
-        totalTimeoutMs: target.timeoutMs,
-        target: target.portExpression ?? target.host,
-      }
+      payload = buildHttpPayload({ testId: id, base, token, target, config: this.config })
     } else {
-      payload = this.buildIperf3Payload(
-        id,
+      payload = buildIperf3Payload({
+        testId: id,
         target,
-        machine.capabilities.includes(NEW_AGENT_CAPABILITY),
-      )
+        fallbackCapable: machine.capabilities.includes(NEW_AGENT_CAPABILITY),
+        config: this.config,
+        lastSuccessfulPorts: this.lastSuccessfulPorts(
+          target.candidates.map((candidate) => candidate.serverId),
+        ),
+      })
     }
 
     try {
@@ -564,80 +508,13 @@ export class SpeedtestService {
         message.phase === 'cancelled' ||
         message.phase === 'timed_out')
     ) {
-      this.finalize(row, {
-        status: terminalStatus(message.phase),
-        phase: message.phase,
-        latencyMs: message.latencyMs,
-        jitterMs: message.jitterMs,
-        downloadMbps: message.downloadMbps,
-        uploadMbps: message.uploadMbps,
-        bytes: message.bytes,
-        error: message.error,
-        errorCode:
-          message.phase === 'complete'
-            ? null
-            : (errorCode ??
-              (message.phase === 'cancelled'
-                ? 'CANCELLED'
-                : message.phase === 'timed_out'
-                  ? 'TEST_TIMEOUT'
-                  : classifySpeedtestErrorText(message.error))),
-        serverId: message.serverId ?? null,
-        serverName: message.serverName ?? null,
-        serverHost: message.serverHost ?? null,
-        resolvedIp: message.resolvedIp ?? null,
-        transport: message.transport ?? null,
-        downloadPort: message.downloadPort ?? null,
-        uploadPort: message.uploadPort ?? null,
-        effectiveStreams: message.effectiveStreams ?? null,
-        actualDownloadDurationMs: message.actualDownloadDurationMs ?? null,
-        actualUploadDurationMs: message.actualUploadDurationMs ?? null,
-        selectionMs: message.selectionMs ?? null,
-        attempts: message.attempts === undefined ? undefined : attempts,
-        fallbacks: message.serverFallbacks === undefined ? undefined : fallbacks,
-      })
+      this.finalize(row, terminalFinalizeInput(message, errorCode, attempts, fallbacks))
       return true
     }
 
     const now = Date.now()
     const state = this.live.get(message.testId) ?? emptyLiveState(now)
-    state.phase = retryableInProgress ? 'selecting' : message.phase
-    state.progress = retryableInProgress ? Math.min(message.progress, 0.99) : message.progress
-    state.currentMbps = message.currentMbps
-    state.latencyMs = message.latencyMs ?? state.latencyMs
-    state.jitterMs = message.jitterMs ?? state.jitterMs
-    state.downloadMbps = message.downloadMbps ?? state.downloadMbps
-    state.uploadMbps = message.uploadMbps ?? state.uploadMbps
-    state.bytes = Math.max(state.bytes, message.bytes)
-    state.elapsedMs = message.elapsedMs
-    state.updatedAt = now
-    state.serverId = message.serverId ?? state.serverId
-    state.serverName = message.serverName ?? state.serverName
-    state.serverHost = message.serverHost ?? state.serverHost
-    state.resolvedIp = message.resolvedIp ?? state.resolvedIp
-    state.transport = message.transport ?? state.transport
-    state.currentPort = message.currentPort ?? state.currentPort
-    state.downloadPort = message.downloadPort ?? state.downloadPort
-    state.uploadPort = message.uploadPort ?? state.uploadPort
-    state.effectiveStreams = message.effectiveStreams ?? state.effectiveStreams
-    state.actualDownloadDurationMs =
-      message.actualDownloadDurationMs ?? state.actualDownloadDurationMs
-    state.actualUploadDurationMs = message.actualUploadDurationMs ?? state.actualUploadDurationMs
-    state.attempt = message.attempt ?? state.attempt
-    state.maxAttempts = message.maxAttempts ?? state.maxAttempts
-    state.endpoint = message.endpoint ?? state.endpoint
-    state.selectionMs = message.selectionMs ?? state.selectionMs
-    state.errorCode = errorCode ?? state.errorCode
-    if (attempts.length) state.attempts = attempts
-    if (fallbacks.length) state.serverFallbacks = fallbacks
-    if (message.currentMbps !== null && message.currentMbps > 0) {
-      state.points.push({
-        t: message.observedAt,
-        mbps: message.currentMbps,
-        phase: state.phase,
-      })
-      if (state.points.length > MAX_POINTS) state.points.splice(0, state.points.length - MAX_POINTS)
-    }
+    applyProgress(state, message, errorCode, retryableInProgress, now, MAX_POINTS)
     this.live.set(message.testId, state)
 
     const wasQueued = row.status === 'queued'
@@ -760,257 +637,11 @@ export class SpeedtestService {
     input: SpeedtestStartOptions,
     enforceLimits = true,
   ): ResolvedTarget {
-    if (input.mode !== undefined && input.mode !== 'iperf3' && input.mode !== 'http') {
-      throw new SpeedtestError('invalid_mode', 'Speedtest mode must be "iperf3" or "http"', 422)
-    }
-    if (
-      input.durationSeconds !== undefined &&
-      (!Number.isInteger(input.durationSeconds) ||
-        input.durationSeconds < 3 ||
-        input.durationSeconds > 30)
-    ) {
-      throw new SpeedtestError(
-        'invalid_duration',
-        'Test duration must be a whole number between 3 and 30 seconds',
-        422,
-      )
-    }
-    const selection = input.serverSelection
-    const preferredServerId = input.preferredServerId ?? input.serverId
-    const launch = {
-      provider: input.provider,
-      host: input.host,
-      port: input.port,
-      portExpression: input.portExpression,
-      mode: input.mode as SpeedtestMode | undefined,
-      transport: input.transport,
-      serverSelection: selection,
-      preferredServerId,
-      direction: input.direction,
-      downloadDurationSeconds: input.downloadDurationSeconds ?? input.durationSeconds ?? undefined,
-      uploadDurationSeconds: input.uploadDurationSeconds ?? input.durationSeconds ?? undefined,
-      warmupSeconds: input.warmupSeconds,
-      streams: input.streams,
-      reportingIntervalMs: input.reportingIntervalMs,
-      ipVersion: input.ipVersion,
-      interfaceName: input.interfaceName,
-      connectionTimeoutMs: input.connectionTimeoutMs,
-      confirmHighBandwidth: input.confirmHighBandwidth,
-    }
-    const effective = this.settingsService.effective(machine.id, launch as SpeedtestLaunchOverrides)
-    const settings = effective.settings
-    if (effective.provider === 'internal-http' || input.mode === 'http') {
-      const http = this.resolveHttpTarget()
-      const httpSettings: SpeedtestSettingsDTO = {
-        ...settings,
-        downloadDurationSeconds: Math.ceil(this.config.speedtestDownloadDurationMs / 1000),
-        uploadDurationSeconds: Math.ceil(this.config.speedtestUploadDurationMs / 1000),
-        warmupSeconds: 0,
-      }
-      const httpEffective = { ...effective, settings: httpSettings }
-      // HTTP estimates are capped by the byte limits of the transfer endpoints.
-      const estimate: SpeedtestTrafficEstimate = {
-        bytes:
-          (this.config.speedtestMaxDownloadBytes + this.config.speedtestMaxUploadBytes) *
-          HTTP_ESTIMATED_MULTIPLIER,
-        mbps: 1000,
-        directions: 2,
-        secondsPerDirection: 1,
-      }
-      if (enforceLimits) {
-        this.settingsService.assertStartAllowed({
-          machineId: machine.id,
-          settings: httpSettings,
-          estimate,
-          confirmHighBandwidth: effective.confirmHighBandwidth,
-        })
-      }
-      return {
-        mode: 'http',
-        provider: 'internal-http',
-        targetKind: http.targetKind,
-        effective: httpEffective,
-        settings: httpSettings,
-        candidates: [],
-        primary: null,
-        host: http.host,
-        port: http.port,
-        portExpression: null,
-        durationSeconds: Math.max(
-          httpSettings.downloadDurationSeconds,
-          httpSettings.uploadDurationSeconds,
-        ),
-        timeoutMs: this.config.speedtestTimeoutMs,
-        estimate,
-        snapshot: this.snapshotFor(httpEffective, [], null, estimate),
-        base: http.base,
-      }
-    }
-
-    let candidates = this.settingsService.candidates(machine.id, effective)
-    const requestedPorts = effective.portExpression
-      ? parsePortExpression(effective.portExpression, settings.maxExpandedPorts)
-      : null
-    if (requestedPorts && effective.provider !== 'custom') {
-      if (!requestedPorts.valid) {
-        throw new SpeedtestError(
-          'invalid_port',
-          requestedPorts.error ?? 'Invalid port expression',
-          422,
-        )
-      }
-      candidates = candidates
-        .map((candidate) => ({
-          ...candidate,
-          ports: requestedPorts.ports.filter((port) => candidate.ports.includes(port)),
-        }))
-        .filter((candidate) => candidate.ports.length > 0)
-      if (!candidates.length) {
-        throw new SpeedtestError(
-          'invalid_port',
-          'The requested ports are not published by any eligible server',
-          422,
-        )
-      }
-    }
-    const primary = candidates[0] ?? null
-    if (!primary) {
-      throw new SpeedtestError('no_eligible_server', 'No speedtest server is available', 422)
-    }
-    for (const candidate of candidates) {
-      if (!candidate.ports.length) {
-        throw new SpeedtestError(
-          'invalid_port',
-          `${candidate.name} has no validated ports for this test`,
-          422,
-        )
-      }
-    }
-    const estimate = this.settingsService.estimateTraffic(machine.id, effective, candidates)
-    if (enforceLimits) {
-      this.settingsService.assertStartAllowed({
-        machineId: machine.id,
-        settings,
-        estimate,
-        confirmHighBandwidth: effective.confirmHighBandwidth,
-      })
-    }
-    const durationSeconds = Math.max(
-      settings.downloadDurationSeconds,
-      settings.uploadDurationSeconds,
-    )
-    const timeoutMs = this.iperf3Timeout(settings)
-    return {
-      mode: 'iperf3',
-      provider: effective.provider === 'custom' ? 'external-iperf3' : effective.provider,
-      targetKind: effective.provider === 'custom' ? 'custom' : 'external-iperf3',
-      effective,
-      settings,
-      candidates,
-      primary,
-      host: primary.host,
-      port: primary.ports[0] as number,
-      portExpression: effective.portExpression,
-      durationSeconds,
-      timeoutMs,
-      estimate,
-      snapshot: this.snapshotFor(effective, candidates, primary, estimate),
-    }
-  }
-
-  private buildIperf3Payload(
-    testId: string,
-    target: ResolvedTarget,
-    fallbackCapable: boolean,
-  ): Record<string, unknown> {
-    const settings = target.settings
-    if (!fallbackCapable) {
-      // Older agents reject unknown payload fields. Give them one validated
-      // target and port; automatic fallback remains a backend-side choice.
-      return {
-        testId,
-        mode: 'iperf3',
-        targetHost: target.host,
-        targetPort: target.port,
-        durationSeconds: Math.min(target.settings.downloadDurationSeconds, 30),
-        latencyProbes: this.config.speedtestLatencyProbes,
-        totalTimeoutMs: Math.min(target.timeoutMs, 180_000),
-        target: target.primary
-          ? speedtestTargetLabel(target.primary.name, target.host, target.port)
-          : target.host,
-      }
-    }
-    const lastSuccessfulPorts = this.lastSuccessfulPorts(
-      target.candidates.map((candidate) => candidate.serverId),
-    )
-    return {
-      testId,
-      mode: 'iperf3',
-      provider: 'external-iperf3',
-      transport: settings.transport,
-      candidates: target.candidates.map((candidate) => ({
-        serverId: candidate.serverId,
-        name: candidate.name,
-        host: candidate.host,
-        transport: candidate.transport,
-        ports: candidate.ports,
-        maxDurationSeconds: candidate.maxDurationSeconds,
-        maxStreams: candidate.maxStreams,
-        maxBitrateMbps: candidate.maxBitrateMbps,
-        directions: candidate.directions,
-      })),
-      lastSuccessfulPorts,
-      portStrategy: settings.retry.portStrategy,
-      retry: {
-        onBusy: settings.retry.onBusy,
-        onRefused: settings.retry.onRefused,
-        onTimeout: settings.retry.onTimeout,
-        maxPortAttempts: settings.retry.maxPortAttempts,
-        minDelayMs: settings.retry.minRetryDelayMs,
-        maxDelayMs: settings.retry.maxRetryDelayMs,
-      },
-      serverFallbackEnabled: settings.serverFallbackEnabled,
-      maxServersAttempted: settings.maxServersAttempted,
-      selectionDeadlineMs: settings.selectionDeadlineMs,
-      downloadDurationSeconds: settings.downloadDurationSeconds,
-      uploadDurationSeconds: settings.uploadDurationSeconds,
-      warmupSeconds: settings.warmupSeconds,
-      streams: settings.streams,
-      reportingIntervalMs: settings.reportingIntervalMs,
-      ipVersion: settings.ipVersion,
-      interfaceName: settings.interfaceName,
-      connectionTimeoutMs: settings.connectionTimeoutMs,
-      direction: settings.direction,
-      latencyProbes: this.config.speedtestLatencyProbes,
-      totalTimeoutMs: target.timeoutMs,
-      maxTestBytes: this.maxTestBytes(target.estimate, settings),
-      maxAggregateBitrateMbps: settings.maxAggregateBitrateMbps,
-      allowPrivateTargets: settings.allowPrivateTargets,
-      trustedPrivateCidrs: settings.trustedPrivateCidrs,
-      target: target.primary
-        ? `${target.primary.name} · ${target.host}:${target.port}`
-        : target.host,
-    }
-  }
-
-  private iperf3Timeout(settings: SpeedtestSettingsDTO): number {
-    const latencyBudget = this.config.speedtestLatencyProbes * 5_000
-    const transferBudget =
-      (settings.downloadDurationSeconds +
-        settings.uploadDurationSeconds +
-        settings.warmupSeconds * 2) *
-        1000 +
-      25_000
-    return Math.min(
-      MAX_IPERF3_TIMEOUT_MS,
-      Math.max(30_000, settings.selectionDeadlineMs + transferBudget + latencyBudget + 15_000),
-    )
-  }
-
-  private maxTestBytes(estimate: SpeedtestTrafficEstimate, settings: SpeedtestSettingsDTO): number {
-    return Math.min(
-      settings.maxEstimatedTrafficBytes,
-      Math.max(estimate.bytes * 2, estimate.bytes + 256 * 1024 * 1024),
+    return resolveTarget(
+      { config: this.config, settings: this.settingsService },
+      machine,
+      input,
+      enforceLimits,
     )
   }
 
@@ -1034,79 +665,6 @@ export class SpeedtestService {
       if (port) result[row.serverId] = port
     }
     return result
-  }
-
-  private snapshotFor(
-    effective: EffectiveSpeedtestConfig,
-    candidates: SpeedtestServerCandidate[],
-    primary: SpeedtestServerCandidate | null,
-    estimate: SpeedtestTrafficEstimate | null,
-  ): SpeedtestConfigSnapshot {
-    const settings = effective.settings
-    return {
-      provider: effective.provider === 'custom' ? 'external-iperf3' : effective.provider,
-      transport: settings.transport,
-      serverSelection: settings.serverSelection,
-      preferredRegion: settings.preferredRegion,
-      serverId: primary?.serverId ?? null,
-      serverName: primary?.name ?? null,
-      serverHost: primary?.host ?? null,
-      portExpression: effective.portExpression,
-      country: primary?.country ?? null,
-      region: primary?.region ?? null,
-      capacityMbps: primary?.capacityMbps ?? null,
-      candidates,
-      direction: settings.direction,
-      downloadDurationSeconds: settings.downloadDurationSeconds,
-      uploadDurationSeconds: settings.uploadDurationSeconds,
-      warmupSeconds: settings.warmupSeconds,
-      streams: settings.streams,
-      reportingIntervalMs: settings.reportingIntervalMs,
-      ipVersion: settings.ipVersion,
-      interfaceName: settings.interfaceName,
-      connectionTimeoutMs: settings.connectionTimeoutMs,
-      portStrategy: settings.retry.portStrategy,
-      retry: settings.retry,
-      serverFallbackEnabled: settings.serverFallbackEnabled,
-      maxServersAttempted: settings.maxServersAttempted,
-      selectionDeadlineMs: settings.selectionDeadlineMs,
-      maxDurationSeconds: settings.maxDurationSeconds,
-      maxStreams: settings.maxStreams,
-      maxBitrateMbps: settings.maxAggregateBitrateMbps,
-      maxEstimatedTrafficBytes: settings.maxEstimatedTrafficBytes,
-      highBandwidthThresholdBytes: settings.highBandwidthThresholdBytes,
-      estimatedTrafficBytes: estimate?.bytes ?? 0,
-    }
-  }
-
-  private resolveHttpTarget(): {
-    host: string
-    port: number
-    targetKind: SpeedtestTargetKind
-    base: string
-  } {
-    const base = this.transferBase()
-    const parsed = new URL(base)
-    const baseHost = parsed.host
-    const knownHosts = new Set(
-      [this.config.appUrl, this.config.agentPublicUrl]
-        .map((value) => {
-          try {
-            return new URL(value).host
-          } catch {
-            return ''
-          }
-        })
-        .filter(Boolean),
-    )
-    const monitoringServer = knownHosts.has(baseHost)
-    const port = parsed.port ? Number(parsed.port) : parsed.protocol === 'https:' ? 443 : 80
-    return {
-      host: parsed.hostname,
-      port,
-      targetKind: monitoringServer ? 'monitoring-server' : 'custom',
-      base,
-    }
   }
 
   private onCommandComplete(input: {
@@ -1234,33 +792,7 @@ export class SpeedtestService {
     })
   }
 
-  private finalize(
-    row: typeof speedTests.$inferSelect,
-    input: {
-      status: SpeedtestStatus
-      phase: SpeedtestPhase
-      latencyMs?: number | null
-      jitterMs?: number | null
-      downloadMbps?: number | null
-      uploadMbps?: number | null
-      bytes?: number | null
-      error?: string | null
-      errorCode?: SpeedtestErrorCode | null
-      serverId?: string | null
-      serverName?: string | null
-      serverHost?: string | null
-      resolvedIp?: string | null
-      transport?: SpeedtestTransport | null
-      downloadPort?: number | null
-      uploadPort?: number | null
-      effectiveStreams?: number | null
-      actualDownloadDurationMs?: number | null
-      actualUploadDurationMs?: number | null
-      selectionMs?: number | null
-      attempts?: SpeedtestAttempt[]
-      fallbacks?: SpeedtestServerFallbackEvent[]
-    },
-  ): void {
+  private finalize(row: typeof speedTests.$inferSelect, input: SpeedtestFinalizeInput): void {
     const state = this.live.get(row.id)
     const now = Date.now()
     const points = state?.points ?? []
@@ -1394,7 +926,8 @@ export class SpeedtestService {
         maxUploadBytes: this.config.speedtestMaxUploadBytes,
         totalTimeoutMs:
           row.mode === 'iperf3'
-            ? this.iperf3Timeout(
+            ? iperf3Timeout(
+                this.config,
                 snapshot
                   ? {
                       ...DEFAULT_SPEEDTEST_SETTINGS,
