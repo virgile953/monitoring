@@ -1,0 +1,47 @@
+name: Release verification
+
+on:
+  pull_request:
+  push:
+    branches: [master, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-verify-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Build, sign with ephemeral test identity, and verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.27.5"
+          cache-dependency-path: apps/agent/go.sum
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Release engineering tests
+        run: bun run test:release
+      - name: Dry-run signed release build with ephemeral test key
+        run: bun run release:dry-run --component all --output "$RUNNER_TEMP/dry-run"
+      - name: Verify generated release set
+        run: bun run release:verify "$RUNNER_TEMP/dry-run" --key "$RUNNER_TEMP/dry-run/dry-run-public-key.pem"
+      - name: Upload review artifacts (test-signed, publication disabled)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-dry-run-test-signed
+          path: ${{ runner.temp }}/dry-run
+          retention-days: 7
+          if-no-files-found: error
