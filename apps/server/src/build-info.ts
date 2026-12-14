@@ -56,11 +56,7 @@ export function loadVersionManifest(): VersionManifest {
 }
 
 export type InstallationMethod =
-  | 'docker-compose'
-  | 'dokploy'
-  | 'native-linux'
-  | 'development'
-  | 'unknown'
+  'docker-compose' | 'dokploy' | 'native-linux' | 'development' | 'unknown'
 
 export function normalizeInstallationMethod(value: string | undefined): InstallationMethod {
   switch (value?.trim().toLowerCase()) {

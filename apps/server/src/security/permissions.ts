@@ -15,11 +15,7 @@ export type UserRole = 'admin' | 'viewer'
 export type RouteRequirement = 'authenticated' | 'admin' | 'admin-fresh'
 
 export type PermissionCategory =
-  | 'authentication'
-  | 'authorization'
-  | 'configuration'
-  | 'availability'
-  | 'demonstration'
+  'authentication' | 'authorization' | 'configuration' | 'availability' | 'demonstration'
 
 export type PermissionReasonCode =
   | 'allowed'

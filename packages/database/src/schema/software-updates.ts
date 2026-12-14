@@ -59,13 +59,7 @@ export const releaseCatalogEntries = sqliteTable(
 )
 
 export type ArtifactDownloadStatus =
-  | 'available'
-  | 'queued'
-  | 'downloading'
-  | 'verifying'
-  | 'ready'
-  | 'failed'
-  | 'removed'
+  'available' | 'queued' | 'downloading' | 'verifying' | 'ready' | 'failed' | 'removed'
 
 export const artifactDownloads = sqliteTable(
   'artifact_downloads',

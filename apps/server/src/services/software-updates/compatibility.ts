@@ -88,11 +88,7 @@ export function resolveServerAvailability(input: {
 }
 
 export type ArtifactAvailability =
-  | 'absent'
-  | 'not_downloaded'
-  | 'ready'
-  | 'verification_failed'
-  | 'failed'
+  'absent' | 'not_downloaded' | 'ready' | 'verification_failed' | 'failed'
 
 export function resolveAgentAvailability(input: {
   installedVersion: string | null
