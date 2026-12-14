@@ -1,5 +1,8 @@
+import { mkdirSync } from 'node:fs'
 import { expect, type Page, test } from '@playwright/test'
 import { openDashboard } from './helpers'
+
+const screenshotDir = '/tmp/opencode/phase76-screenshots'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -211,6 +214,11 @@ test('dirty machine draft survives a concurrent admin update and resolves explic
     await expect(notice).toContainText(
       'This configuration changed while you were editing it. Your unsaved changes have been preserved.',
     )
+    mkdirSync(screenshotDir, { recursive: true })
+    await pageA.screenshot({
+      path: `${screenshotDir}/conflict-notice-1280x720.png`,
+      fullPage: true,
+    })
     await expect(pageA.locator('#collector-interval-cpu')).toHaveValue('18000')
     await expect(cardA.getByRole('button', { name: 'Preview override changes' })).toBeDisabled()
     await notice.getByTestId('conflict-reapply').click()
@@ -285,6 +293,8 @@ test('rejected config retries honestly and offline config stays pending', async 
   await openMachineConfiguration(page, 'SIM-Homelab')
   await expect(page.getByText('Rejected').first()).toBeVisible()
   await expect(page.getByText('invalid_interval').first()).toBeVisible()
+  mkdirSync(screenshotDir, { recursive: true })
+  await page.screenshot({ path: `${screenshotDir}/rejected-1280x720.png`, fullPage: true })
   await page.getByRole('button', { name: 'Retry delivery' }).click()
   await expect(page.getByText('Delivery retry queued').first()).toBeVisible()
   const homelab = await getMachineConfiguration(page, 'SIM-Homelab')
@@ -292,6 +302,7 @@ test('rejected config retries honestly and offline config stays pending', async 
 
   await openMachineConfiguration(page, 'SIM-Offline-Backup')
   await expect(page.getByText('Offline — pending delivery').first()).toBeVisible()
+  await page.screenshot({ path: `${screenshotDir}/offline-1280x720.png`, fullPage: true })
   await page.locator('#collector-interval-cpu').fill('18000')
   const card = page
     .locator('[data-slot="card"]')
