@@ -16,7 +16,7 @@
     },
     "apps/server": {
       "name": "@monitoring/server",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "dependencies": {
         "@monitoring/database": "workspace:*",
         "@monitoring/protocol": "workspace:*",
@@ -34,7 +34,7 @@
     },
     "apps/web": {
       "name": "@monitoring/web",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "dependencies": {
         "@monitoring/protocol": "workspace:*",
         "@monitoring/shared": "workspace:*",
@@ -82,7 +82,7 @@
     },
     "packages/database": {
       "name": "@monitoring/database",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "dependencies": {
         "@monitoring/shared": "workspace:*",
         "drizzle-orm": "^0.45.4",
@@ -93,7 +93,7 @@
     },
     "packages/protocol": {
       "name": "@monitoring/protocol",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "dependencies": {
         "@monitoring/shared": "workspace:*",
         "zod": "^4.6.7",
@@ -101,7 +101,7 @@
     },
     "packages/provisioning": {
       "name": "@monitoring/provisioning",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "dependencies": {
         "@monitoring/database": "workspace:*",
         "@monitoring/shared": "workspace:*",
@@ -111,7 +111,7 @@
     },
     "packages/shared": {
       "name": "@monitoring/shared",
-      "version": "0.1.0",
+      "version": "0.1.1",
     },
   },
   "packages": {

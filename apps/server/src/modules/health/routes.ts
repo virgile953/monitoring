@@ -3,13 +3,19 @@ import { PROTOCOL_VERSION } from '@monitoring/shared'
 import { sql } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import type { AppEnv } from '../../auth/types.ts'
+import { getServerBuildInfo } from '../../build-info.ts'
 import type { AppDependencies } from '../../http/types.ts'
 
 export function registerHealthRoutes(app: Hono<AppEnv>, deps: AppDependencies): void {
   const { services } = deps
 
   app.get('/api/v1/health', (c) =>
-    c.json({ status: 'ok', version: '0.1.0', protocolVersion: PROTOCOL_VERSION, time: Date.now() }),
+    c.json({
+      status: 'ok',
+      version: getServerBuildInfo().version,
+      protocolVersion: PROTOCOL_VERSION,
+      time: Date.now(),
+    }),
   )
 
   app.get('/api/v1/ready', (c) => {
