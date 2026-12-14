@@ -219,6 +219,16 @@ describe('software update compatibility resolver', () => {
       entries: [stable],
     }
     expect(
+      resolveAgentAvailability({
+        ...base,
+        entries: [
+          { ...stable, minimumServerVersion: '0.2.0' },
+          makeAgentEntry({ version: '0.6.4', channel: 'stable', artifacts }),
+        ],
+        artifactAvailability: () => 'ready',
+      }).availableVersion,
+    ).toBe('0.6.4')
+    expect(
       resolveAgentAvailability({ ...base, artifactAvailability: () => 'not_downloaded' }).state,
     ).toBe('artifact_not_downloaded')
     expect(resolveAgentAvailability({ ...base, artifactAvailability: () => 'ready' }).state).toBe(
@@ -400,6 +410,7 @@ describe('release discovery, verified cache and existing deployment integration'
       ],
       artifacts: {
         'monitoring-agent-0.7.0-linux-amd64': agentAmd,
+        'monitoring-agent-0.7.0-linux-arm64': Buffer.from('arm64'),
         'monitoring-server-0.2.0-linux-amd64.tar.gz': serverAmd,
       },
     })
@@ -470,6 +481,43 @@ describe('release discovery, verified cache and existing deployment integration'
     expect(repo.requests.some((request) => request.ifNoneMatch?.includes('catalog-v1'))).toBe(true)
     expect(context.services.softwareUpdates.overview().releases).toHaveLength(2)
 
+    const arm = enrollMachine(context)
+    const source = context.services.db
+      .select()
+      .from(machines)
+      .where(eq(machines.id, machine.machineId))
+      .get()!
+    context.services.db
+      .update(machines)
+      .set({
+        managementEnabled: true,
+        sshHost: source.sshHost,
+        sshUsername: source.sshUsername,
+        sshCredentialRef: source.sshCredentialRef,
+        sshHostKeyFingerprint: source.sshHostKeyFingerprint,
+        passwordlessSudo: true,
+        architecture: 'aarch64',
+        status: 'online',
+        agentVersion: '0.6.3',
+      })
+      .where(eq(machines.id, arm.machineId))
+      .run()
+    const artifact = overview.releases
+      .find((r) => r.component === 'agent')!
+      .artifacts.find((a) => a.architecture === 'arm64')!
+    context.services.softwareUpdates.queueDownload(artifact.id, 'admin')
+    await waitFor(
+      'arm64',
+      5000,
+      () => context.services.softwareUpdates.cache.get(artifact.id)?.status === 'ready',
+    )
+    const mixed = context.services.softwareUpdates.agentUpdatePreview({ version: '0.7.0' })
+    expect(mixed.summary.eligible).toBe(2)
+    const armOnly = context.services.softwareUpdates.agentUpdatePreview({
+      version: '0.7.0',
+      machineIds: [arm.machineId],
+    })
+    expect(armOnly.releaseInventoryId).toBe(armOnly.targets[0]!.releaseId)
     // Preview and apply reuse the existing rollout service and canary semantics.
     const preview = context.services.softwareUpdates.agentUpdatePreview({
       version: '0.7.0',
@@ -483,15 +531,28 @@ describe('release discovery, verified cache and existing deployment integration'
     )
     const rollout = await context.services.rollouts.create({
       releaseId: preview.releaseInventoryId!,
-      machineIds: [machine.machineId],
-      canaryMachineId: machine.machineId,
+      machineIds: mixed.targets.map((t) => t.machineId),
+      releaseByMachine: new Map(mixed.targets.map((t) => [t.machineId, t.releaseId!])),
+      canaryMachineId: arm.machineId,
       actor: 'admin',
     })
     expect(rollout.status).toBe('running')
-    expect(rollout.jobs).toHaveLength(1)
-    expect(context.services.db.select().from(provisioningJobs).all()[0]?.releaseId).toBe(
-      preview.releaseInventoryId,
-    )
+    expect(rollout.jobs).toHaveLength(2)
+    for (const t of mixed.targets)
+      expect(
+        context.services.db
+          .select()
+          .from(provisioningJobs)
+          .where(eq(provisioningJobs.machineId, t.machineId))
+          .get()?.releaseId,
+      ).toBe(t.releaseId)
+    expect(
+      context.services.db
+        .select()
+        .from(provisioningJobs)
+        .where(eq(provisioningJobs.machineId, machine.machineId))
+        .get()?.releaseId,
+    ).toBe(preview.releaseInventoryId)
     // Active rollout protects the artifact from removal.
     expect(() => context.services.softwareUpdates.removeArtifact(agentRow.id, 'admin')).toThrow(
       /active rollout/,
