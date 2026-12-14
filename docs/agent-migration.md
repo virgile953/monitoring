@@ -51,7 +51,7 @@ migration does not require re-enrolling the machine or changing the systemd unit
    ```bash
    sudo systemctl stop monitoring-agent
    sudo cp /usr/local/bin/monitoring-agent /usr/local/bin/monitoring-agent-0.3.0
-   sudo install -m 0755 monitoring-agent-0.6.1-linux-amd64 /usr/local/bin/monitoring-agent
+   sudo install -m 0755 monitoring-agent-0.6.2-linux-amd64 /usr/local/bin/monitoring-agent
    sudo systemctl start monitoring-agent
    ```
 

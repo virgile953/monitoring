@@ -35,7 +35,7 @@ sudo journalctl -u monitoring-agent -f
   installer, and confirm the new session replaces the old one.
 - **Version update:** a controlled update is initiated per machine, verifies the artifact checksum,
   atomically replaces the binary, restarts and verifies heartbeat/version; failure restores the
-  `.previous` binary. The signed `stable` release is the Go agent `0.6.1`, which advertises
+  `.previous` binary. The signed `stable` release is the Go agent `0.6.2`, which advertises
   `speedtest-fallback`. The Bun `0.3.0`
   entries remain available only as history.
 

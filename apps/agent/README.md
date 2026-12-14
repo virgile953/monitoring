@@ -5,8 +5,8 @@ same protocol v1 and reads the same `agent.json` format as the retired TypeScrip
 with existing servers, service units and fleet tooling. The optional `//go:build linux` collectors
 read `/proc`, `/sys`, systemd and Docker sockets directly.
 
-Current Go-agent version: **0.6.1**, published in the signed manifest as `stable` for
-`linux/amd64` and `linux/arm64`. 0.6.1 adds the `monitoring_config.v1` capability and
+Current Go-agent version: **0.6.2**, published in the signed manifest as `stable` for
+`linux/amd64` and `linux/arm64`. 0.6.2 adds the `monitoring_config.v1` capability and
 centralized configuration snapshot/ack handling; `speedtest-fallback` remains supported.
 
 ## Requirements and layout
@@ -38,14 +38,14 @@ Local development binaries:
 cd apps/agent
 make build
 # or
-VERSION=0.6.1 ./scripts/build.sh
+VERSION=0.6.2 ./scripts/build.sh
 ```
 
 The build uses `CGO_ENABLED=0`, `GOOS=linux`, `-trimpath`, and writes:
 
 ```text
-dist/monitoring-agent-go-0.6.1-linux-amd64
-dist/monitoring-agent-go-0.6.1-linux-arm64
+dist/monitoring-agent-go-0.6.2-linux-amd64
+dist/monitoring-agent-go-0.6.2-linux-arm64
 dist/SHA256SUMS
 ```
 
@@ -286,7 +286,7 @@ Unsupported tools/methods produce an explicit error with null RTT where no measu
 
 ## Remaining differences and limitations
 
-- **Release identity:** the Go agent reports `0.6.1`, advertises `monitoring_config.v1` and `speedtest-fallback` and is
+- **Release identity:** the Go agent reports `0.6.2`, advertises `monitoring_config.v1` and `speedtest-fallback` and is
   published in the signed manifest as `stable`; `latestCompatible` selects it over the historical
   Bun `0.3.0` release, which remains in the manifest for verifiability.
 - **Disk field mapping correction:** the legacy Bun collector reads `reads completed` as sectors
