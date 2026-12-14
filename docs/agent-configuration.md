@@ -98,27 +98,45 @@ Migration `0010_agent_configuration.sql` adds four SQLite tables:
   profile reference, reason, timestamp). `(machine_id, revision)` is unique.
 
 Changes that affect a managed machine create a new monotonically increasing desired revision for
-that machine; metadata-only profile edits (name/description) do not create revisions. Each new
-revision also receives a fresh generation identifier, while resolution uses both revision and
-generation plus a canonical SHA-256 digest over `{mode, config}`. The digest establishes equality
-and reconciliation only; it is not an authentication mechanism.
+that machine; metadata-only profile edits (name/description) and equivalent overrides that do not
+change the effective digest do not create revisions. Resolution uses the generation identifier
+plus revision and a canonical SHA-256 digest over `{mode, config}`. A generation stays stable until
+an administrator explicitly renews it (for example to resolve an out-of-sync/agent-ahead machine);
+ordinary revisions never silently reset generation precedence. The digest establishes equality and
+reconciliation only; it is not an authentication mechanism.
 
 Rollback resolves the historical snapshot and creates a **new** revision with the restored
-effective configuration; existing revisions are never rewritten or reused, and shared profiles are
-never mutated by a rollback. Revisions are retained with a bounded per-machine history while always
-preserving the current desired, last applied and last failure revisions. Configuration snapshots
-contain no secrets.
+effective configuration, even when the restored configuration equals the current one; existing
+revisions are never rewritten or reused, and shared profiles are never mutated by a rollback.
+Revision retention is bounded per machine while always preserving the current desired, last applied
+and last failure revisions; pruning is set-based in bounded chunks. Configuration snapshots contain
+no secrets.
 
 All mutations validate first, resolve affected machines, persist row changes and revisions inside
 an SQLite transaction, commit, and only then publish over WebSocket. WebSocket operations are never
 performed inside a SQLite transaction. Pending desired state is durable, so a crash or restart
 recovers delivery from the database rather than from an in-memory queue.
 
-Optimistic concurrency uses `expectedVersion` for defaults/profiles/machines/bulk applies, returning
-`409 version_conflict` with the current version. Previews return a fingerprint; applying a
-global/profile/machine/bulk/ownership/rollback plan requires the matching `previewFingerprint` and
-returns `409 stale_preview` if the resolved plan changed, so a stale preview cannot be applied.
-The UI keeps drafts and offers reload/re-preview on conflict.
+Optimistic concurrency requires an explicit `expectedVersion` on defaults, profile update/delete,
+machine configuration/reset/retry and rollback mutations. Omitting it returns
+`409 version_required`; a mismatched version returns `409 version_conflict` with the current
+version. Bulk apply binds the per-machine versions and action in its preview fingerprint instead.
+
+Previews return a server-issued fingerprint and expiry (15 minutes). The server keeps a bounded
+in-memory registry of issued fingerprints; applying a global/profile/machine/bulk/ownership/rollback
+plan requires the matching fingerprint and returns `409 stale_preview` if the resolved plan changed
+or `409 preview_expired` if the preview expired or the server restarted. Client-supplied
+timestamps are never trusted and no preview rows are persisted. Normal heartbeats, acknowledgements
+and delivery-status updates do not change the preview fingerprint; configuration, assignment,
+version, capability and target changes do. Global/profile/bulk apply with required previews
+requires a previously issued preview fingerprint.
+
+The dashboard keeps the original baseline, latest server snapshot and current draft separate. A
+clean background refresh updates the form, while a dirty draft is preserved across live updates,
+marked stale and shows a conflict notice with original/latest/draft values, explicit reapply or
+discard/reload actions, disabled stale apply and a before-unload warning. Reapply drops only
+conflicting fields to the latest server value and keeps non-conflicting edits for a new preview.
+The same conflict notice is used by machine overrides, global defaults and profile editing.
 
 Deleting a profile that is assigned to machines returns an impact summary and requires one explicit
 strategy: reassign to another profile, return assigned machines to global defaults, or preserve the
@@ -147,17 +165,28 @@ Delivery state per machine includes `local`, `pending`, `delivering`, `awaiting-
 `synchronized`, `pending-reconnect`, `rejected`, `out-of-sync`, `unsupported` and `limited`.
 Offline machines may be synchronized at an older revision or pending a newer desired revision; the
 UI displays distinct ownership, desired and applied states. Reconnect sends only the latest desired
-snapshot, never an obsolete chain of revisions. Duplicate snapshots and duplicate acks are
-idempotent. Same-generation lower revisions and conflicting digests at the same revision are
-rejected; stale acks cannot mark a newer desired revision applied. If an agent reports a revision
-ahead of the server (for example after restoring an older database), the server marks the machine
-`out-of-sync` instead of overwriting the newer agent config; an administrator can issue a new
-generation/renewal to reconcile deliberately.
+snapshot, never an obsolete chain of revisions. A fresh connection still receives the latest
+snapshot for cache repair when already synchronized or previously rejected, but preparing or
+confirming that reconnect does not rewrite or degrade synchronized/limited/rejected state.
+Duplicate snapshots and duplicate acks are idempotent and no-op processing avoids database writes
+and dashboard events when nothing changed. Same-generation lower revisions and conflicting digests
+at the same revision are rejected; a same-revision digest conflict reported by an agent is surfaced
+as `out-of-sync` with failure code `revision_conflict`. Stale acks cannot mark a newer desired
+revision applied.
+
+When an agent rejects a stale or conflicting snapshot, it also reports its actually active
+configuration state using the existing `config_applied` schema (revision, generation, digest,
+effective configuration, limitations and collector lists). This allows a server restored from an
+older backup to learn that the agent is ahead and mark the machine `out-of-sync`
+(`agent_ahead_of_server`) without requiring a new protocol message or discarding the newer agent
+cache. Historical servers simply ignore the unknown revision. An administrator resolves the
+discrepancy by renewing the generation and resending through the previewed retry flow.
 
 Delivery uses one bounded retry timer and exponential backoff with a finite attempt limit. Transport
 timeouts mark the machine `out-of-sync` after exhaustion; permanent rejections are retained with
-their reason code and are not resent in a busy loop. Manual retry can resend the latest revision;
-renewing the generation is available for out-of-sync/agent-ahead recovery.
+their reason code and are not resent in a timer loop. They can recover through reconnect/cache
+repair, a new desired revision, capability/local-policy change, or explicit manual retry; renewing
+the generation is available for out-of-sync/agent-ahead recovery.
 
 Legacy agents without the capability continue enrollment, authentication, heartbeat, telemetry,
 inventory and reconnect unchanged. They are marked `unsupported` for configuration management with
@@ -180,9 +209,17 @@ configuration (including all bounds and known collectors) before applying. Local
 }
 ```
 
-When remote management is disabled locally, managed snapshots are rejected with `blocked_local` and
-the local monitoring configuration remains active. Locally allowed collectors/interval minimums are
-applied without silent clamping and reported as a limited acknowledgement.
+Local ownership policy is resolved consistently on every path. When remote management is disabled
+locally, managed snapshots (including duplicate delivery of a previously accepted revision, new
+revisions and startup cache restoration) are rejected with `blocked_local`, and the complete local
+monitoring configuration remains active across offline startup, restart and reconnect. A valid
+managed cache is retained as inactive metadata (`inactive: true`) for reconciliation, never
+applied automatically; disabling or changing local ownership never writes the local `agent.json`
+and never loses identity, credentials or enrollment state. Re-enabling remote management requires
+an explicit server snapshot before the cached overlay can become active again. Locally allowed
+collectors/interval minimums are applied without silent clamping and reported as a limited
+acknowledgement, and the agent reports its actual active state after rejecting stale/conflicting
+snapshots.
 
 Accepted managed snapshots are persisted atomically before runtime application; if persistence
 fails the agent reports `persistence_failure` and keeps the last working configuration. The cache is
@@ -224,9 +261,11 @@ documents or secrets; delivery retries and heartbeats do not flood the audit log
 
 Demonstration mode allows these configuration mutations only against synthetic simulated machines
 through the simulated delivery path, with external publishing guarded by
-`assertExternalExecutionAllowed`; no real agent is contacted. The demo seed includes shared profiles,
-per-machine overrides, an offline pending machine, a rejected revision, a local machine and an
-unsupported legacy agent.
+`assertExternalExecutionAllowed`; no real agent is contacted. Non-production simulator-enabled test
+servers also route only `machines.simulated` machines through that deterministic simulated adapter,
+while the production guard and execution assertion remain in force. The demo seed includes shared
+profiles, per-machine overrides, an offline pending machine, a rejected revision, a local machine
+and an unsupported legacy agent.
 
 ## Upgrade and rollback notes
 
@@ -236,6 +275,40 @@ agents keep local behavior when no snapshot arrives. Restoring an older database
 configuration state does not overwrite a newer agent cache: the agent rejects stale generations and
 the server detects agent-ahead state as out-of-sync. Rollback of application code retains the new
 tables harmlessly.
+
+## Server and dashboard structure
+
+The backend keeps `service.ts` as a composition facade over focused modules under
+`apps/server/src/services/agent-configuration/`: `state.ts` (machine state and DTO assembly),
+`planner.ts` (authoritative effective/rollback planning), `writer.ts` (plan authorization and
+transactional revision writes), `catalog-reads.ts`, `profiles.ts`, `global-defaults.ts`,
+`profile-deletion.ts`, `machine-operations.ts`, `bulk-operations.ts`, `revisions.ts`,
+`previews.ts` (bounded expiry registry), `delivery.ts` (single-timer delivery, reconciliation and
+ack state machine), `mappers.ts`, `resolver.ts`, `helpers.ts`, `common.ts` and `types.ts`.
+Preview and apply share the same planner; multi-machine writes own one SQLite transaction and
+publish only after commit.
+
+The dashboard feature is split into `features/agent-configuration/machine/` cards/dialogs,
+`hooks/` draft/bulk helpers, and `overview/` summary/filter/table/bulk components.
+`use-configuration-draft` owns baseline/latest/draft/stale state so live query refreshes cannot
+discard dirty input. Use `bun run benchmark:configuration` for configuration-specific performance
+measurements; see `docs/benchmarks.md`.
+
+## Troubleshooting
+
+- `409 preview_expired`: generate a fresh preview; edits are preserved. Previews intentionally do
+  not survive a server restart.
+- `409 version_required` / `version_conflict`: reload the latest record and reapply or review the
+  preserved draft.
+- `out-of-sync` with `agent_ahead_of_server`: the agent is running a newer revision than this
+  server (often after database restore). Review the discrepancy and renew the generation to
+  reconcile; the server does not silently overwrite the agent.
+- `rejected` with `blocked_local`: local `disableRemoteManagement` is authoritative. Fix local
+  intent on the agent before retrying; the server cannot override it.
+- `limited`: the agent applied the revision subject to local restrictions; inspect applied
+  limitations and effective configuration.
+- `pending-reconnect`: desired state is durable; the agent receives only the latest snapshot when it
+  reconnects.
 
 ## Compatibility verification
 

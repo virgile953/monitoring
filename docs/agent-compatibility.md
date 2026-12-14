@@ -97,6 +97,15 @@ required when the local configuration file identity/server/credential/data-direc
 because those values are read at process start; those values are never sent over the live
 configuration channel. See [agent-configuration.md](agent-configuration.md).
 
+The compatibility guarantee also covers local ownership: a current agent with
+`disableRemoteManagement` keeps its complete local monitoring configuration across startup, cache
+restoration, reconnect and duplicate delivery, and does not reactivate an inactive cached overlay
+without an explicit server snapshot. When rejecting a stale/conflicting snapshot, the current agent
+sends an additional existing-schema `config_applied` report of its active state; previous servers
+ignore the unknown revision while current servers surface `out-of-sync`/agent-ahead for deliberate
+generation renewal. Previous agents continue receiving only the legacy empty config and are never
+marked synchronized or sent versioned snapshot fields.
+
 ## Upgrade and rollback
 
 1. Enroll and run an agent only from the signed release manifest (see [release-signing.md](release-signing.md)).

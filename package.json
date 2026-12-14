@@ -43,6 +43,7 @@
     "agent:build": "bun run scripts/build-agent.ts",
     "package:deploy": "bun run scripts/package-deploy.ts",
     "benchmark": "bun run scripts/benchmark.ts",
+    "benchmark:configuration": "bun run scripts/configuration-benchmark.ts",
     "benchmark:soak": "bun run scripts/soak.ts",
     "quality:check": "bun run scripts/quality-check.ts",
     "quality:report": "bun run scripts/quality-report.ts",

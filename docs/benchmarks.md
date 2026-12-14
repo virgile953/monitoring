@@ -147,6 +147,66 @@ row per process per five-second sample.
 Re-run the benchmark after schema, index or protocol changes. Do not publish new numbers without
 recording the host, workload and command used.
 
+## Centralized configuration benchmark
+
+`bun run benchmark:configuration` measures the centralized configuration service against an
+isolated temporary SQLite database with synthetic machines. It refuses `NODE_ENV=production` and
+never contacts agents or networks. Parameters are environment-configurable:
+
+- `BENCH_CONFIG_FLEETS=10,50,100,250` (fleet sizes)
+- `BENCH_CONFIG_PROFILES=5`, `BENCH_CONFIG_OVERRIDE_RATIO=0.25`,
+  `BENCH_CONFIG_ONLINE_RATIO=0.85`
+- `BENCH_CONFIG_ITERATIONS=5` (read/preview median/p95/p99 samples; apply operations use two
+  samples and are marked accordingly)
+- `BENCH_CONFIG_MODE=all|fleet|retention|combined`
+- `BENCH_CONFIG_RETENTION=50x200,100x250,250x250` (machines × revisions per machine)
+- `BENCH_CONFIG_COMBINED_SECONDS=15`
+- `BENCH_CONFIG_OUTPUT=json|text`
+
+Workload distribution: 5 reusable profiles, about 85% online, 20% local, ~6% unsupported agents
+without `monitoring_config.v1`, and 25% of machines carrying per-machine overrides. Measured
+operations include overview, machine configuration/history, pure effective resolution, global and
+profile preview/apply, machine override preview/apply, bulk profile assign/override/reset, rollback
+preview/apply, reconnect/duplicate-ack reconciliation, semantic no-ops, revision pruning and a
+combined telemetry/config workload. HTTP latency and real WebSocket transport are intentionally not
+included in this in-process suite (the existing soak benchmark measures HTTP/agent transport).
+
+Measured on 2026-12-14: Linux x64, 8 logical CPUs, Bun 1.4.5, temporary SQLite in WAL mode.
+Values below are medians (ms) unless noted; full JSON includes p95/p99, writes, revision counts,
+database sizes and RSS.
+
+| Fleet | Overview | Machine config | Global preview / apply | Profile preview / apply | Machine preview / apply | Bulk profile preview / apply | Bulk override / reset | Reconnect / duplicate ack (writes) |        RSS / DB |
+| ----: | -------: | -------------: | ---------------------: | ----------------------: | ----------------------: | ---------------------------: | --------------------: | ---------------------------------: | --------------: |
+|    10 |     4.43 |           0.70 |           5.27 / 18.61 |            3.60 / 10.83 |             1.57 / 2.35 |                  2.79 / 4.36 |           4.66 / 5.00 |                    0.59 / 0.26 (0) | 123 MB / 3.0 MB |
+|    50 |    19.21 |           0.67 |          23.78 / 80.61 |           15.15 / 28.31 |             1.35 / 2.10 |                10.16 / 14.76 |         18.24 / 18.37 |                    0.46 / 0.24 (0) | 124 MB / 5.2 MB |
+|   100 |    39.02 |           0.58 |         48.56 / 162.66 |           31.40 / 56.72 |             1.45 / 2.43 |                21.11 / 30.44 |         35.83 / 36.19 |                    1.74 / 0.34 (0) | 140 MB / 5.2 MB |
+|   250 |    89.32 |           0.54 |        118.18 / 387.60 |          76.27 / 136.63 |             1.39 / 3.27 |                44.59 / 64.02 |         70.39 / 70.88 |                    0.53 / 0.28 (0) | 160 MB / 6.3 MB |
+
+Semantic no-op checks (all four fleets): profile metadata rename changed one profile row, version
+incremented and created **0 revisions**; equivalent machine override returned `changed: false` with
+**0 row changes and 0 revisions**; repeated equivalent config ack wrote **0 rows**; 5 repeated
+synchronized reconnect prepare/confirm cycles wrote **0 rows and emitted 0 delivery events**.
+
+Revision retention (`pruneRevisions(200)`; protected desired/applied/last-failure revisions were
+outside the newest 200 to verify preservation):
+
+| Workload  | Before |  After | Deleted |  Duration | Protected present |
+| --------- | -----: | -----: | ------: | --------: | ----------------- |
+| 50 × 200  | 10,000 | 10,000 |       0 |  10.56 ms | 5, 10, 200        |
+| 100 × 250 | 25,000 | 20,200 |   4,800 |  42.96 ms | 5, 10, 250        |
+| 250 × 250 | 62,500 | 50,500 |  12,000 | 111.56 ms | 5, 10, 250        |
+
+Combined 15-second workload (10 managed machines, 150 telemetry ticks/schema batches, 150 profile/
+override config updates, reconnects and duplicate acks): **1,500/1,500 telemetry generated,
+accepted and persisted, 0 duplicates/missing**; **332 config deliveries and 332 acknowledgements**,
+all 10 machines finished `synchronized`; config delivery latency median **9.10 ms**, p95
+**18.83 ms**, p99 **70.95 ms**; telemetry tick latency median **8.35 ms**, p95 **33.57 ms**; max
+observed event-loop timer delay **2.9 ms**; RSS **121 MB**; SQLite **2.1 MB**. This is a 15-second
+local workload, not an overnight soak/reliability guarantee. No baseline before these stabilization
+changes was measured for this new benchmark; no before/after speedup is claimed. The no-op write
+fixes are verified structurally by zero-write tests/counters above (duplicate acks and synchronized
+reconnects previously wrote rows on every occurrence).
+
 ## Peak memory during deployment
 
 On the live 1 GiB Oracle host, the server cgroup reported a 315 MiB startup peak and about 90 MiB

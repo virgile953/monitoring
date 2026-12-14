@@ -106,6 +106,28 @@ snapshots in `hello_ok`/`config` with `config_applied` acknowledgements; legacy
 agents receive the legacy empty `config` object and keep local settings. See
 `docs/agent-configuration.md` and update protocol fixtures/tests for changes.
 
+## Centralized configuration guardrails
+
+- Local agent configuration ownership is non-negotiable: identity, credentials, URL,
+  TLS, paths and `localRestrictions` are never remotely editable. Every Go agent
+  path that considers a cached or incoming managed snapshot must consult the same
+  local ownership policy, including startup, reconnect and duplicate delivery.
+- A locally disabled remote management policy keeps local monitoring active and
+  never silently reactivates cached overlays; re-enabling requires an explicit
+  server snapshot.
+- Preview and apply must share one authoritative planner. Previews are short-lived,
+  server-issued and state-bound; mutations require optimistic versions. Never trust
+  client timestamps or treat omitted versions as concurrency control.
+- Keep multi-machine writes inside one explicit SQLite transaction and publish only
+  after commit. Equivalent saves, duplicate acks and synchronized reconnects should
+  not create revisions, writes or events.
+- Preserve dirty dashboard drafts across live query refreshes; show explicit
+  conflicts with original/latest/draft context instead of resetting inputs.
+- Prefer focused modules over replacement monoliths, use the architecture checks
+  and complexity report, add browser workflow coverage for substantial admin
+  features, and use `bun run benchmark:configuration` for configuration-specific
+  performance claims. Keep expensive benchmarks/soak separate from `bun run check`.
+
 ## Demonstration mode
 
 `DEMO_MODE=true` runs against synthetic data. HTTP mutations are default-deny

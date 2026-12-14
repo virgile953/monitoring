@@ -218,10 +218,18 @@ Validation rejects out-of-bounds intervals rather than silently clamping; locall
 restrictions may reduce a snapshot and produce a `limited` acknowledgement with the effective
 reported values. Precedence rules reject a lower revision in the same generation
 (`stale_revision`) and a different digest for an already seen revision (`revision_conflict`);
-duplicate identical snapshots are idempotent. The server sends the latest desired snapshot on
-reconnect and never queues obsolete revision chains. Revisions ahead of the server (for example
-after restoring an older database) are detected as out-of-sync rather than overwriting the agent.
-See [agent-configuration.md](agent-configuration.md) for the full lifecycle.
+duplicate identical snapshots are idempotent. When the agent rejects a stale or conflicting
+snapshot, it sends a second `config_applied` message describing its actually active state (its
+revision, generation, digest, effective config, limitations and collectors) using the existing
+schema. Current servers treat a higher reported revision as `agent_ahead_of_server` /
+`out-of-sync`; historical servers ignore the unknown revision. No new wire fields or message types
+are required for this reconciliation.
+
+Local `disableRemoteManagement` rejects managed snapshots with `blocked_local` across startup
+cache restoration, duplicate delivery and new snapshots. The server sends the latest desired
+snapshot on reconnect and never queues obsolete revision chains; repeated equivalent acks,
+synchronized reconnects and capability reports are no-ops with no state write. See
+[agent-configuration.md](agent-configuration.md) for the full lifecycle.
 
 ### Legacy partial `config` messages
 

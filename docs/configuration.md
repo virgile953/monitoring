@@ -152,8 +152,13 @@ authoritative:
 ```
 
 Accepted centralized overlays are cached separately in `<dataDir>/monitoring-config-cache.json`.
-See [`agent-configuration.md`](agent-configuration.md) for inheritance, bounds, delivery states,
-permissions and upgrade notes.
+When `localRestrictions.disableRemoteManagement` is true, managed snapshots and cached overlays are
+not applied: startup and offline runs use the complete local monitoring configuration, and a valid
+managed cache is retained only as inactive metadata (`inactive: true`). Re-enabling remote
+management does not silently reactivate that cache; an explicit server snapshot is required. The
+local `agent.json` file, identity and credentials are never rewritten by this process. See
+[`agent-configuration.md`](agent-configuration.md) for inheritance, bounds, cache behavior,
+delivery states, permissions, preview expiry/concurrency and upgrade notes.
 
 ## Operating mode and SSH management (optional)
 

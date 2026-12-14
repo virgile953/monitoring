@@ -169,7 +169,17 @@ template is `.env.example`. Dashboard preferences and application settings live 
 are owned by the settings service. Speedtest configuration is owned by the speedtest domain
 (`speedtest-settings.ts` and `services/speedtest/`), including server registry, defaults, ports and
 machine overrides. Agent-local configuration lives in `/etc/monitoring-agent/agent.json`; the server
-does not rewrite it remotely.
+does not rewrite it remotely. Centralized monitoring preferences use the opt-in
+`monitoring_config.v1` capability and immutable revisions in the four
+`agent_configuration_*` tables (migration 0010). The server code is split into a thin
+`AgentConfigurationService` facade plus focused planning, transactional writing, preview,
+profile, bulk, revision, delivery and catalog modules under
+`apps/server/src/services/agent-configuration/`. Previews and apply share the planner; previews
+are server-issued, expire after 15 minutes and are stored only in a bounded in-memory registry.
+Mutations require optimistic versions, transactions own all multi-machine writes and publish only
+after commit. Local agent restrictions, including `disableRemoteManagement`, are authoritative on
+every Go runtime path (startup cache, reconnect, duplicate and new snapshots). See
+[agent-configuration.md](agent-configuration.md).
 
 ## Machine identity
 

@@ -446,7 +446,10 @@ export class AgentConfigurationDelivery {
       )
       return
     }
-    if (this.config.demoMode && machine.simulated) {
+    if (
+      (this.config.demoMode || (this.config.simulatorEnabled && !this.config.isProduction)) &&
+      machine.simulated
+    ) {
       if (
         machine.status === 'offline' ||
         machine.status === 'disabled' ||

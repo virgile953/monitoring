@@ -83,6 +83,11 @@ Central decisions expose stable codes with HTTP status and category:
   `unsupported_operation` (422), `worker_unavailable` (503).
 - Demonstration: `demo_mode` (403) with the explicit message that the action could contact real
   infrastructure.
+- Centralized configuration concurrency (409): `version_required`, `version_conflict`,
+  `preview_required`, `stale_preview`, `preview_expired`, `profile_in_use`,
+  `new_generation_required`; validation/capability errors use `422` with typed issues
+  (`unsupported_agent`, `unsupported_collector`, `invalid_interval`, `local_ownership`, etc.).
+  These are returned before any state change and preserve existing edits/drafts in the UI.
 
 Denied requests make no application-state changes (verified for monitoring-only management and
 provisioning denial tests, route policy tests and demonstration execution tests). Provisioning

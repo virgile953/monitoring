@@ -21,9 +21,13 @@ enabled or presented as complete.
   agents continue working with local configuration and are shown as unsupported with an upgrade
   recommendation. Centralized configuration never changes identity, credentials, server URL, TLS,
   local paths, buffering or permissions, and local restrictions in `agent.json` win (the agent
-  reports a limited acknowledgement rather than silently clamping). Reinstalling without preserving
-  the agent data directory loses the cached remote overlay until the next reconnect. See
-  [agent-configuration.md](agent-configuration.md).
+  reports a limited acknowledgement rather than silently clamping). Local
+  `disableRemoteManagement` keeps an accepted cache only as inactive metadata and requires an
+  explicit server snapshot after re-enabling. Reinstalling without preserving the agent data
+  directory loses the cached remote overlay until the next reconnect. Preview fingerprints expire
+  after 15 minutes and intentionally do not survive a server restart; clients must re-preview.
+  Changes after a dirty browser edit are preserved as a visible conflict draft and require
+  explicit reapply or reload. See [agent-configuration.md](agent-configuration.md).
 - **Package update collection supports apt-based Ubuntu/Debian only.** Other distributions report
   unavailable rather than zero. Security-update counts rely on repository naming and are advisory.
 - **Local network counters are not provider billing.** Quotas are estimates from OS counters; gaps,
@@ -68,9 +72,14 @@ enabled or presented as complete.
   cannot be distinguished by their full command line.
 - **The tests cover critical domain behavior, not every UI path.** Playwright covers login, overview,
   machine detail and the process dialog, lifecycle actions/SSH tabs, fleet/latency surfaces, the
-  speedtest panel, navigation, settings and mobile; destructive provisioning against real remote hosts
-  is not part of CI. The Go agent also has a local WebSocket integration test that runs a real
-  speedtest command against bounded HTTP endpoints.
+  speedtest panel, navigation, settings and mobile, plus centralized agent configuration profile
+  editing/duplication/deletion, machine centralization/profile/override/rollback/local restore,
+  concurrent dirty-draft conflict recovery, bulk preview/apply with unsupported machines and
+  rejected/offline delivery states against simulated agents. Some destructive/rare flows (all
+  profile deletion strategies and every viewer/fresh-session UI path) remain service-tested rather
+  than browser-tested, and destructive provisioning against real remote hosts is not part of CI.
+  The Go agent also has a local WebSocket integration test that runs a real speedtest command
+  against bounded HTTP endpoints.
 
 ## Post-MVP backlog
 
