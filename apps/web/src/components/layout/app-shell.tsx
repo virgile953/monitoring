@@ -13,7 +13,6 @@ import {
   HistoryIcon,
   LayoutDashboardIcon,
   LogOutIcon,
-  MenuIcon,
   MonitorIcon,
   MoonIcon,
   NetworkIcon,
@@ -34,6 +33,22 @@ import { toast } from 'sonner'
 import { CommandPalette } from '@/components/layout/command-palette'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarInset,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarProvider,
+  SidebarTrigger,
+  useSidebar,
+} from '@/components/ui/sidebar'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { resetLiveState, useLive } from '@/hooks/use-live'
 import { useTheme } from '@/hooks/use-theme'
@@ -99,10 +114,26 @@ function pageTitle(path: string): string {
 }
 
 export function AppShell() {
+  const [open, setOpen] = useState(() => localStorage.getItem('monitoring-sidebar') !== 'collapsed')
+
+  useEffect(() => {
+    localStorage.setItem('monitoring-sidebar', open ? 'expanded' : 'collapsed')
+  }, [open])
+
+  return (
+    <SidebarProvider open={open} onOpenChange={setOpen}>
+      <AppShellLayout />
+    </SidebarProvider>
+  )
+}
+
+function AppShellLayout() {
   const path = useCurrentPath()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const session = useSessionQuery()
+  const { state, isMobile, openMobile, setOpenMobile, toggleSidebar } = useSidebar()
+  const collapsed = state === 'collapsed' && !isMobile
   const mode = useQuery({
     queryKey: queryKeys.systemMode,
     queryFn: () => api.get<{ demoMode: boolean; simulatorEnabled: boolean }>('/system/mode'),
@@ -139,39 +170,30 @@ export function AppShell() {
   })()
   const { status } = useLive()
   const { theme, setTheme } = useTheme()
-  const [collapsed, setCollapsed] = useState(
-    () => localStorage.getItem('monitoring-sidebar') === 'collapsed',
-  )
-  const [mobileOpen, setMobileOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const openButtonRef = useRef<HTMLButtonElement>(null)
-  const closeButtonRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
-    localStorage.setItem('monitoring-sidebar', collapsed ? 'collapsed' : 'expanded')
-  }, [collapsed])
+    if (!path) return
+    setOpenMobile(false)
+  }, [path, setOpenMobile])
 
   useEffect(() => {
-    if (path) setMobileOpen(false)
-  }, [path])
-
-  useEffect(() => {
-    if (!mobileOpen) return
-    closeButtonRef.current?.focus()
+    if (!isMobile || !openMobile) return
     const listener = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
-      setMobileOpen(false)
-      openButtonRef.current?.focus()
+      setOpenMobile(false)
+      window.setTimeout(() => openButtonRef.current?.focus(), 0)
     }
-    window.addEventListener('keydown', listener)
-    return () => window.removeEventListener('keydown', listener)
-  }, [mobileOpen])
+    window.addEventListener('keydown', listener, true)
+    return () => window.removeEventListener('keydown', listener, true)
+  }, [isMobile, openMobile, setOpenMobile])
 
   useEffect(() => {
     const listener = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
-        setPaletteOpen((open) => !open)
+        setPaletteOpen((value) => !value)
       }
     }
     window.addEventListener('keydown', listener)
@@ -200,106 +222,89 @@ export function AppShell() {
   const user = session.data?.user
 
   return (
-    <div className="flex min-h-dvh bg-background">
-      {mobileOpen ? (
-        <button
-          type="button"
-          aria-label="Close navigation"
-          className="fixed inset-0 z-30 bg-black/60 md:hidden"
-          onClick={() => setMobileOpen(false)}
-        />
-      ) : null}
-      <aside
-        id="app-navigation"
-        aria-label="Primary navigation"
-        className={cn(
-          'fixed inset-y-0 left-0 z-40 flex w-60 flex-col border-r bg-card/60 transition-transform md:sticky md:top-0 md:h-dvh md:translate-x-0',
-          collapsed ? 'md:w-14' : 'md:w-60',
-          mobileOpen
-            ? 'visible translate-x-0'
-            : 'invisible -translate-x-full pointer-events-none md:visible md:pointer-events-auto',
-        )}
-      >
-        <div className="flex h-12 items-center gap-2 border-b px-3">
-          <div className="flex size-7 shrink-0 items-center justify-center rounded-md border bg-background">
-            <ActivityIcon className="size-4 text-primary" />
-          </div>
+    <>
+      <Sidebar collapsible="icon" id="app-navigation-root">
+        <SidebarHeader className="h-12 shrink-0 flex-row items-center gap-2 border-b px-2 py-0">
           {!collapsed ? (
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-xs font-semibold">Infrastructure</div>
-              <div className="truncate text-[10px] text-muted-foreground">Monitoring console</div>
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <div className="flex size-7 shrink-0 items-center justify-center rounded-md border bg-background">
+                <ActivityIcon className="size-4 text-primary" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-xs font-semibold">Infrastructure</div>
+                <div className="truncate text-[10px] text-muted-foreground">Monitoring console</div>
+              </div>
             </div>
           ) : null}
           <Button
             variant="ghost"
             size="icon-sm"
-            className="ml-auto hidden md:inline-flex"
-            onClick={() => setCollapsed((value) => !value)}
+            className={cn('hidden md:inline-flex', collapsed ? 'mx-auto' : 'ml-auto')}
+            onClick={toggleSidebar}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           >
             <ChevronLeftIcon className={cn('transition-transform', collapsed && 'rotate-180')} />
           </Button>
           <Button
-            ref={closeButtonRef}
+            data-sidebar="mobile-close"
             variant="ghost"
             size="icon-sm"
             className="ml-auto md:hidden"
-            onClick={() => setMobileOpen(false)}
+            onClick={() => setOpenMobile(false)}
             aria-label="Close sidebar"
           >
             <XIcon />
           </Button>
-        </div>
+        </SidebarHeader>
 
-        <nav className="scrollbar-thin flex-1 overflow-y-auto px-2 py-3">
-          {groups.map((group) => (
-            <div key={group.label} className="mb-4">
-              {!collapsed ? (
-                <div className="px-2 pb-1.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                  {group.label}
-                </div>
-              ) : null}
-              <div className="space-y-0.5">
-                {group.items.map((item) => {
-                  const active =
-                    item.to === '/'
-                      ? path === '/'
-                      : path === item.to || path.startsWith(`${item.to}/`)
-                  const link = (
-                    <Link
-                      key={item.to}
-                      to={item.to as never}
-                      onClick={() => setMobileOpen(false)}
-                      className={cn(
-                        'flex h-8 items-center gap-2 rounded-md px-2 text-xs transition-colors',
-                        active
-                          ? 'bg-accent font-medium text-accent-foreground'
-                          : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground',
-                        collapsed && 'justify-center px-0',
-                      )}
-                    >
-                      <item.icon className="size-3.5 shrink-0" />
-                      {!collapsed ? (
-                        <span className="truncate">{item.label}</span>
-                      ) : (
-                        <span className="sr-only">{item.label}</span>
-                      )}
-                    </Link>
-                  )
-                  if (!collapsed) return link
-                  return (
-                    <Tooltip key={item.to}>
-                      <TooltipTrigger asChild>{link}</TooltipTrigger>
-                      <TooltipContent side="right">{item.label}</TooltipContent>
-                    </Tooltip>
-                  )
-                })}
-              </div>
-            </div>
-          ))}
-        </nav>
+        <SidebarContent className="scrollbar-thin flex-1 overflow-y-auto px-2 py-3">
+          <nav id="app-navigation" aria-label="Primary navigation">
+            {groups.map((group) => (
+              <SidebarGroup key={group.label} className="mb-4 p-0">
+                {!collapsed ? (
+                  <SidebarGroupLabel className="px-2 pb-1.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                    {group.label}
+                  </SidebarGroupLabel>
+                ) : null}
+                <SidebarGroupContent>
+                  <SidebarMenu className="gap-0.5">
+                    {group.items.map((item) => {
+                      const active =
+                        item.to === '/'
+                          ? path === '/'
+                          : path === item.to || path.startsWith(`${item.to}/`)
+                      return (
+                        <SidebarMenuItem key={item.to}>
+                          <SidebarMenuButton
+                            asChild
+                            isActive={active}
+                            tooltip={collapsed ? item.label : undefined}
+                            className="h-8 gap-2 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent/60 hover:text-foreground data-[active=true]:bg-accent data-[active=true]:font-medium data-[active=true]:text-accent-foreground group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:size-8 data-[active=true]:group-data-[collapsible=icon]:bg-accent"
+                          >
+                            <Link
+                              to={item.to as never}
+                              onClick={() => setOpenMobile(false)}
+                              className={cn(collapsed && 'justify-center px-0')}
+                            >
+                              <item.icon className="size-3.5 shrink-0" />
+                              {!collapsed ? (
+                                <span className="truncate">{item.label}</span>
+                              ) : (
+                                <span className="sr-only">{item.label}</span>
+                              )}
+                            </Link>
+                          </SidebarMenuButton>
+                        </SidebarMenuItem>
+                      )
+                    })}
+                  </SidebarMenu>
+                </SidebarGroupContent>
+              </SidebarGroup>
+            ))}
+          </nav>
+        </SidebarContent>
 
-        <div className="border-t p-2">
+        <SidebarFooter className="border-t p-2">
           {!collapsed ? (
             <div className="mb-1 flex items-center gap-2 rounded-md px-2 py-1.5">
               <CircleUserIcon className="size-4 text-muted-foreground" />
@@ -325,9 +330,10 @@ export function AppShell() {
             <Button
               variant="ghost"
               size="icon-sm"
-              className="w-full"
+              className="mx-auto w-full"
               onClick={() => logout.mutate()}
               aria-label="Sign out"
+              disabled={logout.isPending}
             >
               <LogOutIcon />
             </Button>
@@ -337,23 +343,18 @@ export function AppShell() {
               Protocol v1 · v{updates.data?.buildInfo.version ?? '0.1.0'}
             </div>
           ) : null}
-        </div>
-      </aside>
+        </SidebarFooter>
+      </Sidebar>
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <SidebarInset className="min-h-svh min-w-0">
         <header className="sticky top-0 z-20 flex h-12 items-center gap-2 border-b bg-background/90 px-3 backdrop-blur">
-          <Button
+          <SidebarTrigger
             ref={openButtonRef}
-            variant="ghost"
-            size="icon-sm"
             className="md:hidden"
-            onClick={() => setMobileOpen(true)}
             aria-label="Open navigation"
-            aria-expanded={mobileOpen}
+            aria-expanded={openMobile}
             aria-controls="app-navigation"
-          >
-            <MenuIcon />
-          </Button>
+          />
           <div className="flex min-w-0 items-center gap-1.5 text-xs">
             <span className="hidden text-muted-foreground sm:inline">monitoring</span>
             <span className="hidden text-muted-foreground sm:inline">/</span>
@@ -444,12 +445,12 @@ export function AppShell() {
             disabled
           </div>
         ) : null}
-        <main className="min-w-0 flex-1 p-3 md:p-5">
+        <div className="min-w-0 flex-1 p-3 md:p-5">
           <Outlet />
-        </main>
-      </div>
+        </div>
+      </SidebarInset>
 
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
-    </div>
+    </>
   )
 }
