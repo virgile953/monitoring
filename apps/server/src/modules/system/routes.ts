@@ -4,7 +4,16 @@ import type { AppEnv } from '../../auth/types.ts'
 import type { AppDependencies } from '../../http/types.ts'
 
 export function registerSystemRoutes(app: Hono<AppEnv>, deps: AppDependencies): void {
-  const { services } = deps
+  const { services, config } = deps
+
+  app.get('/api/v1/system/mode', (c) =>
+    c.json({
+      demoMode: config.demoMode,
+      simulatorEnabled: config.simulatorEnabled,
+      speedtestEnabled: config.speedtestEnabled,
+      provisioningEnabled: config.provisioningEnabled,
+    }),
+  )
 
   app.get('/api/v1/audit', requireAdmin(), (c) =>
     c.json(

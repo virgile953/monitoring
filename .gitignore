@@ -3,6 +3,7 @@ dist/
 build/
 coverage/
 data/
+.demo/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm

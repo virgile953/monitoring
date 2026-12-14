@@ -1,7 +1,6 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import type { TelemetrySnapshot } from '@monitoring/protocol'
 import { createConfig } from '../apps/server/src/config.ts'
 import { createServices, type ServiceContainer } from '../apps/server/src/context.ts'
 import type { DatabaseRuntime } from '../apps/server/src/database.ts'
@@ -44,52 +43,7 @@ export function createTestContext(): TestContext {
   }
 }
 
-export function snapshot(overrides: Partial<TelemetrySnapshot> = {}): TelemetrySnapshot {
-  return {
-    cpu: {
-      usagePct: 10,
-      userPct: 5,
-      systemPct: 3,
-      idlePct: 90,
-      iowaitPct: 1,
-      stealPct: 0,
-      perCorePct: [10],
-      load1: 0.5,
-      load5: 0.4,
-      load15: 0.3,
-      frequencyMhz: 3000,
-      temperatureMaxC: 45,
-      physicalCores: 1,
-      logicalCores: 1,
-    },
-    memory: {
-      totalBytes: 8_000_000_000,
-      usedBytes: 2_000_000_000,
-      availableBytes: 6_000_000_000,
-      cachedBytes: 1_000_000_000,
-      buffersBytes: 100_000_000,
-      swapTotalBytes: 0,
-      swapUsedBytes: 0,
-    },
-    uptimeSeconds: 1000,
-    processCount: 120,
-    filesystems: [
-      {
-        mount: '/',
-        fsType: 'ext4',
-        device: '/dev/sda1',
-        totalBytes: 100_000_000_000,
-        usedBytes: 40_000_000_000,
-        availableBytes: 60_000_000_000,
-        readOnly: false,
-      },
-    ],
-    disks: [],
-    network: [],
-    temperatures: [],
-    ...overrides,
-  }
-}
+export { snapshot } from '../scripts/demo-fixtures.ts'
 
 export function enrollMachine(context: TestContext, autoApprove = true) {
   const token = context.services.enrollment.createToken({

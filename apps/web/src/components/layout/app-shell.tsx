@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, Outlet, useNavigate } from '@tanstack/react-router'
 import {
   ActivityIcon,
@@ -36,7 +36,7 @@ import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useLive } from '@/hooks/use-live'
 import { useTheme } from '@/hooks/use-theme'
-import { queryKeys } from '@/lib/api'
+import { api, queryKeys } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { useCurrentPath, useSessionQuery } from '@/routes/root'
 
@@ -100,6 +100,11 @@ export function AppShell() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const session = useSessionQuery()
+  const mode = useQuery({
+    queryKey: ['system', 'mode'],
+    queryFn: () => api.get<{ demoMode: boolean; simulatorEnabled: boolean }>('/system/mode'),
+    staleTime: Number.POSITIVE_INFINITY,
+  })
   const { status } = useLive()
   const { theme, setTheme } = useTheme()
   const [collapsed, setCollapsed] = useState(
@@ -350,6 +355,12 @@ export function AppShell() {
             {user?.role === 'admin' ? <Badge variant="outline">admin</Badge> : null}
           </div>
         </header>
+        {mode.data?.demoMode ? (
+          <div className="border-b bg-amber-500/10 px-3 py-1.5 text-center text-[11px] text-amber-700 dark:text-amber-300">
+            Demonstration mode · synthetic machines only · remote operations and notifications are
+            disabled
+          </div>
+        ) : null}
         <main className="min-w-0 flex-1 p-3 md:p-5">
           <Outlet />
         </main>

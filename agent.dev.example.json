@@ -1,0 +1,9 @@
+{
+  "serverUrl": "http://127.0.0.1:3001",
+  "enrollmentToken": "enr_replace_with_a_single_use_token",
+  "dataDir": "./data/agent-dev",
+  "dockerEnabled": false,
+  "updatesEnabled": false,
+  "bufferLimit": 720,
+  "logLevel": "info"
+}

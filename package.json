@@ -10,6 +10,8 @@
   ],
   "scripts": {
     "dev": "bun run scripts/dev.ts",
+    "setup": "bun run scripts/setup.ts",
+    "demo": "bun run scripts/demo.ts",
     "dev:server": "bun --watch apps/server/src/index.ts",
     "dev:web": "bun run --cwd apps/web vite",
     "dev:agent": "go -C apps/agent run ./cmd/monitoring-agent --config ../../agent.dev.json",

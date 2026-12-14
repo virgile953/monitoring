@@ -32,6 +32,7 @@ blob-report
 
 # Local data, backups and generated artifacts
 data
+.demo
 artifacts
 backups
 *.sqlite

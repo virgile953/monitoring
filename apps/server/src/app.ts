@@ -10,6 +10,7 @@ import {
 import type { AppEnv } from './auth/types.ts'
 import type { AppConfig } from './config.ts'
 import type { ServiceContainer } from './context.ts'
+import { demoModeGuard } from './http/demo-mode.ts'
 import { registerErrorHandler } from './http/errors.ts'
 import { registerStaticRoutes } from './http/static-routes.ts'
 import type { AppDependencies } from './http/types.ts'
@@ -78,6 +79,7 @@ export function createApp(input: {
   registerEnrollmentRoutes(app, deps)
 
   app.use('/api/v1/*', requireAuth())
+  app.use('/api/v1/*', demoModeGuard(config))
 
   registerMonitoringRoutes(app, deps)
   registerMachineRoutes(app, deps)

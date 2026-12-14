@@ -1,13 +1,23 @@
 #!/usr/bin/env bun
 import { randomUUID } from 'node:crypto'
-import type { ProcessSample } from '@monitoring/protocol'
 import { eq } from 'drizzle-orm'
 import { createConfig } from '../apps/server/src/config.ts'
 import { createServices } from '../apps/server/src/context.ts'
 import { initDatabase } from '../apps/server/src/database.ts'
 import { createLogger } from '../apps/server/src/logger.ts'
-import { machines } from '../packages/database/src/schema.ts'
-import { snapshot } from '../tests/helpers.ts'
+import {
+  availabilityEvents,
+  incidents,
+  machines,
+  speedTests,
+} from '../packages/database/src/schema.ts'
+import {
+  containerSamples,
+  inventoryFor,
+  processSamples,
+  serviceSamples,
+  snapshot,
+} from './demo-fixtures.ts'
 
 const config = createConfig()
 if (config.env === 'production') {
@@ -218,39 +228,154 @@ for (const definition of definitions) {
     )
   }
   loopStates.push({ machineId: enrolled.machineId, definition, sessionId, sequence: points + 1 })
+
+  const inventory = inventoryFor(
+    {
+      hostname: definition.host,
+      arch: 'x86_64',
+      cores: definition.cores,
+      memoryBytes: definition.memory,
+      storageBytes: definition.storage,
+      cpuModel: 'Demo CPU',
+    },
+    now,
+  )
+  services.telemetry.recordInventory(
+    enrolled.machineId,
+    now,
+    inventory as unknown as {
+      hardware: Record<string, unknown>
+      system: Record<string, unknown>
+    },
+    null,
+  )
+  const unhealthy = definition.host === 'sim-homelab'
+  services.telemetry.recordServices(enrolled.machineId, serviceSamples(now, unhealthy))
+  services.telemetry.recordContainers(
+    enrolled.machineId,
+    containerSamples(now, definition.memory, unhealthy),
+  )
+  services.telemetry.recordProcesses(
+    enrolled.machineId,
+    now,
+    now,
+    180,
+    processSamples(now, points, definition.memory),
+  )
+  if (definition.capabilities.includes('speedtest')) {
+    const rows = [
+      { server: 'Scaleway Vitry', provider: 'Scaleway', download: 912.4, upload: 847.1, age: 1 },
+      { server: 'Scaleway Vitry', provider: 'Scaleway', download: 884.9, upload: 811.6, age: 4 },
+      { server: 'OVH Gravelines', provider: 'OVH', download: 621.2, upload: 588.4, age: 9 },
+      { server: 'Scaleway Vitry', provider: 'Scaleway', download: 903.7, upload: 839.2, age: 15 },
+    ]
+    for (const row of rows) {
+      const finishedAt = now - row.age * 86_400_000
+      const id = randomUUID()
+      runtime.db
+        .insert(speedTests)
+        .values({
+          id,
+          machineId: enrolled.machineId,
+          commandId: id,
+          status: 'completed',
+          phase: 'complete',
+          target: `${row.server} · speedtest.example.net:5201`,
+          targetKind: 'external-iperf3',
+          provider: row.provider,
+          serverId: row.server.toLowerCase().replace(/\s+/g, '-'),
+          serverName: row.server,
+          targetHost: 'speedtest.example.net',
+          targetPort: 5201,
+          transport: 'tcp',
+          durationSeconds: 10,
+          latencyMs: 8 + row.age,
+          jitterMs: 0.4,
+          downloadMbps: row.download,
+          uploadMbps: row.upload,
+          requestedBy: 'demo',
+          bytesTransferred: Math.round(row.download * 1_000_000),
+          estimatedTrafficBytes: 96_000_000,
+          createdAt: finishedAt - 30_000,
+          startedAt: finishedAt - 25_000,
+          finishedAt,
+          expiresAt: finishedAt,
+          updatedAt: finishedAt,
+        })
+        .run()
+    }
+  }
   console.log(`Seeded ${definition.name} (${enrolled.machineId})`)
+}
+
+// A small amount of history for the views that do not depend on live telemetry.
+const homelab = loopStates.find((state) => state.definition.host === 'sim-homelab')
+const workstation = loopStates.find((state) => state.definition.host === 'sim-workstation')
+if (homelab) {
+  runtime.db
+    .insert(incidents)
+    .values({
+      id: randomUUID(),
+      machineId: homelab.machineId,
+      kind: 'filesystem-low',
+      severity: 'warning',
+      status: 'open',
+      title: 'Filesystem capacity low on /srv/media',
+      message: 'The /srv/media filesystem is 91% used.',
+      conditionKey: 'filesystem:/srv/media',
+      dedupeKey: 'demo-filesystem-low',
+      startedAt: now - 4 * 3_600_000,
+      createdAt: now - 4 * 3_600_000,
+      updatedAt: now - 4 * 3_600_000,
+      context: { mount: '/srv/media', usedPct: 91 },
+    })
+    .run()
+}
+if (workstation) {
+  runtime.db
+    .insert(incidents)
+    .values({
+      id: randomUUID(),
+      machineId: workstation.machineId,
+      kind: 'cpu-high',
+      severity: 'info',
+      status: 'resolved',
+      title: 'Sustained high CPU',
+      message: 'CPU usage stayed above 90% for five minutes.',
+      conditionKey: 'cpu',
+      dedupeKey: 'demo-cpu-high-resolved',
+      startedAt: now - 26 * 3_600_000,
+      resolvedAt: now - 25 * 3_600_000,
+      createdAt: now - 26 * 3_600_000,
+      updatedAt: now - 25 * 3_600_000,
+      context: { usagePct: 94 },
+    })
+    .run()
+}
+const offline = runtime.db
+  .select({ id: machines.id })
+  .from(machines)
+  .where(eq(machines.simulated, true))
+  .all()
+for (const machine of offline) {
+  if (loopStates.some((state) => state.machineId === machine.id)) continue
+  runtime.db
+    .insert(availabilityEvents)
+    .values({
+      machineId: machine.id,
+      type: 'status',
+      fromStatus: 'online',
+      toStatus: 'offline',
+      at: now - 2 * 86_400_000,
+      details: { reason: 'simulated network outage' },
+    })
+    .run()
 }
 console.log(
   `Simulated machines seeded in ${config.databasePath}. They are marked simulated and must never be treated as production inventory.`,
 )
 services.aggregation.stop()
 if (process.env.SIMULATOR_LOOP === 'true') {
-  const simulatedProcesses = (at: number, index: number, memoryTotal: number): ProcessSample[] => {
-    const startedAt = Math.floor(at / 86_400_000) * 86_400_000 - 3_600_000
-    const definitions = [
-      ['postgres', 1001, 4, 0.12],
-      ['jellyfin', 1002, 9, 0.18],
-      ['docker-proxy', 1003, 1, 0.03],
-      ['monitoring-agent', 1004, 1.5, 0.02],
-      ['traefik', 1005, 2, 0.04],
-    ] as const
-    return definitions.map(([command, pid, baseCpu, memoryShare], offset) => {
-      const cpuPct = Math.max(0, baseCpu + Math.sin((index + offset * 11) / 7) * 2)
-      const memoryBytes = Math.round(memoryTotal * memoryShare)
-      return {
-        pid,
-        startedAt,
-        name: command,
-        command,
-        state: 'S',
-        threads: command === 'postgres' ? 8 : 3,
-        cpuPct: Math.round(cpuPct * 100) / 100,
-        cpuLazyPct: Math.round(cpuPct * 0.85 * 100) / 100,
-        memoryBytes,
-        memoryPct: Math.round(memoryShare * 100 * 100) / 100,
-      }
-    })
-  }
   const tick = () => {
     const at = Date.now()
     for (const state of loopStates) {
@@ -321,7 +446,7 @@ if (process.env.SIMULATOR_LOOP === 'true') {
         at,
         at,
         180 + (index % 20),
-        simulatedProcesses(at, index, state.definition.memory),
+        processSamples(at, index, state.definition.memory),
       )
     }
   }
