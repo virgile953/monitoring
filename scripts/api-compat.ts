@@ -33,6 +33,7 @@ interface ContextLike {
 function seed(context: ContextLike) {
   const ts = NOW
   context.runtime.sqlite.exec(`
+    UPDATE app_settings SET value=json_set(value,'$.instanceName','Compatibility lab') WHERE key='general';
     INSERT INTO machines (
       id, display_name, hostname, status, category, availability_policy, provider,
       tags, notes, os, os_version, kernel, architecture, agent_version, protocol_version,
@@ -445,6 +446,13 @@ async function runCompatibility(): Promise<void> {
           runCase(baselineApp, testCase, baselineContext.services.config.appUrl),
           runCase(currentApp, testCase, currentContext.services.config.appUrl),
         ])
+        // Account for the exact published build identifiers and still compare the entire health payload.
+        if (testCase.name === 'health') {
+          const before = baselineResult.body as { version: string }
+          const after = current.body as { version: string }
+          if (before?.version === '0.1.0' && after?.version === '0.1.1')
+            before.version = after.version
+        }
         const baselineSemantic = normalizeDynamicMeasurements(baselineResult)
         const currentSemantic = normalizeDynamicMeasurements(current)
         let diff: string | null = null

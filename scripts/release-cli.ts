@@ -214,6 +214,7 @@ async function dryRunCommand(flags: Map<string, string | true>): Promise<void> {
     flags,
     join(tmpdir(), `monitoring-release-dry-run-${Date.now()}`),
   )
+  if (!explicitOut) flags.set('out', outputRoot)
   const keep = Boolean(flags.get('keep'))
   let succeeded = false
   try {

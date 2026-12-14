@@ -4,6 +4,7 @@ import { agentReleases, machines, provisioningJobs, rollouts } from '@monitoring
 import type { ProvisioningJobDTO, RolloutDTO } from '@monitoring/protocol'
 import { and, desc, eq, inArray } from 'drizzle-orm'
 import type { AppConfig } from '../config.ts'
+import { changesOf } from '../db-utils.ts'
 import type { EventBus } from '../events.ts'
 import type { Logger } from '../logger.ts'
 import type { AuditService } from './audit.ts'
@@ -154,7 +155,7 @@ export class RolloutService {
           .set({ status: 'running' })
           .where(and(eq(rollouts.id, rolloutId), eq(rollouts.status, 'preparing')))
           .run()
-        if (!changed.changes)
+        if (!changesOf(changed))
           throw new RolloutError('stale_preview', 'Deployment cancelled during preparation', 409)
       }
     } catch (error) {
