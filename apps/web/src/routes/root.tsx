@@ -60,8 +60,8 @@ function RootComponent() {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const isLogin = path === '/login'
-  const userId = session.data?.user.id ?? null
-  const previousUserId = useRef<string | null>(null)
+  const identityKey = session.data ? `${session.data.user.id}:${session.data.user.role}` : null
+  const previousIdentity = useRef<string | null | undefined>(undefined)
   const [reauthRequired, setReauthRequired] = useState(false)
 
   useEffect(() => {
@@ -70,14 +70,18 @@ function RootComponent() {
     }
   }, [isLogin, navigate, session.data, session.isLoading])
 
-  // Drop all data scoped to a previous authenticated user on logout or identity change.
+  // Drop all data scoped to a previous authenticated user on logout, role change
+  // or account switch. Initial session resolution (including first navigation
+  // after sign-in) must not clear queries started while the page mounts.
   useEffect(() => {
-    if (previousUserId.current === userId) return
+    const previous = previousIdentity.current
+    previousIdentity.current = identityKey
+    if (previous === identityKey) return
+    setReauthRequired(false)
+    if (previous === undefined || previous === null) return
     clearUserScopedQueries(queryClient)
     resetLiveState()
-    previousUserId.current = userId
-    setReauthRequired(false)
-  }, [queryClient, userId])
+  }, [queryClient, identityKey])
 
   useEffect(() => {
     const onInvalid = () => {
