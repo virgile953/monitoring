@@ -1,0 +1,15 @@
+{
+  "type": "latency_plan",
+  "revision": "latency-0001",
+  "targets": [
+    {
+      "targetMachineId": "machine-0002",
+      "transport": "tailscale",
+      "method": "icmp",
+      "address": "100.64.0.2",
+      "port": null,
+      "intervalSeconds": 60,
+      "offsetSeconds": 0
+    }
+  ]
+}

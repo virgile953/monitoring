@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { CollectorConfigSchema } from './messages.ts'
 
 export const EnrollmentRequestSchema = z.object({
   token: z.string().min(8).max(200),
@@ -21,6 +22,10 @@ export const EnrollmentResponseSchema = z.object({
   credential: z.string().min(20),
   serverTime: z.number().int(),
   status: z.enum(['online', 'pending']),
+  /** Protocol version the server speaks; optional for older servers. */
+  protocolVersion: z.number().int().positive().optional(),
+  /** Initial live configuration; optional for older servers. */
+  config: CollectorConfigSchema.optional(),
 })
 
 export type EnrollmentResponse = z.infer<typeof EnrollmentResponseSchema>

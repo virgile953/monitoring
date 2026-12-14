@@ -1,0 +1,12 @@
+{
+  "type": "command",
+  "requestId": "request-0001",
+  "command": "speedtest_start",
+  "payload": {
+    "testId": "speedtest-0001",
+    "provider": "external-iperf3",
+    "transport": "tcp",
+    "durationSeconds": 10
+  },
+  "deadline": 1767225660000
+}

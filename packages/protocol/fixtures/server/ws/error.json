@@ -1,0 +1,6 @@
+{
+  "type": "error",
+  "code": "protocol_mismatch",
+  "message": "Agent protocol version 0 is not supported; this server speaks version 1.",
+  "fatal": true
+}

@@ -1,0 +1,4 @@
+{
+  "type": "revoked",
+  "reason": "Machine credential was revoked by an administrator."
+}

@@ -1,0 +1,14 @@
+{
+  "type": "config",
+  "config": {
+    "intervals": {
+      "filesystem": 30000,
+      "processes": 10000
+    },
+    "enabledCollectors": ["cpu", "memory", "filesystem", "processes"],
+    "monitoredServices": [],
+    "accountingInterfaces": [],
+    "dockerEnabled": false,
+    "updatesEnabled": true
+  }
+}

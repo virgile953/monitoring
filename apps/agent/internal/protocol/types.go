@@ -660,11 +660,12 @@ type EnrollmentRequest struct {
 
 // EnrollmentResponse mirrors EnrollmentResponseSchema.
 type EnrollmentResponse struct {
-	MachineID  string          `json:"machineId"`
-	Credential string          `json:"credential"`
-	ServerTime int64           `json:"serverTime"`
-	Status     string          `json:"status"`
-	Config     CollectorConfig `json:"config,omitempty"`
+	MachineID       string          `json:"machineId"`
+	Credential      string          `json:"credential"`
+	ServerTime      int64           `json:"serverTime"`
+	Status          string          `json:"status"`
+	ProtocolVersion int             `json:"protocolVersion,omitempty"`
+	Config          CollectorConfig `json:"config,omitempty"`
 }
 
 // RawServerMessage is used to inspect the discriminator before decoding.

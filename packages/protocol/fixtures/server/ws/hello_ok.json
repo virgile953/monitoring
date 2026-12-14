@@ -1,0 +1,19 @@
+{
+  "type": "hello_ok",
+  "protocolVersion": 1,
+  "serverTime": 1767225600000,
+  "machineId": "machine-0001",
+  "config": {
+    "intervals": {
+      "cpu": 5000,
+      "memory": 5000,
+      "network": 5000,
+      "heartbeat": 10000
+    },
+    "enabledCollectors": ["cpu", "memory", "network", "filesystem"],
+    "monitoredServices": ["ssh.service", "nginx.service"],
+    "accountingInterfaces": ["eth0"],
+    "dockerEnabled": true,
+    "updatesEnabled": true
+  }
+}
