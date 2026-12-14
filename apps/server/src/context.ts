@@ -65,6 +65,7 @@ export function createServices(input: {
   db: AppDatabase
   sqlite: Database
   logger: Logger
+  role?: 'server' | 'provisioner'
 }): ServiceContainer {
   const { config, db, sqlite, logger } = input
   const bus = new EventBus(logger)
@@ -104,7 +105,9 @@ export function createServices(input: {
   const speedtests = new SpeedtestService(db, config, commands, bus, logger, speedtestSettings)
   const operations = new OperationsService(db, config, commands, audit, bus, logger)
   const rollouts = new RolloutService(db, config, provisioning, releases, audit, bus, logger)
-  const softwareUpdates = new SoftwareUpdatesService(db, config, releases, audit, logger)
+  const softwareUpdates = new SoftwareUpdatesService(db, config, releases, audit, logger, {
+    createCacheDirectories: input.role !== 'provisioner',
+  })
 
   return {
     config,

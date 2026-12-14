@@ -9,7 +9,7 @@ import {
   statfsSync,
   unlinkSync,
 } from 'node:fs'
-import { mkdir, open, rename, rm } from 'node:fs/promises'
+import { chmod, mkdir, open, rename, rm } from 'node:fs/promises'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import type { AppDatabase } from '@monitoring/database'
 import {
@@ -69,8 +69,12 @@ export class ArtifactCacheService {
     private readonly config: AppConfig,
     private readonly logger: Logger,
     private readonly onAgentArtifactReady?: (row: DownloadRow) => void,
+    options: { createDirectories?: boolean } = {},
   ) {
-    mkdirSync(join(this.config.artifactCacheDir, '.tmp'), { recursive: true, mode: 0o750 })
+    if (options.createDirectories !== false) {
+      mkdirSync(this.config.artifactCacheDir, { recursive: true, mode: 0o750 })
+      mkdirSync(join(this.config.artifactCacheDir, '.tmp'), { recursive: true, mode: 0o750 })
+    }
   }
 
   start(): void {
@@ -965,6 +969,9 @@ export class ArtifactCacheService {
       }
       await mkdir(dirname(destination), { recursive: true, mode: 0o750 })
       await rename(tempPath, destination)
+      // Cache artifacts are shared read-only with the optional provisioner
+      // worker through the monitoring group; never leave them owner-only.
+      await chmod(destination, 0o640)
       this.db
         .update(artifactDownloads)
         .set({

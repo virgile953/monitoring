@@ -100,6 +100,22 @@ describe('configuration validation', () => {
     }
   })
 
+  test('provisioner role needs read-only access to the artifact cache', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'monitoring-config-'))
+    const cache = join(dir, 'artifact-cache')
+    mkdirSync(cache)
+    chmodSync(cache, 0o555)
+    try {
+      expect(() => config({ artifactCacheDir: cache })).toThrow(
+        /ARTIFACT_CACHE_DIR is not writable/,
+      )
+      expect(config({ artifactCacheDir: cache }, { role: 'provisioner' })).toBeDefined()
+    } finally {
+      chmodSync(cache, 0o755)
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   test('rejects demonstration mode in production', () => {
     expect(() =>
       config({

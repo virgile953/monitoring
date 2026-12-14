@@ -33,7 +33,13 @@ const runtime = initDatabase(config, logger)
 // Telemetry batches can hold the single SQLite writer briefly on slow disks.
 // Queue job updates instead of failing them with "database is locked".
 runtime.sqlite.exec('PRAGMA busy_timeout = 30000')
-const services = createServices({ config, db: runtime.db, sqlite: runtime.sqlite, logger })
+const services = createServices({
+  config,
+  db: runtime.db,
+  sqlite: runtime.sqlite,
+  logger,
+  role: 'provisioner',
+})
 await services.releases.syncFromArtifacts()
 
 const worker = new ProvisioningWorker(

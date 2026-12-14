@@ -44,26 +44,33 @@ export class SoftwareUpdatesService {
     private readonly releases: AgentReleaseService,
     private readonly audit: AuditService,
     private readonly logger: Logger,
+    options: { createCacheDirectories?: boolean } = {},
   ) {
     this.settings = new SoftwareUpdateSettingsService(db, config, logger)
-    this.cache = new ArtifactCacheService(db, config, logger, (row) => {
-      const entry = this.findCatalogEntry(row.component, row.version)
-      if (!entry) return
-      const architecture = row.architecture
-      if (architecture !== 'amd64' && architecture !== 'arm64') return
-      this.releases.registerVerifiedArtifact({
-        version: row.version,
-        arch: architecture,
-        checksum: row.checksum,
-        sizeBytes: row.sizeBytes,
-        protocolVersion: entry.protocolRange?.maximum ?? 1,
-        buildTimestamp: entry.publishedAt,
-        notes: entry.notes,
-        channel: entry.channel,
-        artifactFile: row.artifactName,
-        artifactPath: row.cachePath ?? '',
-      })
-    })
+    this.cache = new ArtifactCacheService(
+      db,
+      config,
+      logger,
+      (row) => {
+        const entry = this.findCatalogEntry(row.component, row.version)
+        if (!entry) return
+        const architecture = row.architecture
+        if (architecture !== 'amd64' && architecture !== 'arm64') return
+        this.releases.registerVerifiedArtifact({
+          version: row.version,
+          arch: architecture,
+          checksum: row.checksum,
+          sizeBytes: row.sizeBytes,
+          protocolVersion: entry.protocolRange?.maximum ?? 1,
+          buildTimestamp: entry.publishedAt,
+          notes: entry.notes,
+          channel: entry.channel,
+          artifactFile: row.artifactName,
+          artifactPath: row.cachePath ?? '',
+        })
+      },
+      { createDirectories: options.createCacheDirectories },
+    )
     this.discovery = new SoftwareUpdateDiscoveryService(
       db,
       config,

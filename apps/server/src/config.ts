@@ -188,8 +188,12 @@ function validateConfig(config: AppConfig, role: ConfigRole = 'server'): AppConf
   assertExistingPathType(config.artifactsDir, 'AGENT_ARTIFACTS_DIR', 'directory')
   assertExistingPathType(config.artifactCacheDir, 'ARTIFACT_CACHE_DIR', 'directory')
   assertWritableDirectory(config.dataDir, 'DATA_DIR')
-  assertWritableDirectory(config.artifactCacheDir, 'ARTIFACT_CACHE_DIR')
   assertReadableDirectory(config.artifactsDir, 'AGENT_ARTIFACTS_DIR')
+  if (role === 'server') {
+    assertWritableDirectory(config.artifactCacheDir, 'ARTIFACT_CACHE_DIR')
+  } else {
+    assertReadableDirectory(config.artifactCacheDir, 'ARTIFACT_CACHE_DIR')
+  }
   assertWritableDirectory(path.dirname(config.databasePath), 'DATABASE_PATH parent')
   if (config.updateSourceUrl) {
     parseUrl(config.updateSourceUrl, 'UPDATE_SOURCE_URL', ['http:', 'https:'])

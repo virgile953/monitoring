@@ -5,6 +5,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  statSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
@@ -448,13 +449,12 @@ describe('release discovery, verified cache and existing deployment integration'
     const ready = context.services.softwareUpdates.cache.get(agentRow.id)!
     expect(ready.filePresent).toBe(true)
     expect(ready.percent).toBe(100)
-    expect(
-      readFileSync(
-        ready.cacheFilePath
-          ? path.join(context.services.config.artifactCacheDir, ready.cacheFilePath)
-          : '',
-      ),
-    ).toEqual(agentAmd)
+    const readyAbsolute = ready.cacheFilePath
+      ? path.join(context.services.config.artifactCacheDir, ready.cacheFilePath)
+      : ''
+    expect(readFileSync(readyAbsolute)).toEqual(agentAmd)
+    // The optional provisioner reads verified artifacts through group access.
+    expect(statSync(readyAbsolute).mode & 0o040).toBeTruthy()
     const verified = context.services.softwareUpdates.verifyDownload(agentRow.id, 'admin')
     expect(verified.verified).toBe(true)
     expect(context.services.db.select().from(agentReleases).all()).toHaveLength(1)
