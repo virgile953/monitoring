@@ -403,6 +403,19 @@ async function main(): Promise<void> {
   for (const volume of [dataVolume, cacheVolume, backupsVolume])
     run(['docker', 'volume', 'create', volume])
 
+  // Seed ownership of nested volumes absent from the historical image.
+  run([
+    'docker',
+    'run',
+    '--rm',
+    '--entrypoint',
+    'true',
+    '-v',
+    `${backupsVolume}:/var/lib/monitoring/backups`,
+    '-v',
+    `${cacheVolume}:/var/lib/monitoring/artifact-cache`,
+    currentTag,
+  ])
   const appPort = await freePort()
   let agentPort = await freePort()
   while (agentPort === appPort) agentPort = await freePort()
