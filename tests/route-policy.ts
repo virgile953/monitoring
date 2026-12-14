@@ -1,0 +1,157 @@
+/**
+ * Explicit authorization policy for every HTTP endpoint registered on the
+ * dashboard application.
+ *
+ * The inventory test fails when a route is added, removed or renamed without a
+ * deliberate policy decision here. The authorization test then exercises the
+ * real Hono handlers for each policy class, so this table is not a second
+ * implementation of the guards: it only classifies what the handlers do.
+ */
+export type RoutePolicy =
+  | 'public'
+  | 'auth-handler'
+  | 'enrollment-token'
+  | 'authenticated'
+  | 'admin'
+  | 'admin-fresh'
+  | 'upgrade-only'
+
+export const ROUTE_POLICIES: Readonly<Record<string, RoutePolicy>> = {
+  // Static dashboard fallback and WebSocket upgrade placeholders.
+  'GET /*': 'public',
+  'GET /ws/dashboard': 'upgrade-only',
+
+  // Better Auth owns the credential and session protocol.
+  'GET /api/auth/*': 'auth-handler',
+  'POST /api/auth/*': 'auth-handler',
+
+  // Public liveness and installation entry points.
+  'GET /api/v1/health': 'public',
+  'GET /api/v1/ready': 'public',
+  'POST /api/v1/agents/enroll': 'enrollment-token',
+  'GET /api/v1/agents/download': 'enrollment-token',
+  'GET /install.sh': 'enrollment-token',
+
+  // Any authenticated user, including viewers.
+  'GET /api/v1/auth/me': 'authenticated',
+  'POST /api/v1/auth/logout': 'authenticated',
+  'GET /api/v1/agents/install-info': 'authenticated',
+  'GET /api/v1/overview': 'authenticated',
+  'GET /api/v1/machines': 'authenticated',
+  'GET /api/v1/machines/:id': 'authenticated',
+  'GET /api/v1/machines/:id/latest': 'authenticated',
+  'GET /api/v1/machines/:id/history': 'authenticated',
+  'GET /api/v1/machines/:id/processes': 'authenticated',
+  'GET /api/v1/machines/:id/processes/history': 'authenticated',
+  'GET /api/v1/machines/:id/network-usage': 'authenticated',
+  'GET /api/v1/machines/:id/interfaces': 'authenticated',
+  'GET /api/v1/machines/:id/speedtests': 'authenticated',
+  'POST /api/v1/machines/:id/speedtests/preview': 'authenticated',
+  'GET /api/v1/machines/:id/speedtest-defaults': 'authenticated',
+  'GET /api/v1/speedtest/servers': 'authenticated',
+  'GET /api/v1/speedtest/servers/:serverId': 'authenticated',
+  'GET /api/v1/speedtest/servers/:serverId/results': 'authenticated',
+  'GET /api/v1/speedtest/servers/:serverId/probes': 'authenticated',
+  'GET /api/v1/network': 'authenticated',
+  'GET /api/v1/services': 'authenticated',
+  'GET /api/v1/containers': 'authenticated',
+  'GET /api/v1/events': 'authenticated',
+  'GET /api/v1/incidents': 'authenticated',
+  'GET /api/v1/incidents/:id': 'authenticated',
+  'GET /api/v1/alert-rules': 'authenticated',
+  'GET /api/v1/monitors': 'authenticated',
+  'GET /api/v1/monitors/:id/checks': 'authenticated',
+  'GET /api/v1/quotas': 'authenticated',
+  'GET /api/v1/notifications': 'authenticated',
+  'GET /api/v1/operations': 'authenticated',
+  'GET /api/v1/agent-releases': 'authenticated',
+  'GET /api/v1/agent-releases/fleet': 'authenticated',
+  'GET /api/v1/rollouts': 'authenticated',
+  'GET /api/v1/rollouts/:id': 'authenticated',
+  'GET /api/v1/latency/matrix': 'authenticated',
+  'GET /api/v1/latency/targets': 'authenticated',
+  'GET /api/v1/latency/history': 'authenticated',
+  'GET /api/v1/settings': 'authenticated',
+  'GET /api/v1/backups': 'authenticated',
+  'GET /api/v1/system/mode': 'authenticated',
+
+  // Administrator-only reads and mutations.
+  'GET /api/v1/audit': 'admin',
+  'GET /api/v1/system/storage': 'admin',
+  'GET /api/v1/enrollment-tokens': 'admin',
+  'POST /api/v1/enrollment-tokens': 'admin',
+  'DELETE /api/v1/enrollment-tokens/:id': 'admin',
+  'GET /api/v1/machines/:id/credentials': 'admin',
+  'POST /api/v1/machines/:id/credentials/revoke': 'admin',
+  'PATCH /api/v1/machines/:id': 'admin',
+  'POST /api/v1/machines/:id/approve': 'admin',
+  'POST /api/v1/machines/:id/authorizations': 'admin',
+  'DELETE /api/v1/machines/:id/authorizations/:authorizationId': 'admin',
+  'PUT /api/v1/machines/:id/wol': 'admin',
+  'DELETE /api/v1/machines/:id/wol': 'admin',
+  'GET /api/v1/operations/:id': 'admin',
+  'POST /api/v1/incidents/:id/acknowledge': 'admin',
+  'POST /api/v1/incidents/:id/resolve': 'admin',
+  'PATCH /api/v1/alert-rules/:id': 'admin',
+  'POST /api/v1/monitors': 'admin',
+  'PATCH /api/v1/monitors/:id': 'admin',
+  'DELETE /api/v1/monitors/:id': 'admin',
+  'POST /api/v1/monitors/:id/check': 'admin',
+  'POST /api/v1/quotas': 'admin',
+  'PATCH /api/v1/quotas/:id': 'admin',
+  'DELETE /api/v1/quotas/:id': 'admin',
+  'POST /api/v1/notifications': 'admin',
+  'PATCH /api/v1/notifications/:id': 'admin',
+  'DELETE /api/v1/notifications/:id': 'admin',
+  'POST /api/v1/notifications/:id/test': 'admin',
+  'PATCH /api/v1/services/:machineId/:name': 'admin',
+  'GET /api/v1/provisioning/options': 'admin',
+  'GET /api/v1/provisioning/host-keys': 'admin',
+  'POST /api/v1/provisioning/host-keys/scan': 'admin',
+  'POST /api/v1/provisioning/host-keys/approve': 'admin',
+  'GET /api/v1/provisioning/jobs': 'admin',
+  'GET /api/v1/provisioning/jobs/:id': 'admin',
+  'POST /api/v1/provisioning/jobs/:id/cancel': 'admin',
+  'POST /api/v1/agent-releases/preview': 'admin',
+  'POST /api/v1/machines/:id/speedtests': 'admin',
+  'POST /api/v1/machines/:id/speedtests/:testId/cancel': 'admin',
+  'PATCH /api/v1/machines/:id/speedtest-defaults': 'admin',
+  'POST /api/v1/speedtest/servers': 'admin',
+  'POST /api/v1/speedtest/servers/restore-builtins': 'admin',
+  'POST /api/v1/speedtest/servers/reset': 'admin',
+  'PATCH /api/v1/speedtest/servers/reorder': 'admin',
+  'PATCH /api/v1/speedtest/servers/:serverId/enabled': 'admin',
+  'PATCH /api/v1/speedtest/servers/:serverId': 'admin',
+  'DELETE /api/v1/speedtest/servers/:serverId': 'admin',
+  'POST /api/v1/speedtest/servers/:serverId/duplicate': 'admin',
+  'POST /api/v1/speedtest/servers/:serverId/probe': 'admin',
+  'PATCH /api/v1/settings/:section': 'admin',
+
+  // Administrator plus a session younger than the freshness window.
+  'POST /api/v1/machines/:id/actions': 'admin-fresh',
+  'PATCH /api/v1/machines/:id/management': 'admin-fresh',
+  'DELETE /api/v1/machines/:id': 'admin-fresh',
+  'POST /api/v1/machines/:id/agent-update': 'admin-fresh',
+  'POST /api/v1/latency/targets': 'admin-fresh',
+  'PATCH /api/v1/latency/targets/:id': 'admin',
+  'DELETE /api/v1/latency/targets/:id': 'admin',
+  'POST /api/v1/latency/refresh': 'admin',
+  'POST /api/v1/provisioning/jobs': 'admin-fresh',
+  'POST /api/v1/rollouts': 'admin-fresh',
+  'POST /api/v1/rollouts/:id/:action': 'admin-fresh',
+  'POST /api/v1/backups': 'admin-fresh',
+}
+
+/**
+ * Routes served by the dedicated agent listener rather than the dashboard Hono
+ * application. They are listed here so the inventory test notices additions to
+ * the documented ingress surface as well.
+ */
+export const AGENT_LISTENER_ROUTES: readonly string[] = [
+  'GET /api/v1/health',
+  'GET /health',
+  'POST /api/v1/agents/enroll',
+  'GET /ws/agent',
+  'GET /speedtest/:ticketId/:file',
+  'PUT /speedtest/:ticketId/:file',
+]
