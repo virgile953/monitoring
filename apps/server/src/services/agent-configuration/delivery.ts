@@ -712,6 +712,47 @@ export class AgentConfigurationDelivery {
       return { accepted: false, reason: 'stale_generation' }
     }
     if (revisionRow.digest !== ack.digest) {
+      if (revisionRow.generation === ack.generation && ack.revision === row.desiredRevision) {
+        const reportedEffective = this.parseReportedEffective(ack)
+        const sameConflict =
+          row.deliveryStatus === 'out-of-sync' &&
+          row.lastFailureCode === 'revision_conflict' &&
+          row.lastFailureRevision === ack.revision &&
+          row.appliedGeneration === ack.generation &&
+          row.appliedDigest === ack.digest &&
+          row.appliedStatus === ack.status &&
+          isDeepStrictEqual(row.appliedConfig ?? null, reportedEffective) &&
+          row.retryCount === 0 &&
+          row.nextRetryAt === null
+        if (sameConflict) {
+          if (capabilitiesChanged) this.updateRow(machineId, capabilityValues, now)
+          return { accepted: false, reason: 'digest_mismatch', duplicate: true }
+        }
+        this.updateRow(
+          machineId,
+          {
+            ...capabilityValues,
+            appliedRevision: ack.revision,
+            appliedGeneration: ack.generation,
+            appliedDigest: ack.digest,
+            appliedConfig: reportedEffective,
+            appliedAt: row.appliedDigest === ack.digest ? (row.appliedAt ?? now) : now,
+            appliedStatus: ack.status,
+            appliedReasonCode: ack.reasonCode,
+            appliedLimitations: limitations,
+            lastAckAt: now,
+            deliveryStatus: 'out-of-sync',
+            lastFailureCode: 'revision_conflict',
+            lastFailureRevision: ack.revision,
+            lastFailureAt: now,
+            retryCount: 0,
+            nextRetryAt: null,
+          },
+          now,
+          'out-of-sync',
+        )
+        return { accepted: false, reason: 'digest_mismatch' }
+      }
       return { accepted: false, reason: 'digest_mismatch' }
     }
     if (ack.generation !== row.generation) {

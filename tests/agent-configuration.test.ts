@@ -651,7 +651,8 @@ describe('agent configuration delivery determinism', () => {
       )
       expect(stale.accepted).toBe(false)
       expect(service.getMachineConfiguration(machineId).deliveryStatus).toBe('awaiting-ack')
-      // Digest mismatch for the desired revision is ignored.
+      // Digest mismatch for the desired revision surfaces as an accurate
+      // revision conflict instead of being ignored or claiming synchronization.
       const mismatch = service.delivery.handleAck(
         machineId,
         {
@@ -672,7 +673,9 @@ describe('agent configuration delivery determinism', () => {
         Date.now(),
       )
       expect(mismatch.accepted).toBe(false)
-      expect(service.getMachineConfiguration(machineId).deliveryStatus).toBe('awaiting-ack')
+      const conflicted = service.getMachineConfiguration(machineId)
+      expect(conflicted.deliveryStatus).toBe('out-of-sync')
+      expect(conflicted.lastFailureCode).toBe('revision_conflict')
       const good = service.delivery.handleAck(
         machineId,
         {
@@ -997,6 +1000,171 @@ describe('agent configuration delivery determinism', () => {
       ).toBeUndefined()
       expect(state()).toEqual(aheadRow)
       unsubscribe()
+    } finally {
+      context.close()
+    }
+  })
+
+  test('previews are server-expiring and mutations require optimistic versions', async () => {
+    const context = createTestContext()
+    try {
+      const machineId = await supportingMachine(context)
+      const service = context.services.agentConfiguration
+      service.setPublisher(() => true)
+      await makeMachineManaged(context, machineId)
+      const current = service.getMachineConfiguration(machineId)
+      const proposal = { overrides: { intervals: { cpu: 13000 } } }
+      const preview = service.previewMachine(machineId, {
+        ...proposal,
+        expectedVersion: current.version,
+      })
+      const future = preview.generatedAt + 15 * 60_000 + 1
+      service.previews.now = () => future
+      expect(() =>
+        service.updateMachineConfiguration(
+          machineId,
+          {
+            ...proposal,
+            expectedVersion: current.version,
+            previewFingerprint: preview.fingerprint,
+          },
+          actor(),
+        ),
+      ).toThrow(/expired/i)
+      try {
+        service.updateMachineConfiguration(
+          machineId,
+          {
+            ...proposal,
+            expectedVersion: current.version,
+            previewFingerprint: preview.fingerprint,
+          },
+          actor(),
+        )
+      } catch (error) {
+        expect(error).toBeInstanceOf(AgentConfigurationError)
+        expect((error as AgentConfigurationError).code).toBe('preview_expired')
+      }
+      // Omitted expectedVersion is rejected rather than silently bypassing
+      // optimistic concurrency.
+      service.previews.now = () => preview.generatedAt
+      try {
+        service.updateMachineConfiguration(machineId, proposal, actor())
+        throw new Error('expected version_required')
+      } catch (error) {
+        expect(error).toBeInstanceOf(AgentConfigurationError)
+        expect((error as AgentConfigurationError).code).toBe('version_required')
+      }
+      try {
+        service.updateMachineConfiguration(
+          machineId,
+          { ...proposal, expectedVersion: current.version + 5 },
+          actor(),
+        )
+        throw new Error('expected version_conflict')
+      } catch (error) {
+        expect(error).toBeInstanceOf(AgentConfigurationError)
+        expect((error as AgentConfigurationError).code).toBe('version_conflict')
+      }
+      // Re-previewing after expiry succeeds with the same deterministic state
+      // once a fresh preview is issued.
+      const fresh = service.previewMachine(machineId, {
+        ...proposal,
+        expectedVersion: current.version,
+      })
+      const applied = service.updateMachineConfiguration(
+        machineId,
+        {
+          ...proposal,
+          expectedVersion: current.version,
+          previewFingerprint: fresh.fingerprint,
+        },
+        actor(),
+      )
+      expect(applied.changed).toBe(true)
+
+      const defaults = service.getDefaults()
+      try {
+        service.updateGlobalDefaults(
+          { settings: { intervals: { memory: 12000 } }, expectedVersion: defaults.version },
+          actor(),
+        )
+        throw new Error('expected preview_required')
+      } catch (error) {
+        expect(error).toBeInstanceOf(AgentConfigurationError)
+        expect((error as AgentConfigurationError).code).toBe('preview_required')
+      }
+      const globalPreview = service.previewGlobal({ settings: { intervals: { memory: 12000 } } })
+      service.previews.now = () => globalPreview.generatedAt + 15 * 60_000 + 1
+      try {
+        service.updateGlobalDefaults(
+          {
+            settings: { intervals: { memory: 12000 } },
+            expectedVersion: defaults.version,
+            previewFingerprint: globalPreview.fingerprint,
+          },
+          actor(),
+        )
+        throw new Error('expected preview_expired')
+      } catch (error) {
+        expect(error).toBeInstanceOf(AgentConfigurationError)
+        expect((error as AgentConfigurationError).code).toBe('preview_expired')
+      }
+      service.previews.now = () => globalPreview.generatedAt
+      const freshGlobal = service.previewGlobal({ settings: { intervals: { memory: 12000 } } })
+      const updated = service.updateGlobalDefaults(
+        {
+          settings: { intervals: { memory: 12000 } },
+          expectedVersion: defaults.version,
+          previewFingerprint: freshGlobal.fingerprint,
+        },
+        actor(),
+      )
+      expect(updated.summary.changed).toBeGreaterThanOrEqual(1)
+
+      const second = await supportingMachine(context)
+      await makeMachineManaged(context, second)
+      const bulkPreview = service.previewBulk({
+        machineIds: [machineId, second],
+        action: { type: 'set-overrides', overrides: { intervals: { cpu: 14000 } } },
+      })
+      service.previews.now = () => bulkPreview.generatedAt + 15 * 60_000 + 1
+      try {
+        service.applyBulk(
+          {
+            machineIds: [machineId, second],
+            action: { type: 'set-overrides', overrides: { intervals: { cpu: 14000 } } },
+            previewFingerprint: bulkPreview.fingerprint,
+          },
+          actor(),
+        )
+        throw new Error('expected preview_expired')
+      } catch (error) {
+        expect(error).toBeInstanceOf(AgentConfigurationError)
+        expect((error as AgentConfigurationError).code).toBe('preview_expired')
+      }
+
+      const history = service.listRevisions(machineId)
+      const target = history.items[history.items.length - 1]!
+      service.previews.now = () => Date.now()
+      const rollbackPreview = service.previewRollback(machineId, target.revision)
+      const rollbackCurrent = service.getMachineConfiguration(machineId)
+      service.previews.now = () => rollbackPreview.generatedAt + 15 * 60_000 + 1
+      try {
+        service.rollbackMachine(
+          machineId,
+          {
+            revision: target.revision,
+            expectedVersion: rollbackCurrent.version,
+            previewFingerprint: rollbackPreview.fingerprint,
+          },
+          actor(),
+        )
+        throw new Error('expected preview_expired')
+      } catch (error) {
+        expect(error).toBeInstanceOf(AgentConfigurationError)
+        expect((error as AgentConfigurationError).code).toBe('preview_expired')
+      }
     } finally {
       context.close()
     }

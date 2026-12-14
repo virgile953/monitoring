@@ -25,7 +25,7 @@ import type {
   ProfileDeletionImpactDTO,
 } from '@monitoring/protocol'
 import { MONITORING_CONFIG_SCHEMA_VERSION, validateMonitoringConfig } from '@monitoring/protocol'
-import { and, desc, eq, lt } from 'drizzle-orm'
+import { and, desc, eq, inArray, lt, sql } from 'drizzle-orm'
 import type { AppConfig } from '../../config.ts'
 import type { EventBus } from '../../events.ts'
 import type { Logger } from '../../logger.ts'
@@ -53,6 +53,7 @@ import {
   type StateRow,
   supportsManagedConfig,
 } from './mappers.ts'
+import { PreviewRegistry, type PreviewScope } from './previews.ts'
 import {
   builtinMonitoringConfig,
   configDigest,
@@ -194,6 +195,7 @@ function profileNameValid(name: string): boolean {
 
 export class AgentConfigurationService {
   readonly delivery: AgentConfigurationDelivery
+  readonly previews: PreviewRegistry
   private pruneTimer: ReturnType<typeof setInterval> | null = null
 
   constructor(
@@ -203,7 +205,9 @@ export class AgentConfigurationService {
     private readonly machinesService: { getRow(id: string): MachineRow | null },
     private readonly bus: EventBus,
     logger: Logger,
+    previews: PreviewRegistry = new PreviewRegistry(),
   ) {
+    this.previews = previews
     this.delivery = new AgentConfigurationDelivery(
       db,
       config,
@@ -265,6 +269,70 @@ export class AgentConfigurationService {
       revision,
     })
     this.bus.emit('agent.configuration.summary.changed', { machineId })
+  }
+
+  private requireExpectedVersion(
+    expected: number | undefined,
+    current: number,
+    message: string,
+  ): void {
+    if (expected === undefined) {
+      conflict(
+        'version_required',
+        'An expectedVersion is required for this change. Reload the latest state and try again.',
+        { currentVersion: current },
+      )
+    }
+    if (expected !== current) {
+      conflict('version_conflict', message, { currentVersion: current, expectedVersion: expected })
+    }
+  }
+
+  private issuePreview(fingerprint: string, scope: PreviewScope) {
+    return this.previews.issue(fingerprint, scope)
+  }
+
+  private verifyPreviewIssued(
+    fingerprint: string | undefined,
+    expectedFingerprint: string,
+    scope: PreviewScope,
+    options: { required?: boolean } = {},
+  ): void {
+    if (!fingerprint) {
+      if (options.required) {
+        conflict('preview_required', 'Generate and review a preview before applying this change.', {
+          currentFingerprint: expectedFingerprint,
+        })
+      }
+      return
+    }
+    if (fingerprint !== expectedFingerprint) {
+      conflict(
+        'stale_preview',
+        'The configuration changed since this preview was generated. Refresh the preview and review your changes.',
+        { currentFingerprint: expectedFingerprint },
+      )
+    }
+    const { machineId, profileId, machineIds } = scope
+    const verdict = this.previews.verify(fingerprint, {
+      ...(machineId !== undefined ? { machineId } : {}),
+      ...(profileId !== undefined ? { profileId } : {}),
+      ...(machineIds !== undefined ? { machineIds } : {}),
+    })
+    if (verdict.verdict === 'missing' || verdict.verdict === 'expired') {
+      conflict(
+        'preview_expired',
+        'This preview has expired or is no longer valid. Generate a new preview and review the changes.',
+        { currentFingerprint: expectedFingerprint },
+      )
+    }
+    if (verdict.verdict === 'scope_mismatch') {
+      conflict(
+        'stale_preview',
+        'The configuration changed since this preview was generated. Refresh the preview and review your changes.',
+        { currentFingerprint: expectedFingerprint },
+      )
+    }
   }
 
   private requireMachine(machineId: string): MachineRow {
@@ -792,16 +860,11 @@ export class AgentConfigurationService {
   }
 
   private ensurePlanAllowed(plan: MachinePlan, input: MachineProposalInput): void {
-    if (input.expectedVersion !== undefined && input.expectedVersion !== plan.row.version) {
-      conflict(
-        'version_conflict',
-        'The configuration was changed by another request. Refresh and review your changes.',
-        {
-          currentVersion: plan.row.version,
-          expectedVersion: input.expectedVersion,
-        },
-      )
-    }
+    this.requireExpectedVersion(
+      input.expectedVersion,
+      plan.row.version,
+      'The configuration was changed by another request. Refresh and review your changes.',
+    )
     if (plan.validationIssues.length > 0) {
       const first = plan.validationIssues[0]!
       throw new AgentConfigurationError(422, first.code, first.message, {
@@ -815,12 +878,11 @@ export class AgentConfigurationService {
     if (requiresPreview && !input.previewFingerprint) {
       conflict('preview_required', 'Preview this ownership or rollback change before applying it.')
     }
-    if (input.previewFingerprint && input.previewFingerprint !== plan.fingerprint) {
-      conflict(
-        'stale_preview',
-        'The configuration changed since this preview was generated. Refresh the preview and review the changes.',
-        { currentFingerprint: plan.fingerprint },
-      )
+    if (input.previewFingerprint) {
+      this.verifyPreviewIssued(input.previewFingerprint, plan.fingerprint, {
+        kind: 'machine',
+        machineId: plan.machine.id,
+      })
     }
   }
 
@@ -1276,10 +1338,13 @@ export class AgentConfigurationService {
     }
   }
 
-  previewGlobal(draft: {
-    settings?: MonitoringConfigPatch
-    resetFields?: string[]
-  }): AgentConfigurationPreviewDTO {
+  previewGlobal(
+    draft: {
+      settings?: MonitoringConfigPatch
+      resetFields?: string[]
+    },
+    options: { issue?: boolean } = {},
+  ): AgentConfigurationPreviewDTO {
     const current = getDefaultsRow(this.db)?.settings as MonitoringConfigPatch | undefined
     const { patch, resets } = this.validatePatchInput(draft.settings, draft.resetFields)
     const proposed = resetPatchFields(mergePatches(current ?? {}, patch), resets)
@@ -1301,20 +1366,27 @@ export class AgentConfigurationService {
       profiles: profiles.map((profile) => ({ id: profile.id, version: profile.version })),
     })
     const previews = computed.map(({ plan }) => plan.preview)
-    return this.previewEnvelope('global', fingerprint, previews)
+    return this.previewEnvelope('global', fingerprint, previews, {
+      issue: options.issue,
+      scope: { kind: 'global' },
+    })
   }
 
   private previewEnvelope(
     kind: AgentConfigurationPreviewDTO['kind'],
     fingerprint: string,
     previews: MachineConfigurationPreviewDTO[],
+    options: { issue?: boolean; scope?: PreviewScope } = {},
   ): AgentConfigurationPreviewDTO {
-    const now = Date.now()
+    const issued =
+      options.issue === false
+        ? { generatedAt: this.previews.now(), expiresAt: this.previews.now() + 15 * 60_000 }
+        : this.issuePreview(fingerprint, options.scope ?? { kind: kind as PreviewScope['kind'] })
     return {
       fingerprint,
-      generatedAt: now,
+      generatedAt: issued.generatedAt,
       kind,
-      expiresAt: now + 15 * 60_000,
+      expiresAt: issued.expiresAt,
       machines: previews,
       summary: {
         total: previews.length,
@@ -1349,29 +1421,23 @@ export class AgentConfigurationService {
     summary: { total: number; changed: number; unchanged: number; errors: number }
   } {
     const defaultsRow = ensureDefaultsRow(this.db)
-    if (input.expectedVersion !== defaultsRow.version) {
-      conflict(
-        'version_conflict',
-        'Global defaults changed by another request. Refresh and review your changes.',
-        {
-          currentVersion: defaultsRow.version,
-          expectedVersion: input.expectedVersion,
-        },
-      )
-    }
+    this.requireExpectedVersion(
+      input.expectedVersion,
+      defaultsRow.version,
+      'Global defaults changed by another request. Refresh and review your changes.',
+    )
     const { patch, resets } = this.validatePatchInput(input.settings, input.resetFields)
     const proposed = resetPatchFields(
       mergePatches(defaultsRow.settings as MonitoringConfigPatch, patch),
       resets,
     )
-    const preview = this.previewGlobal({ settings: proposed })
-    if (input.previewFingerprint && input.previewFingerprint !== preview.fingerprint) {
-      conflict(
-        'stale_preview',
-        'Global defaults or affected machines changed since this preview was generated. Refresh and review your changes.',
-        { currentFingerprint: preview.fingerprint },
-      )
-    }
+    const preview = this.previewGlobal({ settings: proposed }, { issue: false })
+    this.verifyPreviewIssued(
+      input.previewFingerprint,
+      preview.fingerprint,
+      { kind: 'global' },
+      { required: true },
+    )
     const machineRows = this.db.select().from(machines).all()
     const computed = this.computeLayerPlans(machineRows, { globalSettings: proposed }, 'global')
     const now = Date.now()
@@ -1495,6 +1561,7 @@ export class AgentConfigurationService {
       settings?: MonitoringConfigPatch
       resetFields?: string[]
     },
+    options: { issue?: boolean } = {},
   ): AgentConfigurationPreviewDTO {
     const existing = profileId ? this.getProfileRow(profileId) : undefined
     if (profileId && !existing) {
@@ -1632,6 +1699,7 @@ export class AgentConfigurationService {
       'profile',
       fingerprint,
       computed.map(({ plan }) => plan.preview),
+      { issue: options.issue, scope: { kind: 'profile', profileId } },
     )
   }
 
@@ -1653,16 +1721,11 @@ export class AgentConfigurationService {
   } {
     const existing = this.getProfileRow(profileId)
     if (!existing) throw new AgentConfigurationError(404, 'profile_not_found', 'Profile not found')
-    if (input.expectedVersion !== undefined && input.expectedVersion !== existing.version) {
-      conflict(
-        'version_conflict',
-        'Profile changed by another request. Refresh and review your changes.',
-        {
-          currentVersion: existing.version,
-          expectedVersion: input.expectedVersion,
-        },
-      )
-    }
+    this.requireExpectedVersion(
+      input.expectedVersion,
+      existing.version,
+      'Profile changed by another request. Refresh and review your changes.',
+    )
     const name = input.name !== undefined ? this.validateProfileName(input.name) : existing.name
     if (name !== existing.name) this.assertUniqueProfileName(name, profileId)
     const description =
@@ -1705,14 +1768,13 @@ export class AgentConfigurationService {
         summary: { total: 0, changed: 0, unchanged: 0, errors: 0 },
       }
     }
-    const preview = this.previewProfile(profileId, { settings: proposed })
-    if (input.previewFingerprint && input.previewFingerprint !== preview.fingerprint) {
-      conflict(
-        'stale_preview',
-        'The profile or affected machines changed since this preview was generated. Refresh and review your changes.',
-        { currentFingerprint: preview.fingerprint },
-      )
-    }
+    const preview = this.previewProfile(profileId, { settings: proposed }, { issue: false })
+    this.verifyPreviewIssued(
+      input.previewFingerprint,
+      preview.fingerprint,
+      { kind: 'profile', profileId },
+      { required: true },
+    )
     const global = this.getGlobalSettings()
     const machineRows = this.db.select().from(machines).all()
     const changedIds: string[] = []
@@ -1868,11 +1930,11 @@ export class AgentConfigurationService {
   } {
     const existing = this.getProfileRow(profileId)
     if (!existing) throw new AgentConfigurationError(404, 'profile_not_found', 'Profile not found')
-    if (input.expectedVersion !== undefined && input.expectedVersion !== existing.version) {
-      conflict('version_conflict', 'Profile changed by another request.', {
-        currentVersion: existing.version,
-      })
-    }
+    this.requireExpectedVersion(
+      input.expectedVersion,
+      existing.version,
+      'Profile changed by another request. Refresh and review your changes.',
+    )
     const impact = this.deletionImpact(profileId)
     if (impact.assignedCount > 0 && !input.strategy) {
       conflict(
@@ -2066,11 +2128,11 @@ export class AgentConfigurationService {
 
   previewMachine(machineId: string, input: MachineProposalInput) {
     const plan = this.planMachine(machineId, input)
-    const now = Date.now()
+    const issued = this.issuePreview(plan.fingerprint, { kind: 'machine', machineId })
     return {
       fingerprint: plan.fingerprint,
-      generatedAt: now,
-      expiresAt: now + 15 * 60_000,
+      generatedAt: issued.generatedAt,
+      expiresAt: issued.expiresAt,
       preview: plan.preview,
       machines: [plan.preview],
     }
@@ -2157,11 +2219,11 @@ export class AgentConfigurationService {
       { rollbackToRevision: revision },
       { forceRevision: true, source: 'rollback', action: 'rollback' },
     )
-    const now = Date.now()
+    const issued = this.issuePreview(plan.fingerprint, { kind: 'machine', machineId })
     return {
       fingerprint: plan.fingerprint,
-      generatedAt: now,
-      expiresAt: now + 15 * 60_000,
+      generatedAt: issued.generatedAt,
+      expiresAt: issued.expiresAt,
       preview: plan.preview,
       machines: [plan.preview],
       targetRevision: revision,
@@ -2216,11 +2278,11 @@ export class AgentConfigurationService {
   ) {
     const machine = this.requireMachine(machineId)
     let row = this.ensureState(machineId)
-    if (input.expectedVersion !== undefined && input.expectedVersion !== row.version) {
-      conflict('version_conflict', 'The configuration changed by another request.', {
-        currentVersion: row.version,
-      })
-    }
+    this.requireExpectedVersion(
+      input.expectedVersion,
+      row.version,
+      'The configuration changed by another request. Refresh and review your changes.',
+    )
     if (!supportsManagedConfig(machine)) {
       throw new AgentConfigurationError(
         422,
@@ -2613,7 +2675,8 @@ export class AgentConfigurationService {
     this.validateBulkAction(input.action)
     const entries = this.bulkResults(input.machineIds, input.action)
     const fingerprint = this.bulkFingerprint(input.machineIds, input.action, entries)
-    const now = Date.now()
+    const machineIds = [...new Set(input.machineIds)]
+    const issued = this.issuePreview(fingerprint, { kind: 'bulk', machineIds })
     const results = entries.map((entry) => ({
       machineId: entry.machineId,
       machineName: entry.preview.machineName,
@@ -2624,10 +2687,10 @@ export class AgentConfigurationService {
     }))
     return {
       fingerprint,
-      generatedAt: now,
-      expiresAt: now + 15 * 60_000,
+      generatedAt: issued.generatedAt,
+      expiresAt: issued.expiresAt,
       action: input.action,
-      machineIds: [...new Set(input.machineIds)],
+      machineIds,
       results,
       summary: {
         total: results.length,
@@ -2654,13 +2717,12 @@ export class AgentConfigurationService {
     this.validateBulkAction(input.action)
     const entries = this.bulkResults(input.machineIds, input.action)
     const expected = this.bulkFingerprint(input.machineIds, input.action, entries)
-    if (input.previewFingerprint !== expected) {
-      conflict(
-        'stale_preview',
-        'Machines or configuration changed since this bulk preview was generated. Refresh the preview and review the changes.',
-        { currentFingerprint: expected },
-      )
-    }
+    this.verifyPreviewIssued(
+      input.previewFingerprint,
+      expected,
+      { kind: 'bulk', machineIds: [...new Set(input.machineIds)] },
+      { required: true },
+    )
     if (input.action.type === 'retry') {
       const results = entries.map((entry) => {
         if (entry.status !== 'changed') {
@@ -2813,17 +2875,17 @@ export class AgentConfigurationService {
       .all()
     const hasMore = rows.length > limit
     const items = rows.slice(0, limit).map(revisionDto)
-    const all = this.db
-      .select({ revision: agentConfigurationRevisions.revision })
+    const totalRow = this.db
+      .select({ count: sql<number>`count(*)` })
       .from(agentConfigurationRevisions)
       .where(eq(agentConfigurationRevisions.machineId, machineId))
-      .all()
+      .get()
     return {
       items,
       limit,
       hasMore,
       nextBefore: hasMore ? (items[items.length - 1]?.revision ?? null) : null,
-      total: all.length,
+      total: Number(totalRow?.count ?? 0),
     }
   }
 
@@ -2877,17 +2939,20 @@ export class AgentConfigurationService {
         }
       }
       const remove = rows.filter((row) => !keep.has(row.revision)).map((row) => row.revision)
-      for (const revision of remove) {
+      const DELETE_CHUNK = 500
+      for (let offset = 0; offset < remove.length; offset += DELETE_CHUNK) {
+        const chunk = remove.slice(offset, offset + DELETE_CHUNK)
+        if (chunk.length === 0) continue
         this.db
           .delete(agentConfigurationRevisions)
           .where(
             and(
               eq(agentConfigurationRevisions.machineId, machineId),
-              eq(agentConfigurationRevisions.revision, revision),
+              inArray(agentConfigurationRevisions.revision, chunk),
             ),
           )
           .run()
-        deleted += 1
+        deleted += chunk.length
       }
     }
     return deleted
