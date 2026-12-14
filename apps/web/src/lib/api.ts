@@ -81,7 +81,11 @@ export const api = {
     request<T>(path, { method: 'PATCH', body: JSON.stringify(body) }),
   put: <T>(path: string, body: unknown) =>
     request<T>(path, { method: 'PUT', body: JSON.stringify(body) }),
-  delete: <T = void>(path: string) => request<T>(path, { method: 'DELETE' }),
+  delete: <T = void>(path: string, body?: unknown) =>
+    request<T>(path, {
+      method: 'DELETE',
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }),
 }
 
 export const queryKeys = {
@@ -131,6 +135,19 @@ export const queryKeys = {
   latency: ['latency'] as const,
   latencyMatrix: (transport: string) => ['latency', 'matrix', transport] as const,
   latencyTargets: ['latency', 'targets'] as const,
+  agentConfiguration: {
+    all: ['agent-configuration'] as const,
+    catalog: ['agent-configuration', 'catalog'] as const,
+    overview: ['agent-configuration', 'overview'] as const,
+    defaults: ['agent-configuration', 'defaults'] as const,
+    profiles: ['agent-configuration', 'profiles'] as const,
+    profile: (id: string) => ['agent-configuration', 'profiles', id] as const,
+    profileImpact: (id: string) => ['agent-configuration', 'profiles', id, 'impact'] as const,
+    machine: (id: string) => ['agent-configuration', 'machines', id] as const,
+    revisions: (id: string) => ['agent-configuration', 'machines', id, 'revisions'] as const,
+    revision: (id: string, revision: number) =>
+      ['agent-configuration', 'machines', id, 'revisions', revision] as const,
+  },
 }
 
 export interface SessionResponse {

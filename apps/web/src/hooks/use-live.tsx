@@ -181,6 +181,17 @@ export function LiveProvider({ children }: { children: ReactNode }): ReactNode {
             }
             break
           }
+          case 'agent-configuration.updated':
+            void queryClient.invalidateQueries({ queryKey: queryKeys.agentConfiguration.all })
+            if (message.machineId) {
+              void queryClient.invalidateQueries({
+                queryKey: queryKeys.agentConfiguration.machine(message.machineId),
+              })
+              void queryClient.invalidateQueries({
+                queryKey: queryKeys.agentConfiguration.revisions(message.machineId),
+              })
+            }
+            break
           case 'error':
             break
           default:

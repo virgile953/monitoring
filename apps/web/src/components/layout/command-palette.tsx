@@ -35,6 +35,7 @@ const navigation = [
   { label: 'General settings', to: '/settings/general', icon: SettingsIcon },
   { label: 'Authentication', to: '/settings/authentication', icon: ShieldCheckIcon },
   { label: 'Monitoring configuration', to: '/settings/monitoring', icon: ActivityIcon },
+  { label: 'Agent configuration', to: '/settings/agent-configuration', icon: ActivityIcon },
   { label: 'Chart smoothing', to: '/settings/charts', icon: ActivityIcon },
   { label: 'Provider quotas', to: '/settings/provider-quotas', icon: GaugeIcon },
   { label: 'Notifications', to: '/settings/notifications', icon: SendIcon },

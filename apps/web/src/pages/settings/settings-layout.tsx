@@ -22,6 +22,11 @@ const TABS: Array<{ section: string; label: string; path: string }> = [
   { section: 'charts', label: 'Charts', path: '/settings/charts' },
   { section: 'retention', label: 'Data retention', path: '/settings/retention' },
   { section: 'speedtest', label: 'Speedtests', path: '/settings/speedtests' },
+  {
+    section: 'agent-configuration',
+    label: 'Agent configuration',
+    path: '/settings/agent-configuration',
+  },
 ]
 
 export function SettingsTabs({ active }: { active: string }) {

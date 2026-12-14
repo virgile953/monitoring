@@ -111,6 +111,7 @@ export const MACHINE_TAB_VALUES = [
   'operations',
   'agent',
   'events',
+  'configuration',
   'settings',
 ] as const
 

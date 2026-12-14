@@ -10,6 +10,12 @@ import { machinesRoute } from '@/pages/machines'
 import { networkRoute } from '@/pages/network'
 import { overviewRoute } from '@/pages/overview'
 import { servicesRoute } from '@/pages/services'
+import {
+  settingsAgentConfigurationGlobalRoute,
+  settingsAgentConfigurationProfilesRoute,
+  settingsAgentConfigurationRoute,
+  settingsAgentConfigurationSynchronizationRoute,
+} from '@/pages/settings/agent-configuration'
 import { backupsRoute } from '@/pages/settings/backups'
 import { settingsChartsRoute } from '@/pages/settings/charts'
 import { notificationsRoute } from '@/pages/settings/notifications'
@@ -42,6 +48,10 @@ export const routeTree = rootRoute.addChildren([
   quotasRoute,
   notificationsRoute,
   backupsRoute,
+  settingsAgentConfigurationRoute,
+  settingsAgentConfigurationGlobalRoute,
+  settingsAgentConfigurationProfilesRoute,
+  settingsAgentConfigurationSynchronizationRoute,
   speedtestSettingsRoute,
   loginRoute,
 ])

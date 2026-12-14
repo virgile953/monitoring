@@ -10,6 +10,7 @@ import { SpeedtestPanel } from '@/components/speedtest-panel'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { MachineConfigurationPanel } from '@/features/agent-configuration/machine-configuration'
 import {
   MachineDetailHeader,
   MachineRangeControls,
@@ -212,6 +213,7 @@ function MachineDetailPage() {
               ['containers', 'Containers'],
               ['services', 'Services'],
               ['operations', 'Operations'],
+              ['configuration', 'Configuration'],
               ['agent', 'Agent & SSH'],
               ['events', 'Events'],
               ['settings', 'Settings'],
@@ -508,6 +510,9 @@ function MachineDetailPage() {
           />
         </TabsContent>
 
+        <TabsContent value="configuration">
+          <MachineConfigurationPanel machine={machine} isAdmin={isAdmin} />
+        </TabsContent>
         <TabsContent value="agent">
           <AgentManagementPanel
             machine={machine}
