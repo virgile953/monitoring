@@ -1,0 +1,142 @@
+# Docker Compose installation
+
+The container image builds from source in this repository. The project does not publish an image to
+a registry as part of this repository, so no registry account is required.
+
+## What the image contains
+
+- The compiled Bun server (`apps/server/dist`) and dashboard (`apps/web/dist`).
+- The Drizzle migrations, read at startup.
+- No source checkout, tests, documentation, `.env` file or signing key.
+- A non-root user (`monitoring`, UID 10001) and a persistent volume at `/var/lib/monitoring`.
+- A health check against `/api/v1/health`.
+- Two listeners: dashboard/API on `3000` and agent ingress on `3001`.
+
+The image is defined in [`deploy/docker/Dockerfile`](../deploy/docker/Dockerfile) and the Compose
+file in [`deploy/docker/compose.yaml`](../deploy/docker/compose.yaml).
+
+## Quick evaluation (HTTP, local only)
+
+```bash
+cd deploy/docker
+cp ../../.env.production.example ../../.env
+```
+
+Edit `../../.env`:
+
+```dotenv
+APP_URL=http://127.0.0.1:3000
+AGENT_PUBLIC_URL=http://127.0.0.1:3001
+ADMIN_EMAIL=admin@example.com
+ADMIN_PASSWORD=<at least 12 characters>
+ALLOW_INSECURE_HTTP=true
+DASHBOARD_PUBLIC=false
+```
+
+Generate the three secrets; each must be independent:
+
+```bash
+openssl rand -base64 48   # BETTER_AUTH_SECRET
+openssl rand -base64 48   # MACHINE_TOKEN_PEPPER
+openssl rand -base64 48   # ENCRYPTION_KEY
+```
+
+Then build and start:
+
+```bash
+cd deploy/docker
+docker compose up -d --build app
+docker compose ps
+curl -fsS http://127.0.0.1:3000/api/v1/health
+```
+
+Open <http://127.0.0.1:3000> and sign in with the administrator values. The first administrator is
+created only while the user table is empty. Change the password and enable TOTP after signing in.
+
+`ALLOW_INSECURE_HTTP=true` exists for this direct HTTP evaluation only. Production installations
+should terminate TLS and use an `https://` `APP_URL`.
+
+## Production
+
+1. Point `APP_URL` at the public dashboard origin and `AGENT_PUBLIC_URL` at the agent origin.
+2. Keep `APP_BIND_HOST` and `AGENT_BIND_HOST` at `0.0.0.0`; the Compose file already sets them.
+   These are container-internal bind addresses, not public URLs.
+3. Publish the ports only to a trusted interface. The default Compose file binds both to
+   `127.0.0.1`, so a reverse proxy on the host (Caddy or Traefik) can forward to them without
+   exposing Bun directly.
+4. Remove `ALLOW_INSECURE_HTTP` or set it to `false`.
+5. Set `DASHBOARD_PUBLIC=true` only when the dashboard is intentionally reachable from non-private
+   addresses through the authenticated proxy.
+6. Use the examples in [`deploy/caddy`](../deploy/caddy) or [`deploy/traefik`](../deploy/traefik).
+   The dashboard and agent ingress should use separate hostnames or ports.
+
+If agents connect from other machines, publish the agent listener on an interface those machines
+can reach, or proxy it through the TLS terminator. Never expose the dashboard listener without
+authentication simply to make agent enrollment work.
+
+## Data and persistence
+
+| Container path                          | Purpose                                   |
+| --------------------------------------- | ----------------------------------------- |
+| `/var/lib/monitoring/monitoring.sqlite` | SQLite database (WAL mode)                |
+| `/var/lib/monitoring/backups`           | Verified local backups                    |
+| `/opt/monitoring/artifacts/agent`       | Agent binaries and signed `manifest.json` |
+
+The Compose file uses the named volume `monitoring-data` for `/var/lib/monitoring`. Agent artifacts
+are bind-mounted read-only from `../../artifacts/agent`; build them with `bun run agent:build` on the
+host before enrolling machines. The container does not need Docker socket access.
+
+Back up the volume or use the application's backup directory. A backup made inside the container is
+written under the mounted volume and therefore survives container replacement.
+
+## Optional SSH provisioning worker
+
+Provisioning is a separate process and account. It is disabled unless explicitly enabled:
+
+```bash
+export PROVISIONING_KEY_DIR=/etc/monitoring/ssh-keys
+docker compose --profile provisioning up -d provisioner
+```
+
+The worker uses the same database volume, mounts the key directory read-only, publishes no ports and
+drops all capabilities. `/etc/monitoring/ssh-keys` must contain deployment-only keys owned by the
+user that can read them; never mount a personal SSH key. Also set in `.env`:
+
+```dotenv
+PROVISIONING_ENABLED=true
+PROVISIONING_ALLOWED_HOSTS=server1.example.com,*.internal.example.com
+PROVISIONING_ARTIFACTS_DIR=/opt/monitoring/artifacts/agent
+```
+
+Approve the observed SSH host key in the UI before starting a job. An ordinary monitoring install
+should leave provisioning disabled and skip this profile.
+
+## Upgrades
+
+```bash
+docker compose build app
+docker compose up -d app
+docker compose logs --tail=100 app
+curl -fsS http://127.0.0.1:3000/api/v1/ready
+```
+
+Migrations run automatically on startup. Back up first and never downgrade across a migration that
+has already been applied. Recreate the provisioner with the same image tag when it is enabled.
+
+## Verification without a registry
+
+From the repository root:
+
+```bash
+docker build -f deploy/docker/Dockerfile -t monitoring:local .
+docker run --rm -p 3399:3000 -e NODE_ENV=production \
+  -e APP_URL=http://127.0.0.1:3399 \
+  -e ALLOW_INSECURE_HTTP=true \
+  -e BETTER_AUTH_SECRET="$(openssl rand -base64 48)" \
+  -e MACHINE_TOKEN_PEPPER="$(openssl rand -base64 48)" \
+  -e ENCRYPTION_KEY="$(openssl rand -base64 48)" \
+  monitoring:local
+```
+
+Then check `http://127.0.0.1:3399/api/v1/health`. This is a local smoke test, not a publication
+step. Container publication and release automation belong to a later phase.

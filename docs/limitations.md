@@ -15,9 +15,11 @@ enabled or presented as complete.
   proxy is not bundled.
 - **SMART health is reported as unavailable.** Implementing it requires a separate restricted helper
   and capability design; the agent does not run as root.
-- **Agent config changes to CPU/memory/network interval and heartbeat interval do not take effect
-  until the agent restarts.** Collector intervals and monitored services update live. This is a
-  known implementation gap.
+- **Agent configuration supports live collector and interval updates for the Go agent.** CPU, memory,
+  network, heartbeat and other collector intervals, enabled collectors, monitored services and
+  accounting interfaces are applied on the next configuration message without restarting. Invalid
+  values are ignored and the last valid configuration remains active. Agents older than 0.6.0 may not
+  support every field; check the reported capabilities.
 - **Package update collection supports apt-based Ubuntu/Debian only.** Other distributions report
   unavailable rather than zero. Security-update counts rely on repository naming and are advisory.
 - **Local network counters are not provider billing.** Quotas are estimates from OS counters; gaps,
@@ -49,7 +51,8 @@ enabled or presented as complete.
   `speedtest-fallback` (source 0.6.0). Older agents receive a single-target payload. UDP is only
   available for explicitly configured UDP servers with a bitrate limit; the factory registry is TCP
   only. Lowest-latency selection uses stored history, not a pre-selection latency sweep across every
-  candidate. See [`speedtest.md`](speedtest.md) for targets and caveats.
+  candidate. Multiple registry servers, port fallback and server fallback are documented in
+  [`speedtest.md`](speedtest.md).
 - **The process view is deliberately bounded and Linux-specific.** It requires agent 0.3.0 or newer
   (the current Go agent is `0.6.0`), shows up to 160 live processes, and persists at most 48
   processes per machine per minute for the raw-retention window. It is an operational top view, not a complete process audit or per-thread
@@ -68,14 +71,13 @@ enabled or presented as complete.
 ## Post-MVP backlog
 
 1. Docker socket proxy packaging and least-privilege SMART helper.
-2. Hot-reload snapshot and heartbeat intervals on agent config updates, with acknowledgement.
-3. Encrypted S3-compatible backup destination and restore verification job.
-4. Viewer-specific UI (hide admin-only actions) and finer-grained RBAC.
-5. Scheduled maintenance windows and approval workflows for fleet actions.
-6. More distribution collectors (RPM/dnf, apk) and virtualization-specific inventory.
-7. Per-interface accounting preview and a guided quota-group onboarding flow.
-8. More comprehensive protocol fuzz/property tests and remote provisioning integration tests.
-9. Optional multi-node ingestion/HA design if scale genuinely requires it; do not add it preemptively.
+2. Encrypted S3-compatible backup destination and restore verification job.
+3. Viewer-specific UI (hide admin-only actions) and finer-grained RBAC.
+4. Scheduled maintenance windows and approval workflows for fleet actions.
+5. More distribution collectors (RPM/dnf, apk) and virtualization-specific inventory.
+6. Per-interface accounting preview and a guided quota-group onboarding flow.
+7. More comprehensive protocol fuzz/property tests and remote provisioning integration tests.
+8. Optional multi-node ingestion/HA design if scale genuinely requires it; do not add it preemptively.
 
 ## Lifecycle and latency extension limitations
 

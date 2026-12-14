@@ -16,7 +16,7 @@ It does not require PostgreSQL, Redis, Kubernetes, Cloudflare or another SaaS.
 
 | Term                     | Meaning                                                                                                      |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------ |
-| Dashboard URL            | Externally advertised base URL of the web UI (`APP_URL`, also `BETTER_AUTH_URL`).                            |
+| Dashboard URL            | Externally advertised base URL of the web UI (`APP_URL`).                                                    |
 | Dashboard listener       | Local socket the Bun server binds for the UI and REST API (`APP_BIND_HOST:APP_PORT`).                        |
 | Agent public URL         | Externally advertised base URL agents enroll against and connect to (`AGENT_PUBLIC_URL`).                    |
 | Agent ingress listener   | Local socket the second Bun server binds for agent enrollment and WebSockets (`AGENT_BIND_HOST:AGENT_PORT`). |
@@ -55,7 +55,7 @@ bun install --frozen-lockfile
 bun run build
 ```
 
-Create `/etc/monitoring/monitoring.env` from `.env.example`. At minimum:
+Create `/etc/monitoring/monitoring.env` from `.env.production.example`. At minimum:
 
 ```dotenv
 NODE_ENV=production
@@ -72,7 +72,6 @@ AGENT_ARTIFACTS_DIR=/opt/monitoring/artifacts/agent
 AGENT_LATEST_VERSION=0.6.0
 STATIC_DIR=/opt/monitoring/apps/web/dist
 BETTER_AUTH_SECRET=<48+ random chars>
-BETTER_AUTH_URL=https://monitoring.example.com
 MACHINE_TOKEN_PEPPER=<48+ random chars>
 ENCRYPTION_KEY=<48+ random chars>
 ADMIN_EMAIL=you@example.com
@@ -214,28 +213,15 @@ a deliberate choice.
 
 ## 5. Docker and Dokploy
 
-The image is defined in `deploy/docker/Dockerfile`. Build a multi-architecture image with Buildx:
+The image and Compose file are defined in `deploy/docker/`. A clean checkout builds a local image
+without a registry; the complete walkthrough, including secrets, ports, persistence, upgrades and
+the optional provisioning profile, is in [docker.md](docker.md).
 
-```bash
-docker buildx build --platform linux/amd64,linux/arm64 -f deploy/docker/Dockerfile -t registry.example.com/monitoring:0.2.0 --push .
-```
-
-For local Compose, `cd deploy/docker && cp ../../.env.example ../../.env`, edit it, then:
-
-```bash
-docker compose up -d app
-docker compose --profile provisioning up -d provisioner
-```
-
-The app runs as non-root UID 10001, has all capabilities dropped, no host Docker socket, and a
-persistent `monitoring-data` volume. The provisioner profile mounts a dedicated SSH key directory
-read-only and the same database; it publishes no ports. In Dokploy, create a Compose application
-from `deploy/docker/compose.yaml`, set the same environment variables, mount a persistent volume at
-`/var/lib/monitoring`, and add the agent artifact directory if SSH provisioning is used. Do not
-mount `/var/run/docker.sock` into the monitoring container.
-
-For Dokploy/Traefik labels, adapt `deploy/traefik/docker-labels.yml`. Keep the two hostnames
-separate.
+For Dokploy, create a Compose application from `deploy/docker/compose.yaml`, set the same
+environment variables, mount a persistent volume at `/var/lib/monitoring`, and add the agent
+artifact directory if SSH provisioning is used. Do not mount `/var/run/docker.sock` into the
+monitoring container. For Dokploy/Traefik labels, adapt
+`deploy/traefik/docker-labels.yml` and keep the two hostnames separate.
 
 ## 6. First-run sequence
 

@@ -47,54 +47,62 @@ tests              Bun unit/integration tests and Playwright browser tests
 docs               Deployment, architecture, security, backup, benchmark and limitation docs
 ```
 
-## Quick start (development)
+## Quick start
 
-Requirements: Bun 1.3+, Linux, and Node only for Playwright tooling.
+Explore the dashboard without a real machine:
 
 ```bash
 bun install
-cp .env.example .env
-# Set BETTER_AUTH_SECRET, MACHINE_TOKEN_PEPPER, ENCRYPTION_KEY and ADMIN_PASSWORD.
-bun run db:migrate
+bun run demo
+```
+
+Demonstration mode uses an isolated `.demo/` database and a deterministic fictional fleet. It
+prints the administrator credentials and the dashboard URL (`http://127.0.0.1:3100`). Remote
+operations, provisioning, notifications, agent updates and public speedtests are disabled
+server-side.
+
+Develop from source:
+
+```bash
+bun install
+bun run setup
 bun run dev
 ```
 
-Open <http://127.0.0.1:5173>. The API listens on port 3000 and the agent ingress on 3001.
-The first administrator is created from `ADMIN_EMAIL` / `ADMIN_PASSWORD` on startup. Public
-registration is disabled.
+`bun run setup` creates a local `.env`, generates development secrets, creates the data
+directories and applies migrations. It is idempotent. Open <http://127.0.0.1:5173>; the API
+listens on port 3000 and the agent ingress on 3001. Public registration is disabled.
 
-To explore with simulated machines (development only):
-
-```bash
-SIMULATOR_ENABLED=true bun run seed:simulator
-```
-
-Simulated machines are tagged and flagged in the database; the seeder refuses to run in
-production or when `SIMULATOR_ENABLED` is not true.
+Install for production: start with [docs/installation.md](docs/installation.md). The supported
+paths are Docker Compose and native Linux with systemd, and each has a complete walkthrough.
 
 ## Commands
 
 ```bash
+bun run setup            # idempotent local configuration, secrets, directories, migrations
 bun run dev              # API + Vite development servers
+bun run demo             # isolated synthetic demonstration
 bun run build            # production web + server bundles
-bun run build:web
-bun run build:server
-bun run start            # run built server
+bun run start            # run the built server
 bun run typecheck        # every workspace
 bun run lint
 bun run format
 bun run test             # Bun unit/integration tests
 bun run test:go          # Go agent tests
+bun run test:go:race     # Go race detector
 bun run test:protocol    # cross-language JSON contract tests
 bun run test:e2e         # Playwright
 bun run check            # deterministic verification suite
-bun run db:generate      # generate Drizzle migration from schema changes
-bun run db:migrate
-bun run agent:build      # signed Go agent release for linux amd64 + arm64
-bun run package:deploy   # deploy tarball
-bun run benchmark
-bun run seed:simulator
+bun run check:full       # check plus race detector and Playwright
+bun run db:generate      # generate a Drizzle migration from schema changes
+bun run db:migrate       # apply pending migrations
+bun run agent:build      # Go agent release for linux amd64 + arm64
+bun run agent:dev        # run the agent against a local server
+bun run seed:simulator   # seed a development database with simulated machines
 ```
+
+The responsibilities of each verification command are documented in
+[docs/development.md](docs/development.md#verification).
 
 Agent artifacts and the release manifest are written to `artifacts/agent/`. The Go agent is the
 supported release: `bun run agent:build` builds both architectures, marks them `stable`, preserves
@@ -124,20 +132,29 @@ Uninstall and credential recovery commands are documented in
 
 ## Production
 
-The supported deployment paths are a dedicated VPS with systemd and Caddy/Traefik, or Docker
-Compose/Dokploy. The central application runs as a normal monitored machine with its own agent.
-Start with [docs/deployment.md](docs/deployment.md).
+The supported deployment paths are Docker Compose or a dedicated Linux host with systemd and
+Caddy/Traefik. The central application runs as a normal monitored machine with its own agent.
+Start with [docs/installation.md](docs/installation.md), then follow
+[docs/docker.md](docs/docker.md) or [docs/native-installation.md](docs/native-installation.md).
+The full operational reference, including provisioning and signing, is in
+[docs/deployment.md](docs/deployment.md).
 
 ## License
 
-Private personal infrastructure project. No license is granted for redistribution.
+No license has been selected yet. Add a `LICENSE` file before accepting external contributions or
+redistributing the project.
 
 ## Documentation
 
-- [Implementation report](docs/report.md)
-- [Operations runbook](docs/operations.md)
-- [Deployment](docs/deployment.md)
+- [Installation overview](docs/installation.md)
+- [Development and verification](docs/development.md)
+- [Configuration reference](docs/configuration.md)
+- [Docker Compose](docs/docker.md)
+- [Native Linux](docs/native-installation.md)
+- [Agent installation](docs/agent-installation.md)
 - [Architecture](docs/architecture.md)
+- [Deployment reference](docs/deployment.md)
+- [Operations runbook](docs/operations.md)
 - [Agent protocol](docs/agent-protocol.md)
 - [Agent compatibility policy](docs/agent-compatibility.md)
 - [Security](docs/security.md)

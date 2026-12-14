@@ -7,14 +7,23 @@ services:
       dockerfile: deploy/docker/Dockerfile
     image: monitoring:local
     restart: unless-stopped
+    init: true
     env_file: ../../.env
     environment:
+      NODE_ENV: production
+      # Listen on all interfaces inside the container; publish only the ports
+      # below. The dashboard and agent ingress stay separate listeners.
+      APP_BIND_HOST: 0.0.0.0
+      AGENT_BIND_HOST: 0.0.0.0
       DATA_DIR: /var/lib/monitoring
       DATABASE_PATH: /var/lib/monitoring/monitoring.sqlite
       BACKUP_DIR: /var/lib/monitoring/backups
       AGENT_ARTIFACTS_DIR: /opt/monitoring/artifacts/agent
       STATIC_DIR: /app/apps/web/dist
       PROVISIONING_ENABLED: "false"
+      # Set true only for a direct HTTP evaluation install. Production installs
+      # should use an HTTPS APP_URL behind a TLS-terminating proxy.
+      ALLOW_INSECURE_HTTP: "${ALLOW_INSECURE_HTTP:-false}"
     ports:
       - "127.0.0.1:3000:3000" # dashboard / API, front with Caddy
       - "127.0.0.1:3001:3001" # agent ingress, keep private
@@ -49,17 +58,19 @@ services:
     image: monitoring:local
     profiles: ["provisioning"]
     restart: unless-stopped
+    init: true
     depends_on:
       app:
         condition: service_healthy
     env_file: ../../.env
     environment:
+      NODE_ENV: production
       DATA_DIR: /var/lib/monitoring
       DATABASE_PATH: /var/lib/monitoring/monitoring.sqlite
       PROVISIONING_ENABLED: "true"
       PROVISIONING_ARTIFACTS_DIR: /opt/monitoring/artifacts/agent
       PROVISIONING_KEY_DIR: /run/ssh-keys
-    command: ["bun", "apps/server/src/provisioner.ts"]
+    command: ["bun", "apps/server/dist/provisioner.js"]
     volumes:
       - monitoring-data:/var/lib/monitoring
       - ../../artifacts/agent:/opt/monitoring/artifacts/agent:ro
