@@ -243,7 +243,11 @@ readLoop:
 			session.announced.Store(true)
 			announceTimer.Stop()
 			outcome.hello = true
-			runtime.applyServerConfig(value.Config)
+			if value.MonitoringConfig != nil {
+				runtime.applyMonitoringSnapshot(*value.MonitoringConfig)
+			} else {
+				runtime.applyServerConfig(value.Config)
+			}
 			runtime.log.Info("announced to server", map[string]any{"machineId": value.MachineID})
 			runtime.sendCollectorStatus()
 			runtime.sendInventory()
@@ -267,7 +271,11 @@ readLoop:
 		case *protocol.ServerAck:
 			runtime.handleAck(value.AckSeq)
 		case *protocol.ServerConfig:
-			runtime.applyServerConfig(value.Config)
+			if value.MonitoringConfig != nil {
+				runtime.applyMonitoringSnapshot(*value.MonitoringConfig)
+			} else {
+				runtime.applyServerConfig(value.Config)
+			}
 		case *protocol.ServerError:
 			runtime.log.Error("server reported error", map[string]any{"code": value.Code, "message": value.Message, "fatal": value.Fatal})
 			if value.Fatal {
@@ -341,6 +349,6 @@ func (runtime *Runtime) buildAnnouncement() protocol.Announcement {
 		Collectors:      runtime.collectorsSnapshot(),
 		Interfaces:      interfaces,
 		Tailscale:       tailscale,
-		Capabilities:    []string{"commands", "latency", "speedtest", "speedtest-fallback", "wol-relay"},
+		Capabilities:    []string{"commands", "latency", "speedtest", "speedtest-fallback", "wol-relay", protocol.MonitoringConfigCapability},
 	}
 }

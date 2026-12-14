@@ -8,27 +8,39 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/virgile953/monitoring/apps/agent/internal/protocol"
 )
 
 const DefaultPath = "/etc/monitoring-agent/agent.json"
 
+// LocalRestrictions are local administrative constraints that always win over
+// centrally managed monitoring settings. They live only in the local config
+// file and are never accepted from the server.
+type LocalRestrictions struct {
+	AllowedCollectors       *[]string      `json:"allowedCollectors,omitempty"`
+	MinimumIntervalMs       map[string]int `json:"minimumIntervalMs,omitempty"`
+	DisableRemoteManagement bool           `json:"disableRemoteManagement,omitempty"`
+}
+
 // Config is the persisted agent configuration. Field names and JSON keys match
 // the retired TypeScript agent, so existing agent.json files keep working.
 type Config struct {
-	ServerURL            string         `json:"serverUrl"`
-	MachineID            string         `json:"machineId,omitempty"`
-	Credential           string         `json:"credential,omitempty"`
-	EnrollmentToken      string         `json:"enrollmentToken,omitempty"`
-	DataDir              string         `json:"dataDir"`
-	Intervals            map[string]int `json:"intervals,omitempty"`
-	EnabledCollectors    []string       `json:"enabledCollectors,omitempty"`
-	MonitoredServices    []string       `json:"monitoredServices,omitempty"`
-	AccountingInterfaces []string       `json:"accountingInterfaces,omitempty"`
-	DockerEnabled        bool           `json:"dockerEnabled"`
-	UpdatesEnabled       bool           `json:"updatesEnabled"`
-	AllowInsecureTLS     bool           `json:"allowInsecureTls"`
-	BufferLimit          int            `json:"bufferLimit"`
-	LogLevel             string         `json:"logLevel"`
+	ServerURL            string             `json:"serverUrl"`
+	MachineID            string             `json:"machineId,omitempty"`
+	Credential           string             `json:"credential,omitempty"`
+	EnrollmentToken      string             `json:"enrollmentToken,omitempty"`
+	DataDir              string             `json:"dataDir"`
+	Intervals            map[string]int     `json:"intervals,omitempty"`
+	EnabledCollectors    []string           `json:"enabledCollectors,omitempty"`
+	MonitoredServices    []string           `json:"monitoredServices,omitempty"`
+	AccountingInterfaces []string           `json:"accountingInterfaces,omitempty"`
+	DockerEnabled        bool               `json:"dockerEnabled"`
+	UpdatesEnabled       bool               `json:"updatesEnabled"`
+	AllowInsecureTLS     bool               `json:"allowInsecureTls"`
+	BufferLimit          int                `json:"bufferLimit"`
+	LogLevel             string             `json:"logLevel"`
+	LocalRestrictions    *LocalRestrictions `json:"localRestrictions,omitempty"`
 }
 
 // Defaults returns the configuration defaults applied by the Bun agent.
@@ -128,6 +140,9 @@ func (cfg *Config) Validate() error {
 			return fmt.Errorf("intervals.%s must be a positive integer", key)
 		}
 	}
+	if err := ValidateLocalRestrictions(cfg.LocalRestrictions); err != nil {
+		return err
+	}
 	if cfg.MachineID == "" && cfg.EnrollmentToken == "" {
 		return fmt.Errorf("requires machineId/credential or an enrollmentToken")
 	}
@@ -160,7 +175,58 @@ func (cfg Config) Clone() Config {
 	clone.EnabledCollectors = cloneStrings(cfg.EnabledCollectors)
 	clone.MonitoredServices = cloneStrings(cfg.MonitoredServices)
 	clone.AccountingInterfaces = cloneStrings(cfg.AccountingInterfaces)
+	if cfg.LocalRestrictions != nil {
+		copied := &LocalRestrictions{DisableRemoteManagement: cfg.LocalRestrictions.DisableRemoteManagement}
+		copied.AllowedCollectors = cloneStringsPointer(cfg.LocalRestrictions.AllowedCollectors)
+		if cfg.LocalRestrictions.MinimumIntervalMs != nil {
+			copied.MinimumIntervalMs = make(map[string]int, len(cfg.LocalRestrictions.MinimumIntervalMs))
+			for key, value := range cfg.LocalRestrictions.MinimumIntervalMs {
+				copied.MinimumIntervalMs[key] = value
+			}
+		}
+		clone.LocalRestrictions = copied
+	}
 	return clone
+}
+
+func cloneStringsPointer(values *[]string) *[]string {
+	if values == nil {
+		return nil
+	}
+	clone := cloneStrings(*values)
+	return &clone
+}
+
+// ValidateLocalRestrictions checks local-only bounds without silently changing them.
+func ValidateLocalRestrictions(restrictions *LocalRestrictions) error {
+	if restrictions == nil {
+		return nil
+	}
+	if restrictions.AllowedCollectors != nil {
+		if len(*restrictions.AllowedCollectors) > len(protocol.CollectorKeys) {
+			return fmt.Errorf("localRestrictions.allowedCollectors has too many entries")
+		}
+		seen := make(map[string]bool, len(*restrictions.AllowedCollectors))
+		for _, key := range *restrictions.AllowedCollectors {
+			if !protocol.IsKnownCollector(key) {
+				return fmt.Errorf("localRestrictions.allowedCollectors contains unsupported collector %q", key)
+			}
+			if seen[key] {
+				return fmt.Errorf("localRestrictions.allowedCollectors contains duplicate collector %q", key)
+			}
+			seen[key] = true
+		}
+	}
+	for key, value := range restrictions.MinimumIntervalMs {
+		min, max, ok := protocol.IntervalBounds(key)
+		if !ok {
+			return fmt.Errorf("localRestrictions.minimumIntervalMs contains unknown setting %q", key)
+		}
+		if value < min || value > max {
+			return fmt.Errorf("localRestrictions.minimumIntervalMs.%s must be between %d and %d", key, min, max)
+		}
+	}
+	return nil
 }
 
 func cloneStrings(values []string) []string {
@@ -183,20 +249,21 @@ func (cfg Config) MarshalJSON() ([]byte, error) {
 		enabled = &value
 	}
 	wire := struct {
-		ServerURL            string         `json:"serverUrl"`
-		MachineID            string         `json:"machineId,omitempty"`
-		Credential           string         `json:"credential,omitempty"`
-		EnrollmentToken      string         `json:"enrollmentToken,omitempty"`
-		DataDir              string         `json:"dataDir"`
-		Intervals            map[string]int `json:"intervals,omitempty"`
-		EnabledCollectors    *[]string      `json:"enabledCollectors,omitempty"`
-		MonitoredServices    []string       `json:"monitoredServices,omitempty"`
-		AccountingInterfaces []string       `json:"accountingInterfaces,omitempty"`
-		DockerEnabled        bool           `json:"dockerEnabled"`
-		UpdatesEnabled       bool           `json:"updatesEnabled"`
-		AllowInsecureTLS     bool           `json:"allowInsecureTls"`
-		BufferLimit          int            `json:"bufferLimit"`
-		LogLevel             string         `json:"logLevel"`
+		ServerURL            string             `json:"serverUrl"`
+		MachineID            string             `json:"machineId,omitempty"`
+		Credential           string             `json:"credential,omitempty"`
+		EnrollmentToken      string             `json:"enrollmentToken,omitempty"`
+		DataDir              string             `json:"dataDir"`
+		Intervals            map[string]int     `json:"intervals,omitempty"`
+		EnabledCollectors    *[]string          `json:"enabledCollectors,omitempty"`
+		MonitoredServices    []string           `json:"monitoredServices,omitempty"`
+		AccountingInterfaces []string           `json:"accountingInterfaces,omitempty"`
+		DockerEnabled        bool               `json:"dockerEnabled"`
+		UpdatesEnabled       bool               `json:"updatesEnabled"`
+		AllowInsecureTLS     bool               `json:"allowInsecureTls"`
+		BufferLimit          int                `json:"bufferLimit"`
+		LogLevel             string             `json:"logLevel"`
+		LocalRestrictions    *LocalRestrictions `json:"localRestrictions,omitempty"`
 	}{
 		ServerURL:            cfg.ServerURL,
 		MachineID:            cfg.MachineID,
@@ -212,6 +279,7 @@ func (cfg Config) MarshalJSON() ([]byte, error) {
 		AllowInsecureTLS:     cfg.AllowInsecureTLS,
 		BufferLimit:          cfg.BufferLimit,
 		LogLevel:             cfg.LogLevel,
+		LocalRestrictions:    cfg.LocalRestrictions,
 	}
 	return json.Marshal(wire)
 }

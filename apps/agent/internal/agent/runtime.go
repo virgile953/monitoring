@@ -22,10 +22,13 @@ import (
 // loops: heartbeat, snapshot emission, one loop per collector, latency probes,
 // and the WebSocket session. No collector call runs on the read loop.
 type Runtime struct {
-	log    *logging.Logger
-	set    *collectors.Set
-	prober *latency.Prober
-	cfg    atomic.Pointer[config.Config]
+	log         *logging.Logger
+	set         *collectors.Set
+	prober      *latency.Prober
+	cfg         atomic.Pointer[config.Config]
+	localConfig config.Config
+	remoteMu    sync.Mutex
+	remoteState *remoteCacheState
 
 	bootID    string
 	sessionID string
@@ -107,6 +110,7 @@ func New(cfg config.Config, logger *logging.Logger) *Runtime {
 		},
 	}
 	runtime.cfg.Store(&pointer)
+	runtime.localConfig = cfg.Clone()
 	runtime.state.filesystems = make([]protocol.FilesystemSample, 0)
 	runtime.state.disks = make([]protocol.DiskSample, 0)
 	runtime.state.network = make([]protocol.NetworkInterfaceSample, 0)
@@ -145,6 +149,8 @@ func (runtime *Runtime) Start(parent context.Context) error {
 	runtime.rootCtx = ctx
 	runtime.cancel = cancel
 	runtime.bootID = shared.TruncateBytes(runtime.set.BootID(), 128)
+	runtime.loadRemoteConfigAtStartup()
+	cfg = runtime.cfg.Load()
 	runtime.log.Info("agent starting", map[string]any{
 		"machineId": cfg.MachineID,
 		"bootId":    runtime.bootID,
