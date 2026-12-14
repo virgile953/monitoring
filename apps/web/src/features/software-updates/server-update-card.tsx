@@ -42,15 +42,17 @@ export function UpgradeInstructions({
     return (
       <div className="space-y-2 text-xs">
         <p className="font-medium">Docker Compose upgrade procedure</p>
-        <CodeBlock>{`# 1. Back up the SQLite database from the Backups page first.
-# 2. Pin the target image and version in your deployment environment.
-export MONITORING_IMAGE="<registry-or-local-image>"
-export MONITORING_VERSION="${version}"
+        <p>
+          Verify a SQLite backup. Save MONITORING_IMAGE and MONITORING_VERSION in the existing
+          project .env file. Confirm the trusted image digest and keep the same project, Compose
+          file and enabled worker profiles. Run from that project with its usual options.
+        </p>
+        <CodeBlock>{`# Persistent .env setting
+${server.availableVersion ? `# MONITORING_VERSION="${server.availableVersion}"` : '# Choose a verified target before continuing'}
 docker compose pull
 docker compose up -d
-docker compose ps
-# Optional provisioner / backup worker profiles:
-docker compose --profile provisioning --profile backup up -d`}</CodeBlock>
+docker compose ps`}</CodeBlock>
+        <p>Verify /api/v1/ready, the running version, enabled workers and fresh telemetry.</p>
         <p className="text-muted-foreground">
           Persistent database, backups and the verified artifact cache stay in named volumes.
           Operator-supplied artifacts are mounted read-only at /opt/monitoring/artifacts/agent.
@@ -64,10 +66,11 @@ docker compose --profile provisioning --profile backup up -d`}</CodeBlock>
     return (
       <div className="space-y-2 text-xs">
         <p className="font-medium">Dokploy upgrade procedure</p>
-        <CodeBlock>{`Target image: <registry-or-local-image>:${version}
-# In Dokploy: open the monitoring application, update the image tag to ${version},
-# keep the persistent volume at /var/lib/monitoring and the read-only artifact
-# mount at /opt/monitoring/artifacts/agent, then redeploy the application.`}</CodeBlock>
+        <p>
+          Target image: select the trusted application image{' '}
+          {server.availableVersion ?? 'after verifying a release'} in Dokploy. Keep existing volumes
+          and mounts. Redeploy and confirm readiness, installed version and worker health.
+        </p>
         <p className="text-muted-foreground">
           The dashboard never executes Dokploy commands and does not require Dokploy credentials or
           Docker socket access. Back up the database first; migrations run when the new container
