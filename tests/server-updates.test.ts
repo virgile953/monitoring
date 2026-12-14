@@ -59,3 +59,38 @@ for (const outcome of ['completed', 'recovered', 'intervention', 'cancelled', 'f
     }
   })
 }
+
+test('notification observations are deduplicated and demo never consults the coordinator', async () => {
+  const { createTestContext } = await import('./helpers.ts')
+  const { notificationDestinations, notificationJobs } = await import(
+    '../packages/database/src/index.ts'
+  )
+  const { reconcileNotifications } = await import(
+    '../apps/server/src/services/server-updates/notifications.ts'
+  )
+  const ctx = createTestContext()
+  try {
+    const { db, config } = ctx.services
+    db.insert(notificationDestinations)
+      .values({ id: 'fake', type: 'webhook', name: 'test', configEncrypted: 'unused' })
+      .run()
+    const id = crypto.randomUUID()
+    const read = async () => ({
+      events: [{ id, target: '0.1.2', stage: 'recovered', at: Date.now() }],
+    })
+    const opts = {
+      ...config,
+      updateNotificationDestinations: ['fake'],
+      updateNotificationEvents: ['available', 'recovered'],
+    }
+    await reconcileNotifications(db, { ...opts, demoMode: true }, '0.1.2', async () => {
+      throw Error('demo contacted coordinator')
+    })
+    expect(db.select().from(notificationJobs).all()).toHaveLength(0)
+    for (let i = 0; i < 2; i++)
+      await reconcileNotifications(db, { ...opts, demoMode: false }, '0.1.2', read)
+    expect(db.select().from(notificationJobs).all()).toHaveLength(2)
+  } finally {
+    ctx.close()
+  }
+})

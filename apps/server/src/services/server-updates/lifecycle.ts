@@ -49,6 +49,8 @@ export class Lifecycle {
     this.db = new Database(file, { create: true })
     this.db.exec(`CREATE TABLE IF NOT EXISTS updates(id TEXT PRIMARY KEY, actor TEXT, previous TEXT,target TEXT,digest TEXT,migration TEXT,at INTEGER,stage TEXT,updated INTEGER);
  CREATE UNIQUE INDEX IF NOT EXISTS singleton ON updates((1)) WHERE stage NOT IN ('completed','failed','recovered','cancelled');
+ CREATE TABLE IF NOT EXISTS transitions(id TEXT, target TEXT, stage TEXT, at INTEGER);
+ CREATE TRIGGER IF NOT EXISTS stages AFTER UPDATE OF stage ON updates WHEN new.stage IN ('preparing','completed','failed','recovering','recovered','intervention') BEGIN INSERT INTO transitions VALUES(new.id,new.target,new.stage,unixepoch()*1000); END;
  UPDATE updates SET stage='intervention' WHERE stage IN ('preparing','backup','activating','checking','recovering')`)
   }
   close() {
@@ -60,15 +62,20 @@ export class Lifecycle {
         'SELECT id,actor,previous,target,migration,at,stage,updated FROM updates ORDER BY rowid DESC LIMIT 20',
       )
       .all()
+    const events = this.db
+      .query(
+        "SELECT id,target,stage,at FROM updates WHERE stage='scheduled' UNION ALL SELECT * FROM transitions ORDER BY at DESC LIMIT 100",
+      )
+      .all()
     let plan: Plan | null = null
-    if (this.busy) return { history, plan, blocker: null }
+    if (this.busy) return { events, history, plan, blocker: null }
     let blocker: string | null = null
     try {
       plan = this.adapter.inspect()
     } catch {
       blocker = 'Check approved release, signature, installation, free space and active jobs.'
     }
-    return { plan, blocker, history }
+    return { plan, blocker, history, events }
   }
   submit(order: Order) {
     const prior = this.db.query('SELECT * FROM updates WHERE id=?').get(order.id) as

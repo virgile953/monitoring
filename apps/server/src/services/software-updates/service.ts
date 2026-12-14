@@ -19,6 +19,7 @@ import type { Logger } from '../../logger.ts'
 import type { AuditService } from '../audit.ts'
 import type { ProvisioningService } from '../provisioning.ts'
 import type { AgentReleaseService } from '../releases.ts'
+import { reconcileNotifications } from '../server-updates/notifications.ts'
 import {
   type ArtifactAvailability,
   isUpdateAvailableState,
@@ -120,6 +121,23 @@ export class SoftwareUpdatesService {
 
   private async tick(): Promise<void> {
     if (!this.started || this.config.demoMode) return
+    if (this.config.updateNotificationDestinations?.length) {
+      try {
+        const result = resolveServerAvailability({
+          installedVersion: getServerBuildInfo().version,
+          channel: this.settings.dto().serverChannel,
+          entries: this.allEntries(),
+        })
+        await reconcileNotifications(
+          this.db,
+          this.config,
+          result.state === 'update_available' ? result.availableVersion : null,
+        )
+      } catch {
+        this.logger.warn('software_updates.notification_sync_failed', {})
+      }
+    }
+    if (!this.started) return
     try {
       const row = this.settings.ensureRow()
       const effective = this.settings.effective()

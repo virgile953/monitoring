@@ -19,6 +19,8 @@ export interface AppConfig {
   isProduction: boolean
   appUrl: string
   appPort: number
+  updateNotificationDestinations?: string[]
+  updateNotificationEvents?: string[]
   appHost: string
   agentPort: number
   agentHost: string
@@ -279,6 +281,8 @@ export function createConfig(
     isProduction,
     appUrl,
     appPort,
+    updateNotificationDestinations: parseCommaList(optionalEnv('RACKONTE_UPDATE_DESTINATIONS')),
+    updateNotificationEvents: parseCommaList(optionalEnv('RACKONTE_UPDATE_EVENTS')),
     appHost: optionalEnv('APP_BIND_HOST') ?? '127.0.0.1',
     agentPort,
     agentHost: optionalEnv('AGENT_BIND_HOST') ?? '127.0.0.1',
