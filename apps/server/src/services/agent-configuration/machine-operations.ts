@@ -15,7 +15,13 @@ export function previewMachine(
   machineId: string,
   input: MachineProposalInput,
 ) {
-  const plan = ctx.planMachine(machineId, input)
+  const plan = ctx.planMachine(
+    machineId,
+    input,
+    input.rollbackToRevision !== undefined
+      ? { forceRevision: true, source: 'rollback', action: 'rollback' }
+      : {},
+  )
   const issued = ctx.issuePreview(plan.fingerprint, { kind: 'machine', machineId })
   return {
     fingerprint: plan.fingerprint,

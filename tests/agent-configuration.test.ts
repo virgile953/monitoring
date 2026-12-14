@@ -1169,6 +1169,31 @@ describe('agent configuration delivery determinism', () => {
       context.close()
     }
   })
+  test('machine preview supports rollback proposals with the same fingerprint as rollback apply', async () => {
+    const context = createTestContext()
+    try {
+      const machineId = await supportingMachine(context)
+      const service = context.services.agentConfiguration
+      service.setPublisher(() => true)
+      await makeMachineManaged(context, machineId, { intervals: { cpu: 11000 } })
+      const preview = service.previewMachine(machineId, { rollbackToRevision: 1 })
+      const current = service.getMachineConfiguration(machineId)
+      const rolledBack = service.rollbackMachine(
+        machineId,
+        {
+          revision: 1,
+          expectedVersion: current.version,
+          previewFingerprint: preview.fingerprint,
+        },
+        actor(),
+      )
+      expect(rolledBack.changed).toBe(true)
+      expect(rolledBack.revision).toBe(current.desiredRevision + 1)
+      expect(rolledBack.configuration.resolvedConfig.intervals.cpu).toBe(5000)
+    } finally {
+      context.close()
+    }
+  })
 })
 
 describe('availability heartbeat interaction', () => {
