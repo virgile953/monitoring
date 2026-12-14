@@ -63,9 +63,11 @@ is supported.
    updater owns the release tree via systemd `ReadWritePaths=/opt/rackonte` and private state
    `/var/lib/rackonte-updater`. Provide read/traverse access to release files and scoped ACL
    access to the database directory (`rwx`), database and WAL/SHM files (`rw-`) with matching default
-   ACLs for new WAL/SHM files. SQLite readonly connections in WAL mode still need directory write
-   access to create missing WAL/SHM sidecars after a clean shutdown; without it coordinator backup
-   and compatibility checks fail with `SQLITE_READONLY_DIRECTORY`. Verify read
+   ACLs for new WAL/SHM files, and include `/var/lib/rackonte` in the updater unit's
+   `ReadWritePaths` under `ProtectSystem=strict`. SQLite readonly connections in WAL mode still need
+   directory write access to create missing WAL/SHM sidecars after a clean shutdown; without the
+   ACLs or sandbox path coordinator backup and compatibility checks fail with
+   `SQLITE_READONLY_DIRECTORY` or `unable to open database file`. Verify read
    access across restarts without making secrets world-readable. Treat the coordinator as a trusted
    database reader. The supplied polkit rule grants only start and stop of `rackonte.service` and
    `rackonte-provisioner.service` to `rackonte-updater`; do not grant general systemctl, sudo or
