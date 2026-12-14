@@ -74,6 +74,14 @@ export interface AppConfig {
   adminPassword?: string
   agentSigningPublicKey?: string
   agentLatestVersion: string
+  artifactCacheDir: string
+  releaseCatalogPublicKey?: string
+  updateSourceUrl?: string
+  updateSourceName?: string
+  updateOffline: boolean
+  updateAllowInsecureHttp: boolean
+  officialUpdateSourceUrl?: string
+  deploymentAdminUrl?: string
   metrics: boolean
 }
 
@@ -178,9 +186,27 @@ function validateConfig(config: AppConfig, role: ConfigRole = 'server'): AppConf
   assertExistingPathType(config.dataDir, 'DATA_DIR', 'directory')
   assertExistingPathType(config.staticDir, 'STATIC_DIR', 'directory')
   assertExistingPathType(config.artifactsDir, 'AGENT_ARTIFACTS_DIR', 'directory')
+  assertExistingPathType(config.artifactCacheDir, 'ARTIFACT_CACHE_DIR', 'directory')
   assertWritableDirectory(config.dataDir, 'DATA_DIR')
+  assertWritableDirectory(config.artifactCacheDir, 'ARTIFACT_CACHE_DIR')
   assertReadableDirectory(config.artifactsDir, 'AGENT_ARTIFACTS_DIR')
   assertWritableDirectory(path.dirname(config.databasePath), 'DATABASE_PATH parent')
+  if (config.updateSourceUrl) {
+    parseUrl(config.updateSourceUrl, 'UPDATE_SOURCE_URL', ['http:', 'https:'])
+    if (
+      config.updateSourceUrl.startsWith('http://') &&
+      config.isProduction &&
+      !config.updateAllowInsecureHttp
+    ) {
+      throw new ConfigError('UPDATE_SOURCE_URL must use https in production')
+    }
+  }
+  if (config.officialUpdateSourceUrl) {
+    parseUrl(config.officialUpdateSourceUrl, 'OFFICIAL_RELEASE_SOURCE_URL', ['https:'])
+  }
+  if (config.deploymentAdminUrl) {
+    parseUrl(config.deploymentAdminUrl, 'DEPLOYMENT_ADMIN_URL', ['http:', 'https:'])
+  }
   if (role === 'server') {
     assertExistingPathType(config.backupsDir, 'BACKUP_DIR', 'directory')
     assertWritableDirectory(config.backupsDir, 'BACKUP_DIR')
@@ -324,6 +350,17 @@ export function createConfig(
     adminPassword: optionalEnv('ADMIN_PASSWORD'),
     agentSigningPublicKey: optionalEnv('AGENT_SIGNING_PUBLIC_KEY'),
     agentLatestVersion: optionalEnv('AGENT_LATEST_VERSION') ?? '0.6.3',
+    artifactCacheDir: path.resolve(
+      optionalEnv('ARTIFACT_CACHE_DIR') ?? path.join(dataDir, 'artifact-cache'),
+    ),
+    releaseCatalogPublicKey:
+      optionalEnv('RELEASE_CATALOG_PUBLIC_KEY') ?? optionalEnv('AGENT_SIGNING_PUBLIC_KEY'),
+    updateSourceUrl: optionalEnv('UPDATE_SOURCE_URL'),
+    updateSourceName: optionalEnv('UPDATE_SOURCE_NAME'),
+    updateOffline: envBool('UPDATE_OFFLINE', false),
+    updateAllowInsecureHttp: envBool('UPDATE_ALLOW_INSECURE_HTTP', false),
+    officialUpdateSourceUrl: optionalEnv('OFFICIAL_RELEASE_SOURCE_URL'),
+    deploymentAdminUrl: optionalEnv('DEPLOYMENT_ADMIN_URL'),
     metrics: envBool('METRICS_ENABLED', false),
   }
 

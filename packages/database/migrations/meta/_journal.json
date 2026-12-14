@@ -78,6 +78,13 @@
       "when": 1797300000000,
       "tag": "0010_agent_configuration",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1797400000000,
+      "tag": "0011_software_updates",
+      "breakpoints": true
     }
   ]
 }

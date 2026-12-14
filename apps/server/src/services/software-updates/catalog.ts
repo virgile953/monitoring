@@ -1,0 +1,466 @@
+import { verify } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import type {
+  ReleaseCatalogArtifact,
+  ReleaseCatalogEntry,
+  ReleaseCatalogEnvelope,
+  ReleaseCatalogPayload,
+} from '@monitoring/shared/releases.ts'
+import { RELEASE_CATALOG_SCHEMA_VERSION } from '@monitoring/shared/releases.ts'
+import {
+  channelForVersion,
+  isSemVer,
+  normalizeReleaseChannel,
+  parseSemVer,
+  type ReleaseChannel,
+} from '@monitoring/shared/semver.ts'
+import { SoftwareUpdateError } from './errors.ts'
+
+const MAX_NOTES_LENGTH = 32_000
+const CHECKSUM_PATTERN = /^[a-f0-9]{64}$/
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function validateArtifact(raw: unknown): ReleaseCatalogArtifact {
+  if (!isRecord(raw)) {
+    throw new SoftwareUpdateError(
+      'invalid_catalog',
+      'Release artifact metadata must be an object',
+      422,
+    )
+  }
+  const name = raw.name
+  if (
+    typeof name !== 'string' ||
+    !name ||
+    name.length > 255 ||
+    name.includes('/') ||
+    name.includes('\\') ||
+    name.includes('..')
+  ) {
+    throw new SoftwareUpdateError(
+      'invalid_catalog',
+      'Release artifact name must be a safe base filename without traversal',
+      422,
+    )
+  }
+  if (raw.platform !== 'linux') {
+    throw new SoftwareUpdateError(
+      'unsupported_platform',
+      `Release artifact ${name} targets unsupported platform "${String(raw.platform)}"`,
+      422,
+    )
+  }
+  if (raw.architecture !== 'amd64' && raw.architecture !== 'arm64') {
+    throw new SoftwareUpdateError(
+      'unsupported_architecture',
+      `Release artifact ${name} targets unsupported architecture "${String(raw.architecture)}"`,
+      422,
+    )
+  }
+  if (typeof raw.checksum !== 'string' || !CHECKSUM_PATTERN.test(raw.checksum)) {
+    throw new SoftwareUpdateError(
+      'invalid_catalog',
+      `Release artifact ${name} has an invalid SHA-256 checksum`,
+      422,
+    )
+  }
+  if (
+    typeof raw.sizeBytes !== 'number' ||
+    !Number.isSafeInteger(raw.sizeBytes) ||
+    raw.sizeBytes <= 0 ||
+    raw.sizeBytes > 512 * 1024 * 1024
+  ) {
+    throw new SoftwareUpdateError(
+      'invalid_catalog',
+      `Release artifact ${name} has an invalid size`,
+      422,
+    )
+  }
+  if (raw.url !== undefined) {
+    if (typeof raw.url !== 'string' || raw.url.length > 2048) {
+      throw new SoftwareUpdateError(
+        'invalid_catalog',
+        `Release artifact ${name} has an invalid URL`,
+        422,
+      )
+    }
+    let url: URL
+    try {
+      url = new URL(raw.url, 'https://release.invalid/')
+    } catch {
+      throw new SoftwareUpdateError(
+        'invalid_catalog',
+        `Release artifact ${name} has an invalid URL`,
+        422,
+      )
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      throw new SoftwareUpdateError(
+        'invalid_catalog',
+        `Release artifact ${name} URL must use http(s)`,
+        422,
+      )
+    }
+    if (url.username || url.password) {
+      throw new SoftwareUpdateError(
+        'invalid_catalog',
+        `Release artifact ${name} URL must not embed credentials`,
+        422,
+      )
+    }
+  }
+  if (
+    raw.artifactFile !== undefined &&
+    (typeof raw.artifactFile !== 'string' ||
+      !raw.artifactFile ||
+      raw.artifactFile.includes('/') ||
+      raw.artifactFile.includes('\\') ||
+      raw.artifactFile.includes('..'))
+  ) {
+    throw new SoftwareUpdateError(
+      'invalid_catalog',
+      `Release artifact ${name} has an invalid local filename`,
+      422,
+    )
+  }
+  return {
+    id: typeof raw.id === 'string' && raw.id ? raw.id : `${name}`,
+    name,
+    platform: 'linux',
+    architecture: raw.architecture,
+    checksum: raw.checksum,
+    sizeBytes: raw.sizeBytes,
+    ...(typeof raw.url === 'string' ? { url: raw.url } : {}),
+    ...(typeof raw.artifactFile === 'string' ? { artifactFile: raw.artifactFile } : {}),
+  }
+}
+
+function validateEntry(raw: unknown): ReleaseCatalogEntry {
+  if (!isRecord(raw)) {
+    throw new SoftwareUpdateError('invalid_catalog', 'Release catalog entry must be an object', 422)
+  }
+  if (raw.component !== 'server' && raw.component !== 'agent') {
+    throw new SoftwareUpdateError(
+      'invalid_catalog',
+      `Unknown release component "${String(raw.component)}"`,
+      422,
+    )
+  }
+  if (typeof raw.version !== 'string' || !isSemVer(raw.version) || raw.version.startsWith('v')) {
+    throw new SoftwareUpdateError(
+      'invalid_catalog',
+      `Release ${raw.component} has an invalid semantic version "${String(raw.version)}"`,
+      422,
+    )
+  }
+  let channel: ReleaseChannel
+  try {
+    const declared =
+      raw.channel === undefined
+        ? channelForVersion(raw.version)
+        : normalizeReleaseChannel(raw.channel)
+    channel = declared
+  } catch (error) {
+    throw new SoftwareUpdateError(
+      'invalid_channel',
+      error instanceof Error ? error.message : 'Invalid release channel',
+      422,
+    )
+  }
+  if (parseSemVer(raw.version).prerelease.length > 0 && channel === 'stable') {
+    throw new SoftwareUpdateError(
+      'invalid_catalog',
+      `Prerelease ${raw.version} cannot be classified on the stable channel`,
+      422,
+    )
+  }
+  if (!Array.isArray(raw.architectures) || raw.architectures.length === 0) {
+    throw new SoftwareUpdateError(
+      'invalid_catalog',
+      `Release ${raw.version} has no architectures`,
+      422,
+    )
+  }
+  const architectures = raw.architectures.map((arch) => {
+    if (arch !== 'amd64' && arch !== 'arm64') {
+      throw new SoftwareUpdateError(
+        'unsupported_architecture',
+        `Release ${raw.version} includes unsupported architecture "${String(arch)}"`,
+        422,
+      )
+    }
+    return arch
+  })
+  if (
+    !Array.isArray(raw.platforms) ||
+    raw.platforms.length === 0 ||
+    raw.platforms.some((p) => p !== 'linux')
+  ) {
+    throw new SoftwareUpdateError(
+      'unsupported_platform',
+      `Release ${raw.version} has unsupported platforms`,
+      422,
+    )
+  }
+  if (!Array.isArray(raw.artifacts) || raw.artifacts.length === 0) {
+    throw new SoftwareUpdateError(
+      'incomplete_release',
+      `Release ${raw.version} has no artifacts`,
+      422,
+    )
+  }
+  const artifacts = raw.artifacts.map(validateArtifact)
+  for (const architecture of architectures) {
+    if (!artifacts.some((artifact) => artifact.architecture === architecture)) {
+      throw new SoftwareUpdateError(
+        'incomplete_release',
+        `Release ${raw.version} lists architecture ${architecture} without an artifact`,
+        422,
+      )
+    }
+  }
+  const notes = raw.notes
+  if (
+    notes !== null &&
+    notes !== undefined &&
+    (typeof notes !== 'string' || notes.length > MAX_NOTES_LENGTH)
+  ) {
+    throw new SoftwareUpdateError(
+      'invalid_catalog',
+      `Release ${raw.version} has invalid release notes`,
+      422,
+    )
+  }
+  const textField = (key: string, max = 8000): string | null => {
+    const value = raw[key]
+    if (value === null || value === undefined) return null
+    if (typeof value !== 'string' || value.length > max) {
+      throw new SoftwareUpdateError(
+        'invalid_catalog',
+        `Release ${raw.version} has invalid ${key}`,
+        422,
+      )
+    }
+    return value
+  }
+  const minimumServerVersion = raw.minimumServerVersion
+  if (
+    minimumServerVersion !== null &&
+    minimumServerVersion !== undefined &&
+    (typeof minimumServerVersion !== 'string' || !isSemVer(minimumServerVersion))
+  ) {
+    throw new SoftwareUpdateError(
+      'invalid_catalog',
+      `Release ${raw.version} has invalid minimumServerVersion`,
+      422,
+    )
+  }
+  let protocolRange: ReleaseCatalogEntry['protocolRange'] = null
+  if (raw.protocolRange !== null && raw.protocolRange !== undefined) {
+    if (
+      !isRecord(raw.protocolRange) ||
+      typeof raw.protocolRange.minimum !== 'number' ||
+      typeof raw.protocolRange.maximum !== 'number' ||
+      !Number.isInteger(raw.protocolRange.minimum) ||
+      !Number.isInteger(raw.protocolRange.maximum) ||
+      raw.protocolRange.minimum < 1 ||
+      raw.protocolRange.maximum < raw.protocolRange.minimum
+    ) {
+      throw new SoftwareUpdateError(
+        'invalid_catalog',
+        `Release ${raw.version} has invalid protocolRange`,
+        422,
+      )
+    }
+    protocolRange = { minimum: raw.protocolRange.minimum, maximum: raw.protocolRange.maximum }
+  }
+  if (typeof raw.releaseId !== 'string' || !raw.releaseId || raw.releaseId.length > 200) {
+    throw new SoftwareUpdateError(
+      'invalid_catalog',
+      `Release ${raw.version} has an invalid releaseId`,
+      422,
+    )
+  }
+  if (
+    typeof raw.publishedAt !== 'number' ||
+    !Number.isFinite(raw.publishedAt) ||
+    raw.publishedAt < 0
+  ) {
+    throw new SoftwareUpdateError(
+      'invalid_catalog',
+      `Release ${raw.version} has an invalid publishedAt`,
+      422,
+    )
+  }
+  if (typeof raw.sourceRevision !== 'string' || raw.sourceRevision.length > 128) {
+    throw new SoftwareUpdateError(
+      'invalid_catalog',
+      `Release ${raw.version} has an invalid source revision`,
+      422,
+    )
+  }
+  const databaseMigration = textField('databaseMigration', 128)
+  const upgradeNotes = textField('upgradeNotes', 16_000)
+  const rollbackNotes = textField('rollbackNotes', 16_000)
+  return {
+    component: raw.component,
+    version: raw.version,
+    channel,
+    releaseId: raw.releaseId,
+    publishedAt: raw.publishedAt,
+    sourceRevision: raw.sourceRevision,
+    notes: (notes as string | null | undefined) ?? null,
+    platforms: ['linux'],
+    architectures: [...new Set(architectures)],
+    artifacts,
+    minimumServerVersion: (minimumServerVersion as string | null | undefined) ?? null,
+    protocolRange,
+    databaseMigration,
+    upgradeNotes,
+    rollbackNotes,
+  }
+}
+
+export function validateCatalogPayload(raw: unknown): ReleaseCatalogPayload {
+  if (!isRecord(raw)) {
+    throw new SoftwareUpdateError(
+      'invalid_catalog',
+      'Release catalog payload must be an object',
+      422,
+    )
+  }
+  if (raw.schemaVersion !== RELEASE_CATALOG_SCHEMA_VERSION) {
+    throw new SoftwareUpdateError(
+      'unsupported_catalog_schema',
+      `Unsupported release catalog schema version ${String(raw.schemaVersion)}; supported version is ${RELEASE_CATALOG_SCHEMA_VERSION}`,
+      422,
+    )
+  }
+  if (typeof raw.generatedAt !== 'number' || !Number.isFinite(raw.generatedAt)) {
+    throw new SoftwareUpdateError('invalid_catalog', 'Release catalog generatedAt is invalid', 422)
+  }
+  if (!Array.isArray(raw.releases) || raw.releases.length > 5000) {
+    throw new SoftwareUpdateError(
+      'invalid_catalog',
+      'Release catalog releases must be a bounded array',
+      422,
+    )
+  }
+  const releases = raw.releases.map(validateEntry)
+  const seen = new Set<string>()
+  for (const release of releases) {
+    const key = `${release.component}:${release.version}`
+    if (seen.has(key)) {
+      throw new SoftwareUpdateError(
+        'invalid_catalog',
+        `Release catalog contains duplicate ${key}`,
+        422,
+      )
+    }
+    seen.add(key)
+  }
+  return {
+    schemaVersion: raw.schemaVersion,
+    generatedAt: raw.generatedAt,
+    releases,
+  }
+}
+
+export function verifyCatalogEnvelope(
+  raw: unknown,
+  publicKey: string | undefined,
+): { envelope: ReleaseCatalogEnvelope; payload: ReleaseCatalogPayload } {
+  if (!isRecord(raw)) {
+    throw new SoftwareUpdateError(
+      'invalid_catalog',
+      'Release catalog response must be a JSON object',
+      422,
+    )
+  }
+  if (raw.schemaVersion !== RELEASE_CATALOG_SCHEMA_VERSION) {
+    throw new SoftwareUpdateError(
+      'unsupported_catalog_schema',
+      `Unsupported signed catalog envelope schema version ${String(raw.schemaVersion)}`,
+      422,
+    )
+  }
+  if (typeof raw.signature !== 'string' || raw.signature.length === 0) {
+    throw new SoftwareUpdateError(
+      'unsigned_catalog',
+      'Release catalog is unsigned. Configure a signed catalog from an independently verified release source.',
+      422,
+    )
+  }
+  if (!publicKey) {
+    throw new SoftwareUpdateError(
+      'verification_key_missing',
+      'No trusted release catalog verification key is configured. Set RELEASE_CATALOG_PUBLIC_KEY (or AGENT_SIGNING_PUBLIC_KEY) to the operator-owned Ed25519 public key.',
+      422,
+    )
+  }
+  // Signature verification must use the exact payload JSON as signed, before
+  // validation normalizes/reorders fields into canonical typed objects.
+  const signedPayloadBytes = Buffer.from(JSON.stringify(raw.payload))
+  const payload = validateCatalogPayload(raw.payload)
+  let keyPem = publicKey.trim()
+  if (!keyPem.includes('BEGIN PUBLIC KEY') && !keyPem.includes('BEGIN ED25519')) {
+    try {
+      keyPem = readFileSync(keyPem, 'utf8')
+    } catch (error) {
+      throw new SoftwareUpdateError(
+        'verification_key_invalid',
+        `Trusted release catalog public key could not be read: ${String(error)}`,
+        422,
+      )
+    }
+  }
+  try {
+    const valid = verify(
+      null,
+      signedPayloadBytes,
+      keyPem.replace(/\\n/g, '\n'),
+      Buffer.from(raw.signature, 'base64'),
+    )
+    if (!valid) {
+      throw new SoftwareUpdateError(
+        'signature_invalid',
+        'Release catalog signature verification failed: unexpected signing identity or modified metadata',
+        422,
+      )
+    }
+  } catch (error) {
+    if (error instanceof SoftwareUpdateError) throw error
+    throw new SoftwareUpdateError(
+      'signature_invalid',
+      `Release catalog signature could not be verified: ${error instanceof Error ? error.message : String(error)}`,
+      422,
+    )
+  }
+  return {
+    envelope: {
+      schemaVersion: raw.schemaVersion,
+      payload,
+      signature: raw.signature,
+      ...(typeof raw.signingKeyId === 'string' ? { signingKeyId: raw.signingKeyId } : {}),
+    },
+    payload,
+  }
+}
+
+export function toCatalogPayload(
+  entries: ReleaseCatalogEntry[],
+  generatedAt = Date.now(),
+): ReleaseCatalogPayload {
+  return {
+    schemaVersion: RELEASE_CATALOG_SCHEMA_VERSION,
+    generatedAt,
+    releases: entries,
+  }
+}
+
+export function parseCatalogJson(value: string): ReleaseCatalogEntry {
+  return validateEntry(JSON.parse(value))
+}

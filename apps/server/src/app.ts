@@ -31,6 +31,7 @@ import { registerProvisioningRoutes } from './modules/provisioning/routes.ts'
 import { registerQuotaRoutes } from './modules/quotas/routes.ts'
 import { registerReleaseRoutes } from './modules/releases/routes.ts'
 import { registerSettingsRoutes } from './modules/settings/routes.ts'
+import { registerSoftwareUpdateRoutes } from './modules/software-updates/routes.ts'
 import { registerSpeedtestRoutes } from './modules/speedtests/routes.ts'
 import { registerSystemRoutes } from './modules/system/routes.ts'
 import { RateLimiter } from './rate-limit.ts'
@@ -95,6 +96,7 @@ export function createApp(input: {
   registerMonitorRoutes(app, deps)
   registerQuotaRoutes(app, deps)
   registerReleaseRoutes(app, deps)
+  registerSoftwareUpdateRoutes(app, deps)
   registerEnrollmentTokenRoutes(app, deps)
   registerProvisioningRoutes(app, deps)
   registerLatencyRoutes(app, deps)

@@ -23,6 +23,7 @@ import { QuotaService } from './services/quotas.ts'
 import { AgentReleaseService } from './services/releases.ts'
 import { RetentionService } from './services/retention.ts'
 import { RolloutService } from './services/rollouts.ts'
+import { SoftwareUpdatesService } from './services/software-updates/service.ts'
 import { SpeedtestService } from './services/speedtest.ts'
 import { SpeedtestSettingsService } from './services/speedtest-settings.ts'
 import { TelemetryService } from './services/telemetry.ts'
@@ -56,6 +57,7 @@ export interface ServiceContainer {
   speedtestSettings: SpeedtestSettingsService
   operations: OperationsService
   rollouts: RolloutService
+  softwareUpdates: SoftwareUpdatesService
 }
 
 export function createServices(input: {
@@ -102,6 +104,7 @@ export function createServices(input: {
   const speedtests = new SpeedtestService(db, config, commands, bus, logger, speedtestSettings)
   const operations = new OperationsService(db, config, commands, audit, bus, logger)
   const rollouts = new RolloutService(db, config, provisioning, releases, audit, bus, logger)
+  const softwareUpdates = new SoftwareUpdatesService(db, config, releases, audit, logger)
 
   return {
     config,
@@ -132,5 +135,6 @@ export function createServices(input: {
     speedtestSettings,
     operations,
     rollouts,
+    softwareUpdates,
   }
 }

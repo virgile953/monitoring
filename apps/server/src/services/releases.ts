@@ -296,6 +296,81 @@ export class AgentReleaseService {
     return synced
   }
 
+  listDatabaseRowsForLocalSource() {
+    return this.db.select().from(agentReleases).all()
+  }
+
+  /**
+   * Registers an artifact already downloaded and verified by the software
+   * update cache so the existing rollout and provisioning worker can deploy
+   * it without a second updater implementation.
+   */
+  registerVerifiedArtifact(input: {
+    version: string
+    arch: 'amd64' | 'arm64'
+    checksum: string
+    sizeBytes: number
+    protocolVersion: number
+    buildTimestamp: number
+    notes: string | null
+    channel: string
+    artifactFile: string
+    artifactPath: string
+  }): void {
+    if (!isSemVer(input.version) || input.version.startsWith('v')) {
+      throw new Error(`Invalid agent release version: ${input.version}`)
+    }
+    if (!basename(input.artifactFile)) throw new Error('Invalid agent artifact filename')
+    if (process.env.NODE_ENV === 'production' && !this.signingPublicKey) {
+      throw new Error('AGENT_SIGNING_PUBLIC_KEY is required to register verified agent releases')
+    }
+    const channel =
+      input.channel === 'beta' || input.channel === 'legacy' ? input.channel : 'stable'
+    const manifest = JSON.stringify({
+      version: input.version,
+      arch: input.arch,
+      checksum: input.checksum.toLowerCase(),
+      sizeBytes: input.sizeBytes,
+      protocolVersion: input.protocolVersion,
+      buildTimestamp: input.buildTimestamp,
+      notes: input.notes,
+      channel,
+      artifactFile: basename(input.artifactFile),
+      source: 'verified-artifact-cache',
+    })
+    this.db
+      .insert(agentReleases)
+      .values({
+        id: randomUUID(),
+        version: input.version,
+        arch: input.arch,
+        checksum: input.checksum.toLowerCase(),
+        sizeBytes: input.sizeBytes,
+        protocolVersion: input.protocolVersion,
+        buildTimestamp: input.buildTimestamp,
+        notes: input.notes,
+        channel,
+        artifactPath: input.artifactPath,
+        manifest,
+      })
+      .onConflictDoUpdate({
+        target: [agentReleases.version, agentReleases.arch],
+        set: {
+          checksum: input.checksum.toLowerCase(),
+          sizeBytes: input.sizeBytes,
+          protocolVersion: input.protocolVersion,
+          buildTimestamp: input.buildTimestamp,
+          notes: input.notes,
+          channel,
+          artifactPath: input.artifactPath,
+          manifest,
+        },
+      })
+      .run()
+    this.verificationCache.delete(input.artifactPath)
+    this.bus.emit('agent.release.changed', { releaseId: randomUUID() })
+  }
+
   resolveArtifactPath(artifactFile: string): string | null {
     if (
       !ARTIFACT_FILE_PATTERN.test(artifactFile) ||
@@ -354,8 +429,7 @@ export class AgentReleaseService {
   }): boolean {
     const cached = this.verificationCache.get(release.artifactPath)
     if (
-      !cached ||
-      !cached.verified ||
+      !cached?.verified ||
       cached.checksum !== release.checksum ||
       cached.sizeBytes !== release.sizeBytes
     ) {

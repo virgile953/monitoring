@@ -167,6 +167,21 @@ export const ROUTE_POLICIES: Readonly<Record<string, RoutePolicy>> = {
   'DELETE /api/v1/agent-configuration/profiles/:id': 'admin-fresh',
   'POST /api/v1/machines/:id/configuration/rollback': 'admin-fresh',
   'POST /api/v1/agent-configuration/bulk/apply': 'admin-fresh',
+  'GET /api/v1/software-updates/overview': 'authenticated',
+  'GET /api/v1/software-updates/releases': 'authenticated',
+  'GET /api/v1/software-updates/settings': 'authenticated',
+  'PATCH /api/v1/software-updates/settings': 'admin-fresh',
+  'POST /api/v1/software-updates/check': 'admin',
+  'POST /api/v1/software-updates/import-local': 'admin-fresh',
+  'POST /api/v1/software-updates/artifacts/:id/download': 'admin-fresh',
+  'POST /api/v1/software-updates/artifacts/:id/cancel': 'admin-fresh',
+  'POST /api/v1/software-updates/artifacts/:id/retry': 'admin-fresh',
+  'POST /api/v1/software-updates/artifacts/:id/verify': 'admin',
+  'POST /api/v1/software-updates/artifacts/:id/pin': 'admin-fresh',
+  'DELETE /api/v1/software-updates/artifacts/:id': 'admin-fresh',
+  'POST /api/v1/software-updates/cache/enforce-retention': 'admin-fresh',
+  'POST /api/v1/software-updates/agent-updates/preview': 'admin',
+  'POST /api/v1/software-updates/agent-updates/apply': 'admin-fresh',
 }
 
 /**

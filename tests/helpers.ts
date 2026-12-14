@@ -24,6 +24,7 @@ export function createTestContext(overrides: Partial<AppConfig> = {}): TestConte
     dataDir: dir,
     backupsDir: path.join(dir, 'backups'),
     artifactsDir: path.join(dir, 'artifacts'),
+    artifactCacheDir: path.join(dir, 'artifact-cache'),
     staticDir: path.join(dir, 'public'),
     authSecret: 'test-secret-value-at-least-32-characters-long',
     machineTokenPepper: 'test-machine-token-pepper-value',

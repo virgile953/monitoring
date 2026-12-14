@@ -74,6 +74,14 @@ const LOCAL_ONLY_MUTATIONS: Rule[] = [
     path: /^\/api\/v1\/machines\/[^/]+\/configuration\/(preview|reset|retry|rollback\/preview|rollback)\/?$/,
   },
   { method: 'POST', path: /^\/api\/v1\/agent-configuration\/bulk\/(preview|apply)\/?$/ },
+  // Software update preferences, synthetic discovery and local cache metadata.
+  // Real artifact downloads are still denied at the service execution boundary.
+  { method: 'PATCH', path: /^\/api\/v1\/software-updates\/settings\/?$/ },
+  { method: 'POST', path: /^\/api\/v1\/software-updates\/check\/?$/ },
+  { method: 'POST', path: /^\/api\/v1\/software-updates\/import-local\/?$/ },
+  { method: 'POST', path: /^\/api\/v1\/software-updates\/artifacts\/[^/]+\/(verify|pin)\/?$/ },
+  { method: 'DELETE', path: /^\/api\/v1\/software-updates\/artifacts\/[^/]+\/?$/ },
+  { method: 'POST', path: /^\/api\/v1\/software-updates\/cache\/enforce-retention\/?$/ },
 ]
 
 export function demoMutationAllowed(method: string, path: string): boolean {
