@@ -1,11 +1,5 @@
-import { randomUUID } from 'node:crypto'
 import type { AppDatabase } from '@monitoring/database'
-import {
-  agentSessions,
-  availabilityEvents,
-  machines,
-  networkInterfaces,
-} from '@monitoring/database'
+import { availabilityEvents } from '@monitoring/database'
 import type { AgentMessage } from '@monitoring/protocol'
 import {
   AGENT_MESSAGE_MAX_BYTES,
@@ -14,9 +8,15 @@ import {
   DashboardClientMessageSchema,
 } from '@monitoring/protocol'
 import { PROTOCOL_VERSION } from '@monitoring/shared'
-import { and, eq, isNull } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 import type { EventBus } from './events.ts'
 import type { Logger } from './logger.ts'
+import { AgentSessionStore } from './realtime/agent-sessions.ts'
+import { recordAnnouncedInterfaces } from './realtime/announced-interfaces.ts'
+import { announcementRejection } from './realtime/announcement-policy.ts'
+import { consumeRateLimit, parseJsonFrame } from './realtime/rate-limit.ts'
+import { safeSend } from './realtime/send.ts'
+import type { AgentSocketData, DashboardSocketData, SocketData } from './realtime/types.ts'
 import type { AgentCommandService } from './services/agent-commands.ts'
 import type { IncidentService } from './services/incidents.ts'
 import type { LatencyService } from './services/latency.ts'
@@ -25,39 +25,12 @@ import type { ProvisioningService } from './services/provisioning.ts'
 import type { SpeedtestService } from './services/speedtest.ts'
 import type { TelemetryService } from './services/telemetry.ts'
 
-export interface AgentSocketData {
-  kind: 'agent'
-  machineId: string
-  credentialId: string
-  connectedAt: number
-  announced: boolean
-  capabilities: string[]
-  bootId: string | null
-  sessionId: string | null
-  lastSeq: number
-  windowStart: number
-  windowCount: number
-  lastPersistedAt: number
-  shutdown: boolean
-}
-
-export interface DashboardSocketData {
-  kind: 'dashboard'
-  userId: string
-  role: string
-  subscriptions: Set<string> | null
-  connectedAt: number
-  windowStart: number
-  windowCount: number
-}
-
-export type SocketData = AgentSocketData | DashboardSocketData
-
-const MAX_QUEUED_BYTES = 1_500_000
+export type { AgentSocketData, DashboardSocketData, SocketData } from './realtime/types.ts'
 
 export class RealtimeHub {
   private readonly agentSockets = new Map<string, Bun.ServerWebSocket<AgentSocketData>>()
   private readonly dashboardSockets = new Set<Bun.ServerWebSocket<DashboardSocketData>>()
+  private readonly agentSessions: AgentSessionStore
   private unsubscribers: Array<() => void> = []
 
   constructor(
@@ -72,6 +45,7 @@ export class RealtimeHub {
     private readonly bus: EventBus,
     private readonly logger: Logger,
   ) {
+    this.agentSessions = new AgentSessionStore(db)
     this.subscribe()
   }
 
@@ -275,12 +249,7 @@ export class RealtimeHub {
       return
     }
     const now = Date.now()
-    if (now - ws.data.windowStart > 10_000) {
-      ws.data.windowStart = now
-      ws.data.windowCount = 0
-    }
-    ws.data.windowCount += 1
-    if (ws.data.windowCount > 400) {
+    if (!consumeRateLimit(ws.data, now, 400)) {
       this.sendAgent(ws, {
         type: 'error',
         code: 'rate_limited',
@@ -289,10 +258,8 @@ export class RealtimeHub {
       })
       return
     }
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(typeof raw === 'string' ? raw : raw.toString('utf8'))
-    } catch {
+    const frame = parseJsonFrame(raw)
+    if (!frame.ok) {
       this.sendAgent(ws, {
         type: 'error',
         code: 'invalid_message',
@@ -301,7 +268,7 @@ export class RealtimeHub {
       })
       return
     }
-    const result = AgentMessageSchema.safeParse(parsed)
+    const result = AgentMessageSchema.safeParse(frame.value)
     if (!result.success) {
       this.sendAgent(ws, {
         type: 'error',
@@ -354,7 +321,7 @@ export class RealtimeHub {
     switch (message.type) {
       case 'heartbeat': {
         this.machines.markOnlineFromPresence(ws.data.machineId, now)
-        this.touchSession(ws.data.sessionId, message.seq, now)
+        this.agentSessions.touch(ws.data.sessionId, message.seq, now)
         this.sendAgent(ws, { type: 'ack', ackSeq: message.seq, serverTime: now })
         break
       }
@@ -506,11 +473,7 @@ export class RealtimeHub {
       }
       case 'shutdown': {
         ws.data.shutdown = true
-        this.db
-          .update(agentSessions)
-          .set({ endedAt: now, endReason: message.reason })
-          .where(and(eq(agentSessions.sessionId, message.sessionId), isNull(agentSessions.endedAt)))
-          .run()
+        this.agentSessions.end(message.sessionId, message.reason, now)
         this.machines.recordEvent(ws.data.machineId, 'agent.shutdown', null, null, {
           reason: message.reason,
           at: message.at,
@@ -557,21 +520,15 @@ export class RealtimeHub {
       ws.close(4004, 'machine not found')
       return
     }
-    if (
-      machine.status === 'pending' ||
-      machine.status === 'disabled' ||
-      !machine.monitoringEnabled
-    ) {
+    const rejection = announcementRejection(machine)
+    if (rejection) {
       this.sendAgent(ws, {
         type: 'error',
-        code: 'unauthorized',
-        message:
-          machine.status === 'pending'
-            ? 'Machine is awaiting administrator approval'
-            : 'Machine monitoring is disabled',
+        code: rejection.code,
+        message: rejection.message,
         fatal: true,
       })
-      ws.close(4003, 'machine not approved')
+      ws.close(rejection.closeCode, rejection.closeReason)
       return
     }
     this.machines.recordAnnouncement(
@@ -587,45 +544,31 @@ export class RealtimeHub {
       },
       now,
     )
-    this.db
-      .update(agentSessions)
-      .set({ endedAt: now, endReason: 'replaced' })
-      .where(
-        and(
-          eq(agentSessions.machineId, machine.id),
-          isNull(agentSessions.endedAt),
-          eq(agentSessions.sessionId, machine.sessionId ?? ''),
-        ),
-      )
-      .run()
-    this.db
-      .insert(agentSessions)
-      .values({
-        id: randomUUID(),
-        machineId: machine.id,
+    this.agentSessions.endReplaced(machine.id, machine.sessionId, now)
+    this.agentSessions.announce(
+      machine.id,
+      {
         sessionId: message.sessionId,
         bootId: message.bootId,
         agentVersion: message.agentVersion,
         protocolVersion: message.protocolVersion,
         startedAt: message.startedAt,
-        lastSeenAt: now,
-        lastSequence: message.seq,
-      })
-      .onConflictDoUpdate({
-        target: agentSessions.sessionId,
-        set: {
-          lastSeenAt: now,
-          bootId: message.bootId,
-          agentVersion: message.agentVersion,
-          protocolVersion: message.protocolVersion,
-        },
-      })
-      .run()
+        sequence: message.seq,
+      },
+      now,
+    )
     const agentData = ws.data as unknown as AgentSocketData
     agentData.capabilities = message.capabilities ?? []
     this.machines.markOnlineFromPresence(machine.id, now)
     this.telemetry.recordCollectors(machine.id, message.collectors)
-    this.recordAnnouncedInterfaces(machine.id, message.interfaces, message.tailscale ?? null, now)
+    recordAnnouncedInterfaces(
+      this.db,
+      this.bus,
+      machine.id,
+      message.interfaces,
+      message.tailscale ?? null,
+      now,
+    )
     this.latency.reconcileDefaults()
     this.sendAgent(ws, {
       type: 'hello_ok',
@@ -655,78 +598,6 @@ export class RealtimeHub {
     })
   }
 
-  private recordAnnouncedInterfaces(
-    machineId: string,
-    interfaces: Array<{
-      name: string
-      classification: string
-      addresses: string[]
-      speedMbps: number | null
-      linkUp: boolean | null
-    }>,
-    tailscale: { dnsName?: string | null } | null,
-    at: number,
-  ): void {
-    const machineAddresses = new Set<string>()
-    const publicClasses = new Set(['ethernet', 'public-vps', 'wireless', 'tailscale'])
-    for (const iface of interfaces) {
-      if (publicClasses.has(iface.classification)) {
-        for (const address of iface.addresses) {
-          const value = address.split('/')[0]?.replace(/%.*$/, '') ?? ''
-          if (!value || value === '127.0.0.1' || value === '::1' || value.startsWith('fe80:'))
-            continue
-          machineAddresses.add(value)
-        }
-      }
-      const existing = this.db
-        .select()
-        .from(networkInterfaces)
-        .where(
-          and(eq(networkInterfaces.machineId, machineId), eq(networkInterfaces.name, iface.name)),
-        )
-        .get()
-      if (existing) {
-        this.db
-          .update(networkInterfaces)
-          .set({
-            classification: iface.classification,
-            addresses: iface.addresses,
-            speedMbps: iface.speedMbps,
-            linkUp: iface.linkUp,
-            lastSeenAt: at,
-          })
-          .where(
-            and(eq(networkInterfaces.machineId, machineId), eq(networkInterfaces.name, iface.name)),
-          )
-          .run()
-      } else {
-        this.db
-          .insert(networkInterfaces)
-          .values({
-            machineId,
-            name: iface.name,
-            classification: iface.classification,
-            addresses: iface.addresses,
-            speedMbps: iface.speedMbps,
-            linkUp: iface.linkUp,
-            monitored: true,
-            accounting: false,
-            lastSeenAt: at,
-          })
-          .run()
-      }
-    }
-    const updates: { ipAddresses?: string[]; tailscaleDnsName?: string; updatedAt: number } = {
-      updatedAt: at,
-    }
-    if (machineAddresses.size > 0) updates.ipAddresses = [...machineAddresses].slice(0, 32)
-    if (tailscale?.dnsName) updates.tailscaleDnsName = tailscale.dnsName
-    if (updates.ipAddresses || updates.tailscaleDnsName) {
-      this.db.update(machines).set(updates).where(eq(machines.id, machineId)).run()
-      this.bus.emit('machine.changed', { machineId })
-    }
-  }
-
   private handleDashboardMessage(
     socket: Bun.ServerWebSocket<SocketData>,
     raw: string | Buffer,
@@ -737,23 +608,16 @@ export class RealtimeHub {
       return
     }
     const now = Date.now()
-    if (now - ws.data.windowStart > 10_000) {
-      ws.data.windowStart = now
-      ws.data.windowCount = 0
-    }
-    ws.data.windowCount += 1
-    if (ws.data.windowCount > 100) {
+    if (!consumeRateLimit(ws.data, now, 100)) {
       this.sendDashboard(ws, { type: 'error', code: 'rate_limited', message: 'Too many messages' })
       return
     }
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(typeof raw === 'string' ? raw : raw.toString('utf8'))
-    } catch {
+    const frame = parseJsonFrame(raw)
+    if (!frame.ok) {
       this.sendDashboard(ws, { type: 'error', code: 'invalid_message', message: 'Invalid JSON' })
       return
     }
-    const result = DashboardClientMessageSchema.safeParse(parsed)
+    const result = DashboardClientMessageSchema.safeParse(frame.value)
     if (!result.success) {
       this.sendDashboard(ws, { type: 'error', code: 'invalid_message', message: 'Invalid message' })
       return
@@ -778,47 +642,13 @@ export class RealtimeHub {
     })
   }
 
-  private touchSession(sessionId: string | null, sequence: number, now: number): void {
-    if (!sessionId) return
-    this.db
-      .update(agentSessions)
-      .set({ lastSeenAt: now, lastSequence: sequence })
-      .where(eq(agentSessions.sessionId, sessionId))
-      .run()
-  }
-
   private sendAgent(socket: Bun.ServerWebSocket<SocketData>, message: unknown): void {
     const ws = socket as unknown as Bun.ServerWebSocket<AgentSocketData>
-    this.safeSend(ws, message)
+    safeSend(ws, message, this.logger)
   }
 
   private sendDashboard(socket: Bun.ServerWebSocket<SocketData>, message: unknown): void {
     const ws = socket as unknown as Bun.ServerWebSocket<DashboardSocketData>
-    this.safeSend(ws, message)
-  }
-
-  private safeSend(
-    ws: Bun.ServerWebSocket<AgentSocketData> | Bun.ServerWebSocket<DashboardSocketData>,
-    message: unknown,
-  ): void {
-    try {
-      const buffered =
-        typeof (ws as unknown as { getBufferedAmount?: () => number }).getBufferedAmount ===
-        'function'
-          ? (ws as unknown as { getBufferedAmount: () => number }).getBufferedAmount()
-          : 0
-      if (buffered > MAX_QUEUED_BYTES) {
-        ws.close(1013, 'client too slow')
-        return
-      }
-      ws.send(JSON.stringify(message))
-    } catch (error) {
-      this.logger.warn('websocket.send.failed', {
-        error: error instanceof Error ? error.message : String(error),
-      })
-      try {
-        ws.close(1011, 'send failed')
-      } catch {}
-    }
+    safeSend(ws, message, this.logger)
   }
 }
