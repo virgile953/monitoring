@@ -163,8 +163,14 @@ export function changeSummary(change: ConfigFieldChangeDTO): string {
 
 export function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
-    if (error.code === 'version_conflict' || error.code === 'stale_preview') {
+    if (error.code === 'preview_expired' || error.code === 'preview_required') {
+      return `${error.message} Your unsaved edits are preserved; generate a fresh preview and review it.`
+    }
+    if (error.code === 'version_conflict' || error.code === 'version_required') {
       return `${error.message} Reload the latest server version; your unsaved edits will be kept for review.`
+    }
+    if (error.code === 'stale_preview') {
+      return `${error.message} Refresh the preview; your unsaved edits are kept for review.`
     }
     return error.message
   }
@@ -172,11 +178,7 @@ export function errorMessage(error: unknown): string {
 }
 
 export function isConflict(error: unknown): boolean {
-  return (
-    error instanceof ApiError &&
-    error.status === 409 &&
-    (error.code === 'version_conflict' || error.code === 'stale_preview')
-  )
+  return error instanceof ApiError && error.status === 409
 }
 
 export function parseListInput(value: string): string[] {

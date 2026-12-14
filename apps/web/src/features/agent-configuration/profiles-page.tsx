@@ -7,7 +7,7 @@ import type {
 } from '@monitoring/protocol'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CopyIcon, PencilIcon, PlusIcon, Trash2Icon } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { EmptyState, ErrorState, LoadingState, PageHeader } from '@/components/page'
 import { Badge } from '@/components/ui/badge'
@@ -18,9 +18,18 @@ import { Label } from '@/components/ui/label'
 import { api, queryKeys } from '@/lib/api'
 import { useSessionQuery } from '@/lib/session'
 import { SettingsTabs } from '@/pages/settings/settings-layout'
+import {
+  changedPatchFields,
+  draftFieldValue,
+  draftTouchedFields,
+  dropDraftFields,
+  patchFieldValue,
+  type SettingsDraft,
+} from './draft-utils'
+import { ConfigurationConflictNotice } from './machine/configuration-conflict'
 import { AgentConfigurationNav, ViewerNotice } from './nav'
 import { PreviewMachineList, PreviewSummary } from './preview'
-import { type SettingsDraft, SettingsEditor } from './settings-editor'
+import { SettingsEditor } from './settings-editor'
 import {
   errorMessage,
   formatTimestamp,
@@ -37,6 +46,29 @@ interface ProfileUpdateResult {
   profile: AgentConfigurationProfileDTO
 }
 
+interface ProfileBaseline {
+  id: string
+  version: number
+  name: string
+  description: string
+  settings: MonitoringConfigPatch
+}
+
+function baselineOf(
+  profile: Pick<
+    AgentConfigurationProfileDTO,
+    'id' | 'version' | 'name' | 'description' | 'settings'
+  >,
+): ProfileBaseline {
+  return {
+    id: profile.id,
+    version: profile.version,
+    name: profile.name,
+    description: profile.description,
+    settings: profile.settings,
+  }
+}
+
 export function ProfilesPage() {
   const queryClient = useQueryClient()
   const session = useSessionQuery()
@@ -47,6 +79,12 @@ export function ProfilesPage() {
   const [description, setDescription] = useState('')
   const [draft, setDraft] = useState<SettingsDraft>({ settings: {}, resetFields: [] })
   const [baseline, setBaseline] = useState<MonitoringConfigPatch>({})
+  const [editingBaseline, setEditingBaseline] = useState<ProfileBaseline | null>(null)
+  const [stale, setStale] = useState<{
+    original: ProfileBaseline
+    latest: ProfileBaseline
+  } | null>(null)
+  const [deletedWhileEditing, setDeletedWhileEditing] = useState(false)
   const [preview, setPreview] = useState<NormalizedPreview | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [formConflict, setFormConflict] = useState(false)
@@ -77,6 +115,9 @@ export function ProfilesPage() {
     setName('')
     setDescription('')
     setBaseline({})
+    setEditingBaseline(null)
+    setStale(null)
+    setDeletedWhileEditing(false)
     setDraft({ settings: {}, resetFields: [] })
     setPreview(null)
     setFormError(null)
@@ -89,6 +130,9 @@ export function ProfilesPage() {
     setName(templateName)
     setDescription('')
     setBaseline({})
+    setEditingBaseline(null)
+    setStale(null)
+    setDeletedWhileEditing(false)
     setDraft({ settings: templateSettings ? { ...templateSettings } : {}, resetFields: [] })
     setPreview(null)
     setFormError(null)
@@ -101,6 +145,9 @@ export function ProfilesPage() {
     setName(profile.name)
     setDescription(profile.description)
     setBaseline(profile.settings)
+    setEditingBaseline(baselineOf(profile))
+    setStale(null)
+    setDeletedWhileEditing(false)
     setDraft({ settings: {}, resetFields: [] })
     setPreview(null)
     setFormError(null)
@@ -114,20 +161,104 @@ export function ProfilesPage() {
     setFormConflict(false)
   }
 
-  function reloadBaseline() {
-    void profiles.refetch().then((result) => {
-      const fresh = result.data?.profiles.find((profile) => profile.id === editingId)
-      if (fresh) {
-        setBaseline(fresh.settings)
-        toast.info(
-          'Latest profile loaded. Your draft changes were kept; preview again to review them.',
+  const profileDirty =
+    creating ||
+    name.trim() !== (editingBaseline?.name ?? '').trim() ||
+    description.trim() !== (editingBaseline?.description ?? '').trim() ||
+    draftTouchedFields(draft).length > 0
+
+  const applyFreshProfile = useCallback((profile: ProfileBaseline) => {
+    setBaseline(profile.settings)
+    setEditingBaseline(profile)
+    setName(profile.name)
+    setDescription(profile.description)
+    setDraft({ settings: {}, resetFields: [] })
+    setPreview(null)
+    setFormError(null)
+    setFormConflict(false)
+    setStale(null)
+    setDeletedWhileEditing(false)
+  }, [])
+
+  useEffect(() => {
+    if (!editingId || creating || !editingBaseline || !profiles.data) return
+    if (selected) {
+      if (selected.version === editingBaseline.version) return
+      if (profileDirty) {
+        setStale((current) =>
+          current &&
+          current.original.version === editingBaseline.version &&
+          current.latest.version === selected.version
+            ? current
+            : { original: editingBaseline, latest: baselineOf(selected) },
         )
+        setPreview(null)
+      } else {
+        applyFreshProfile(baselineOf(selected))
+      }
+      return
+    }
+    if (profiles.isFetched && !profiles.isFetching) {
+      setDeletedWhileEditing(true)
+      setPreview(null)
+    }
+  }, [
+    editingId,
+    creating,
+    editingBaseline,
+    profiles.data,
+    profiles.isFetched,
+    profiles.isFetching,
+    selected,
+    profileDirty,
+    applyFreshProfile,
+  ])
+
+  const conflicts = useMemo(() => {
+    if (!stale) return []
+    const serverChanged = changedPatchFields(stale.original.settings, stale.latest.settings)
+    const touched = new Set(draftTouchedFields(draft))
+    const fields = serverChanged.filter((field) => touched.has(field))
+    if (name.trim() !== stale.original.name && stale.latest.name !== stale.original.name) {
+      fields.push('name')
+    }
+    if (
+      description.trim() !== stale.original.description &&
+      stale.latest.description !== stale.original.description
+    ) {
+      fields.push('description')
+    }
+    return fields
+  }, [stale, draft, name, description])
+
+  const conflictDetails = useMemo(() => {
+    if (!stale) return []
+    return conflicts.map((field) => {
+      if (field === 'name') {
+        return { field, original: stale.original.name, latest: stale.latest.name, draft: name }
+      }
+      if (field === 'description') {
+        return {
+          field,
+          original: stale.original.description,
+          latest: stale.latest.description,
+          draft: description,
+        }
+      }
+      return {
+        field,
+        original: patchFieldValue(stale.original.settings, field) ?? 'Inherited',
+        latest: patchFieldValue(stale.latest.settings, field) ?? 'Inherited',
+        draft: draftFieldValue(draft, field) ?? 'Unchanged',
       }
     })
-  }
+  }, [stale, conflicts, draft, name, description])
 
   const previewMutation = useMutation({
     mutationFn: async () => {
+      if (stale || deletedWhileEditing) {
+        throw new Error('Resolve the profile conflict before previewing')
+      }
       const body = {
         name: name.trim(),
         description: description.trim(),
@@ -155,8 +286,14 @@ export function ProfilesPage() {
   const saveMutation = useMutation({
     mutationFn: async () => {
       if (!name.trim()) throw new Error('Profile name is required')
+      if (stale || deletedWhileEditing) {
+        throw new Error('Resolve the profile conflict before saving')
+      }
       if (!preview) throw new Error('Preview the profile before saving')
       if (creating || !selected) {
+        if (!creating && editingId) {
+          throw new Error('This profile was deleted or changed while you were editing it.')
+        }
         return api.post<AgentConfigurationProfileDTO>('/agent-configuration/profiles', {
           name: name.trim(),
           description: description.trim(),
@@ -177,18 +314,13 @@ export function ProfilesPage() {
       )
       return response.profile
     },
-    onSuccess: (profile) => {
-      toast.success(creating ? 'Profile created' : 'Profile saved')
-      void queryClient.invalidateQueries({ queryKey: queryKeys.agentConfiguration.all })
+    onSuccess: async (profile) => {
+      const wasCreating = creating
+      await queryClient.invalidateQueries({ queryKey: queryKeys.agentConfiguration.all })
+      toast.success(wasCreating ? 'Profile created' : 'Profile saved')
       setCreating(false)
       setEditingId(profile.id)
-      setName(profile.name)
-      setDescription(profile.description)
-      setBaseline(profile.settings)
-      setDraft({ settings: {}, resetFields: [] })
-      setPreview(null)
-      setFormError(null)
-      setFormConflict(false)
+      applyFreshProfile(baselineOf(profile))
     },
     onError: (error) => {
       setFormError(errorMessage(error))
@@ -202,9 +334,9 @@ export function ProfilesPage() {
         `/agent-configuration/profiles/${profile.id}/duplicate`,
         {},
       ),
-    onSuccess: (profile) => {
+    onSuccess: async (profile) => {
+      await queryClient.invalidateQueries({ queryKey: queryKeys.agentConfiguration.all })
       toast.success(`Created “${profile.name}”`)
-      void queryClient.invalidateQueries({ queryKey: queryKeys.agentConfiguration.all })
       startEdit(profile)
     },
     onError: (error) => toast.error(errorMessage(error)),
@@ -417,6 +549,40 @@ export function ProfilesPage() {
 
       {editorOpen && (
         <div className="space-y-3">
+          {stale && (
+            <ConfigurationConflictNotice
+              conflicts={conflicts}
+              details={conflictDetails}
+              onReloadLatest={() => applyFreshProfile(stale.latest)}
+              onReapply={() => {
+                const latest = stale.latest
+                const configConflicts = conflicts.filter(
+                  (field) => field !== 'name' && field !== 'description',
+                )
+                setDraft(dropDraftFields(draft, configConflicts))
+                if (conflicts.includes('name')) setName(latest.name)
+                if (conflicts.includes('description')) setDescription(latest.description)
+                setBaseline(latest.settings)
+                setEditingBaseline(latest)
+                setStale(null)
+                setPreview(null)
+                setFormError(null)
+                setFormConflict(false)
+              }}
+            />
+          )}
+          {deletedWhileEditing && (
+            <div
+              role="alert"
+              className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm"
+            >
+              This profile was deleted while you were editing it. Your unsaved changes have been
+              preserved but cannot be saved.{' '}
+              <Button size="sm" variant="outline" onClick={resetForm}>
+                Discard draft and close
+              </Button>
+            </div>
+          )}
           <Card>
             <CardHeader>
               <div className="flex flex-wrap items-start justify-between gap-2">
@@ -498,7 +664,16 @@ export function ProfilesPage() {
                 <div className="rounded-md border border-destructive/40 bg-destructive/5 p-2 text-xs text-destructive">
                   {formError}
                   {formConflict && (
-                    <Button size="sm" variant="outline" className="ml-2" onClick={reloadBaseline}>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="ml-2"
+                      onClick={() => {
+                        if (stale) applyFreshProfile(stale.latest)
+                        else if (selected) applyFreshProfile(baselineOf(selected))
+                        setFormError(null)
+                      }}
+                    >
                       Reload latest version
                     </Button>
                   )}
@@ -509,14 +684,22 @@ export function ProfilesPage() {
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={!isAdmin || previewMutation.isPending}
+                  disabled={
+                    !isAdmin || previewMutation.isPending || stale !== null || deletedWhileEditing
+                  }
                   onClick={() => previewMutation.mutate()}
                 >
                   {previewMutation.isPending ? 'Reviewing…' : 'Review impact'}
                 </Button>
                 <Button
                   size="sm"
-                  disabled={!isAdmin || !preview || saveMutation.isPending}
+                  disabled={
+                    !isAdmin ||
+                    !preview ||
+                    saveMutation.isPending ||
+                    stale !== null ||
+                    deletedWhileEditing
+                  }
                   onClick={() => saveMutation.mutate()}
                 >
                   {saveMutation.isPending ? 'Saving…' : 'Save profile'}

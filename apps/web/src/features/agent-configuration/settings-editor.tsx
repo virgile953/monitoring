@@ -13,6 +13,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import type { SettingsDraft } from './draft-utils'
 import {
   builtinPatchFromCatalog,
   formatDurationMs,
@@ -21,10 +22,7 @@ import {
   parseListInput,
 } from './shared'
 
-export interface SettingsDraft {
-  settings: MonitoringConfigPatch
-  resetFields: string[]
-}
+export type { SettingsDraft } from './draft-utils'
 
 function clonePatch(patch: MonitoringConfigPatch): MonitoringConfigPatch {
   const next: MonitoringConfigPatch = {}

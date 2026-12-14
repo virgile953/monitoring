@@ -6,7 +6,7 @@ import type {
 } from '@monitoring/protocol'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { RefreshCwIcon, SaveIcon } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { ErrorState, LoadingState, PageHeader } from '@/components/page'
 import { Badge } from '@/components/ui/badge'
@@ -15,9 +15,18 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { api, queryKeys } from '@/lib/api'
 import { useSessionQuery } from '@/lib/session'
 import { SettingsTabs } from '@/pages/settings/settings-layout'
+import {
+  changedPatchFields,
+  draftFieldValue,
+  draftTouchedFields,
+  dropDraftFields,
+  patchFieldValue,
+  type SettingsDraft,
+} from './draft-utils'
+import { ConfigurationConflictNotice } from './machine/configuration-conflict'
 import { AgentConfigurationNav, ViewerNotice } from './nav'
 import { PreviewMachineList, PreviewSummary } from './preview'
-import { type SettingsDraft, SettingsEditor } from './settings-editor'
+import { SettingsEditor } from './settings-editor'
 import { errorMessage, isConflict, normalizePreviewResponse } from './shared'
 
 type UpdateResult = {
@@ -54,18 +63,79 @@ export function GlobalDefaultsPage() {
   } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [conflict, setConflict] = useState(false)
+  const [stale, setStale] = useState<{
+    original: MonitoringConfigPatch
+    latest: MonitoringConfigPatch
+  } | null>(null)
+  const draftRef = useRef(draft)
+  const dirty = draftTouchedFields(draft).length > 0
+  const dirtyRef = useRef(dirty)
+  dirtyRef.current = dirty
+  const originalDefaultsRef = useRef<MonitoringConfigPatch | null>(null)
+  const previousVersionRef = useRef<number | undefined>(undefined)
 
   const defaultsVersion = defaultsQuery.data?.version
+  const latestSettings = defaultsQuery.data?.settings ?? {}
   useEffect(() => {
     if (defaultsVersion === undefined) return
+    const previous = previousVersionRef.current
+    previousVersionRef.current = defaultsVersion
     setPreview(null)
     setConflict(false)
-  }, [defaultsVersion])
+    if (previous !== undefined && previous !== defaultsVersion && dirtyRef.current) {
+      setStale({ original: originalDefaultsRef.current ?? {}, latest: latestSettings })
+    }
+  }, [defaultsVersion, latestSettings])
 
-  const dirty = Object.keys(draft.settings).length > 0 || draft.resetFields.length > 0
+  function updateDraft(next: SettingsDraft) {
+    if (!dirtyRef.current && draftTouchedFields(next).length > 0) {
+      originalDefaultsRef.current = defaultsQuery.data?.settings ?? {}
+    }
+    draftRef.current = next
+    const nextDirty = draftTouchedFields(next).length > 0
+    dirtyRef.current = nextDirty
+    setDraft(next)
+    setPreview(null)
+    setError(null)
+  }
+
+  function discardDraft() {
+    const empty: SettingsDraft = { settings: {}, resetFields: [] }
+    draftRef.current = empty
+    dirtyRef.current = false
+    originalDefaultsRef.current = null
+    setDraft(empty)
+    setStale(null)
+    setPreview(null)
+    setError(null)
+  }
+
+  const conflicts = useMemo(
+    () =>
+      stale
+        ? changedPatchFields(stale.original, stale.latest).filter((field) =>
+            draftTouchedFields(draft).includes(field),
+          )
+        : [],
+    [stale, draft],
+  )
+
+  const conflictDetails = useMemo(
+    () =>
+      stale
+        ? conflicts.map((field) => ({
+            field,
+            original: patchFieldValue(stale.original, field) ?? 'Inherited',
+            latest: patchFieldValue(stale.latest, field) ?? 'Inherited',
+            draft: draftFieldValue(draft, field) ?? 'Unchanged',
+          }))
+        : [],
+    [stale, conflicts, draft],
+  )
 
   const previewMutation = useMutation({
     mutationFn: async () => {
+      if (stale) throw new Error('Resolve the configuration conflict before previewing')
       const response = await api.post<unknown>('/agent-configuration/defaults/preview', {
         settings: draft.settings,
         resetFields: draft.resetFields,
@@ -85,6 +155,7 @@ export function GlobalDefaultsPage() {
 
   const saveMutation = useMutation({
     mutationFn: async () => {
+      if (stale) throw new Error('Resolve the configuration conflict before saving')
       if (!preview) throw new Error('Preview the change before saving')
       const defaults = defaultsQuery.data
       if (!defaults) throw new Error('Defaults are still loading')
@@ -100,9 +171,7 @@ export function GlobalDefaultsPage() {
       toast.success(
         `Global defaults saved — ${result.summary.changed} machine(s) changed, ${result.summary.unchanged} unchanged${result.summary.errors ? `, ${result.summary.errors} with errors` : ''}. Delivery follows agent acknowledgments.`,
       )
-      setDraft({ settings: {}, resetFields: [] })
-      setPreview(null)
-      setError(null)
+      discardDraft()
       void queryClient.invalidateQueries({ queryKey: queryKeys.agentConfiguration.all })
     },
     onError: (err) => {
@@ -129,6 +198,29 @@ export function GlobalDefaultsPage() {
       <SettingsTabs active="agent-configuration" />
       <AgentConfigurationNav active="global" />
       <ViewerNotice isAdmin={isAdmin} />
+      {stale && (
+        <div className="mb-4">
+          <ConfigurationConflictNotice
+            conflicts={conflicts}
+            details={conflictDetails}
+            onReloadLatest={() => {
+              discardDraft()
+              void defaultsQuery.refetch()
+            }}
+            onReapply={() => {
+              const next = dropDraftFields(draft, conflicts)
+              draftRef.current = next
+              const nextDirty = draftTouchedFields(next).length > 0
+              dirtyRef.current = nextDirty
+              if (!nextDirty) originalDefaultsRef.current = null
+              setDraft(next)
+              setStale(null)
+              setPreview(null)
+              setError(null)
+            }}
+          />
+        </div>
+      )}
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <Badge variant="outline">Version {defaultsQuery.data?.version}</Badge>
         {dirty && <Badge variant="warning">Unsaved changes</Badge>}
@@ -137,18 +229,14 @@ export function GlobalDefaultsPage() {
             size="sm"
             variant="outline"
             disabled={!dirty || previewMutation.isPending || !isAdmin}
-            onClick={() => {
-              setDraft({ settings: {}, resetFields: [] })
-              setPreview(null)
-              setError(null)
-            }}
+            onClick={() => discardDraft()}
           >
             Discard changes
           </Button>
           <Button
             size="sm"
             variant="outline"
-            disabled={!dirty || previewMutation.isPending || !isAdmin}
+            disabled={!dirty || previewMutation.isPending || !isAdmin || stale !== null}
             onClick={() => previewMutation.mutate()}
           >
             <RefreshCwIcon />{' '}
@@ -156,7 +244,7 @@ export function GlobalDefaultsPage() {
           </Button>
           <Button
             size="sm"
-            disabled={!isAdmin || !dirty || !preview || saveMutation.isPending}
+            disabled={!isAdmin || !dirty || !preview || saveMutation.isPending || stale !== null}
             onClick={() => saveMutation.mutate()}
           >
             <SaveIcon /> {saveMutation.isPending ? 'Saving…' : 'Save global defaults'}
@@ -206,11 +294,7 @@ export function GlobalDefaultsPage() {
                 catalog={catalogQuery.data}
                 baseline={defaultsQuery.data?.settings ?? {}}
                 value={draft}
-                onChange={(next) => {
-                  setDraft(next)
-                  setPreview(null)
-                  setError(null)
-                }}
+                onChange={(next) => updateDraft(next)}
                 disabled={!isAdmin || saveMutation.isPending}
               />
             )}
