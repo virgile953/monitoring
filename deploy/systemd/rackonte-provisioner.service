@@ -1,0 +1,48 @@
+[Unit]
+Description=Rackonte restricted SSH provisioning worker
+After=network-online.target rackonte.service
+Wants=network-online.target
+Requires=rackonte.service
+
+[Service]
+Type=simple
+User=rackonte-provisioner
+Group=rackonte-provisioner
+SupplementaryGroups=rackonte
+WorkingDirectory=/opt/rackonte/current
+EnvironmentFile=/etc/rackonte/rackonte.env
+Environment=RACKONTE_LAYOUT=native
+EnvironmentFile=/etc/rackonte/provisioner.env
+ExecStart=/usr/local/bin/bun /opt/rackonte/current/apps/server/dist/provisioner.js
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=30s
+UMask=0007
+
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+ReadOnlyPaths=/etc/rackonte/ssh-keys
+ReadWritePaths=/var/lib/rackonte /var/lib/rackonte-provisioner
+MemoryMax=384M
+TasksMax=128
+LimitNOFILE=16384
+
+[Install]
+WantedBy=multi-user.target

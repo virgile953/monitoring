@@ -40,3 +40,4 @@ LimitNOFILE=8192
 
 [Install]
 WantedBy=multi-user.target
+Alias=rackonte-agent.service

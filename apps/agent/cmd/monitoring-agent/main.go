@@ -25,13 +25,13 @@ func run(args []string) int {
 		switch arg {
 		case "--version", "-version":
 			if buildinfo.Commit != "" {
-				fmt.Printf("monitoring-agent-go %s (%s)\n", buildinfo.Version, buildinfo.Commit)
+				fmt.Printf("Rackonte Agent monitoring-agent-go %s (%s)\n", buildinfo.Version, buildinfo.Commit)
 			} else {
-				fmt.Printf("monitoring-agent-go %s\n", buildinfo.Version)
+				fmt.Printf("Rackonte Agent monitoring-agent-go %s\n", buildinfo.Version)
 			}
 			return 0
 		case "--help", "-help":
-			fmt.Println("Usage: monitoring-agent [--config PATH] [--version]")
+			fmt.Println("Rackonte Agent (monitoring-agent-go)\nUsage: rackonte-agent [--config PATH] [--version]")
 			return 0
 		}
 	}

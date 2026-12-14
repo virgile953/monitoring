@@ -7,6 +7,7 @@ import {
   optionalEnv,
   parseCommaList,
 } from '@monitoring/shared/env.ts'
+import { nativeDataRoot } from './installation.ts'
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error'
 export type OperatingMode = 'monitoring' | 'managed' | 'provisioning'
@@ -238,7 +239,12 @@ export function createConfig(
   const agentPort = envInt('AGENT_PORT', 3001)
   if (appPort === agentPort) throw new ConfigError('APP_PORT and AGENT_PORT must differ')
 
-  const dataDir = path.resolve(optionalEnv('DATA_DIR') ?? path.join(repoRoot(), 'data'))
+  const dataDir = path.resolve(
+    optionalEnv('DATA_DIR') ??
+      (optionalEnv('RACKONTE_LAYOUT') === 'native' && !optionalEnv('DATABASE_PATH')
+        ? nativeDataRoot()
+        : path.join(repoRoot(), 'data')),
+  )
   const databasePath = path.resolve(
     optionalEnv('DATABASE_PATH') ?? path.join(dataDir, 'monitoring.sqlite'),
   )

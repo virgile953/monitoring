@@ -9,7 +9,7 @@ User=rackonte
 Group=rackonte
 WorkingDirectory=/opt/rackonte/current
 EnvironmentFile=/etc/rackonte/rackonte.env
-Environment=INSTALLATION_METHOD=native-linux DATA_DIR=/var/lib/rackonte DATABASE_PATH=/var/lib/rackonte/monitoring.sqlite STATIC_DIR=/opt/rackonte/current/apps/web/dist
+Environment=INSTALLATION_METHOD=native-linux RACKONTE_LAYOUT=native STATIC_DIR=/opt/rackonte/current/apps/web/dist
 ExecStart=/usr/bin/bun /opt/rackonte/current/apps/server/dist/index.js
 Restart=on-failure
 RestartSec=5s

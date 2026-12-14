@@ -34,5 +34,6 @@ AmbientCapabilities=
 
 [Install]
 WantedBy=multi-user.target
+Alias=rackonte-agent.service
 `
 }
