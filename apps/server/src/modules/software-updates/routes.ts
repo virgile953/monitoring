@@ -7,6 +7,8 @@ import { ApiError } from '../../http/errors.ts'
 import { actorOf } from '../../http/identity.ts'
 import type { AppDependencies } from '../../http/types.ts'
 import { parseBody } from '../../http/validation.ts'
+import { coordinator } from '../../services/server-updates/client.ts'
+import { request } from '../../services/server-updates/lifecycle.ts'
 import { SoftwareUpdateError } from '../../services/software-updates/errors.ts'
 
 const settingsPatchSchema = z
@@ -64,6 +66,25 @@ function translate(error: unknown): never {
 export function registerSoftwareUpdateRoutes(app: Hono<AppEnv>, deps: AppDependencies): void {
   const { services } = deps
   const updates = services.softwareUpdates
+  app.get('/api/v1/software-updates/server', requireAdmin(), async (c) =>
+    c.json(await coordinator(deps.config)),
+  )
+  app.post('/api/v1/software-updates/server', requireAdmin(), requireFreshSession(), async (c) => {
+    try {
+      const body = parseBody(request, await c.req.json())
+      const actor = actorOf(c)
+      const result = await coordinator(deps.config, { ...body, actor })
+      services.audit.log(
+        { type: 'user', id: actor },
+        'software_updates.server.request',
+        { type: 'server_update', id: body.id },
+        { action: body.action, target: body.target, at: body.at },
+      )
+      return c.json(result, 202)
+    } catch (error) {
+      return translate(error)
+    }
+  })
 
   app.get('/api/v1/software-updates/overview', (c) => c.json(updates.overview()))
 

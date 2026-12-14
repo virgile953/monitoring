@@ -168,6 +168,8 @@ export const ROUTE_POLICIES: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/v1/machines/:id/configuration/rollback': 'admin-fresh',
   'POST /api/v1/agent-configuration/bulk/apply': 'admin-fresh',
   'GET /api/v1/software-updates/overview': 'authenticated',
+  'GET /api/v1/software-updates/server': 'admin',
+  'POST /api/v1/software-updates/server': 'admin-fresh',
   'GET /api/v1/software-updates/releases': 'authenticated',
   'GET /api/v1/software-updates/settings': 'authenticated',
   'PATCH /api/v1/software-updates/settings': 'admin-fresh',
