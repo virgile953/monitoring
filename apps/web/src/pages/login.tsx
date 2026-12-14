@@ -50,12 +50,16 @@ function LoginPage() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
-  const [twoFactor, setTwoFactor] = useState(false)
+  const [twoFactorMode, setTwoFactorMode] = useState<'totp' | 'backup' | null>(null)
+  const twoFactor = twoFactorMode !== null
 
   const login = useMutation({
     mutationFn: async () => {
-      if (twoFactor) {
-        await authRequest('/two-factor/verify-totp', { code })
+      if (twoFactorMode) {
+        await authRequest(
+          twoFactorMode === 'totp' ? '/two-factor/verify-totp' : '/two-factor/verify-backup-code',
+          { code },
+        )
       } else {
         const result = await authRequest<{ twoFactorRedirect?: boolean }>('/sign-in/email', {
           email,
@@ -63,7 +67,7 @@ function LoginPage() {
           rememberMe: true,
         })
         if (result.twoFactorRedirect) {
-          setTwoFactor(true)
+          setTwoFactorMode('totp')
           return
         }
       }
@@ -93,9 +97,11 @@ function LoginPage() {
               {twoFactor ? 'Two-factor authentication' : 'Sign in'}
             </CardTitle>
             <CardDescription>
-              {twoFactor
+              {twoFactorMode === 'totp'
                 ? 'Enter the six-digit code from your authenticator app.'
-                : 'Administrator access is restricted. Sessions expire automatically.'}
+                : twoFactorMode === 'backup'
+                  ? 'Enter one of the single-use backup codes you saved when enabling two-factor authentication.'
+                  : 'Administrator access is restricted. Sessions expire automatically.'}
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -116,16 +122,18 @@ function LoginPage() {
               ) : null}
               {twoFactor ? (
                 <div className="space-y-1.5">
-                  <Label htmlFor="code">Authentication code</Label>
+                  <Label htmlFor="code">
+                    {twoFactorMode === 'backup' ? 'Backup code' : 'Authentication code'}
+                  </Label>
                   <Input
                     id="code"
-                    inputMode="numeric"
+                    inputMode={twoFactorMode === 'backup' ? 'text' : 'numeric'}
                     autoComplete="one-time-code"
                     autoFocus
                     value={code}
                     onChange={(event) => setCode(event.target.value)}
-                    placeholder="000000"
-                    maxLength={6}
+                    placeholder={twoFactorMode === 'backup' ? 'Backup code' : '000000'}
+                    maxLength={twoFactorMode === 'backup' ? 64 : 6}
                   />
                 </div>
               ) : (
@@ -161,17 +169,30 @@ function LoginPage() {
                 {twoFactor ? 'Verify code' : 'Sign in'}
               </Button>
               {twoFactor ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className="w-full"
-                  onClick={() => {
-                    setTwoFactor(false)
-                    setCode('')
-                  }}
-                >
-                  Back
-                </Button>
+                <>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="w-full"
+                    onClick={() => {
+                      setTwoFactorMode(twoFactorMode === 'totp' ? 'backup' : 'totp')
+                      setCode('')
+                    }}
+                  >
+                    {twoFactorMode === 'totp' ? 'Use a backup code' : 'Use authenticator code'}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="w-full"
+                    onClick={() => {
+                      setTwoFactorMode(null)
+                      setCode('')
+                    }}
+                  >
+                    Back
+                  </Button>
+                </>
               ) : null}
             </form>
           </CardContent>

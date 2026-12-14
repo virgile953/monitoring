@@ -67,6 +67,19 @@ file/directory type at startup.
 | `TRUSTED_ORIGINS`      | list   | no                 | Extra CSRF/auth origins, comma-separated. `APP_URL` is always accepted. The Vite development origins (`localhost:5173`, `127.0.0.1:5173`) are added only outside production.                       |
 | `TRUSTED_PROXIES`      | list   | `127.0.0.1,::1`    | Proxies whose forwarding headers are trusted.                                                                                                                                                      |
 
+Dashboard sessions default to 7 days, renew after 24 hours, and use HTTP-only cookies (`Secure`
+in production). Better Auth's cookie cache is disabled so logout, session revocation, role changes
+and bans apply immediately. Persisted **Settings → Authentication** values:
+
+- `twoFactorRequiredForAdmins` blocks administrator API access with `403 two_factor_required` until
+  the administrator enrolls TOTP. It takes effect immediately.
+- `sessionExpiryDays` (1–365) sets the lifetime of newly issued sessions and applies after a server
+  restart. Existing sessions retain their original expiry.
+
+Sign-out revokes the session and closes matching dashboard WebSocket connections. Dashboard
+WebSockets and active agent connections are also closed when sessions or machine credentials are
+revoked.
+
 ## Backups and retention
 
 | Variable                       | Type | Default | Notes                                        |

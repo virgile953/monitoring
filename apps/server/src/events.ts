@@ -9,6 +9,8 @@ import type { Logger } from './logger.ts'
 export interface EventMap {
   'machine.changed': { machineId: string }
   'machine.removed': { machineId: string }
+  'auth.session.changed': { userId: string; sessionId?: string }
+  'agent.credential.revoked': { machineId: string; credentialId?: string }
   'telemetry.received': {
     machineId: string
     receivedAt: number

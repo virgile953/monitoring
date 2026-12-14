@@ -34,9 +34,9 @@ import { CommandPalette } from '@/components/layout/command-palette'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { useLive } from '@/hooks/use-live'
+import { resetLiveState, useLive } from '@/hooks/use-live'
 import { useTheme } from '@/hooks/use-theme'
-import { api, queryKeys } from '@/lib/api'
+import { ApiError, api, queryKeys } from '@/lib/api'
 import { useCurrentPath, useSessionQuery } from '@/lib/session'
 import { cn } from '@/lib/utils'
 
@@ -134,16 +134,15 @@ export function AppShell() {
 
   const logout = useMutation({
     mutationFn: async () => {
-      const response = await fetch('/api/auth/sign-out', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'content-type': 'application/json' },
-        body: '{}',
-      })
-      if (!response.ok && response.status !== 401) throw new Error('Sign out failed')
+      try {
+        await api.post('/api/v1/auth/logout')
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.status !== 401) throw error
+      }
     },
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: queryKeys.session })
+      queryClient.clear()
+      resetLiveState()
       await navigate({ to: '/login' })
     },
     onError: (error: Error) => toast.error(error.message),

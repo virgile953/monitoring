@@ -12,7 +12,7 @@ import {
 } from '@monitoring/protocol'
 import type { Hono } from 'hono'
 import { z } from 'zod'
-import { requireAdmin, requireAuth } from '../../auth/middleware.ts'
+import { requireAdmin, requireAuth, requireFreshSession } from '../../auth/middleware.ts'
 import type { AppEnv } from '../../auth/types.ts'
 import { ApiError } from '../../http/errors.ts'
 import { actorOf } from '../../http/identity.ts'
@@ -129,7 +129,7 @@ export function registerSpeedtestRoutes(app: Hono<AppEnv>, deps: AppDependencies
     return c.json(services.speedtests.preview(id, body))
   })
 
-  app.post('/api/v1/machines/:id/speedtests', requireAdmin(), async (c) => {
+  app.post('/api/v1/machines/:id/speedtests', requireAdmin(), requireFreshSession(), async (c) => {
     const id = c.req.param('id')
     const actor = actorOf(c)
     const body = parseBody(speedtestStartSchema, await c.req.json().catch(() => ({})))
@@ -177,36 +177,46 @@ export function registerSpeedtestRoutes(app: Hono<AppEnv>, deps: AppDependencies
     return c.json(test, 202)
   })
 
-  app.post('/api/v1/machines/:id/speedtests/:testId/cancel', requireAdmin(), async (c) => {
-    const id = c.req.param('id')
-    const actor = actorOf(c)
-    const test = services.speedtests.cancel(id, c.req.param('testId'), actor)
-    services.audit.log(
-      { type: 'user', id: actor, ip: c.get('clientIp') },
-      'speedtest.cancel',
-      { type: 'machine', id },
-      { testId: test.id },
-    )
-    return c.json(test)
-  })
+  app.post(
+    '/api/v1/machines/:id/speedtests/:testId/cancel',
+    requireAdmin(),
+    requireFreshSession(),
+    async (c) => {
+      const id = c.req.param('id')
+      const actor = actorOf(c)
+      const test = services.speedtests.cancel(id, c.req.param('testId'), actor)
+      services.audit.log(
+        { type: 'user', id: actor, ip: c.get('clientIp') },
+        'speedtest.cancel',
+        { type: 'machine', id },
+        { testId: test.id },
+      )
+      return c.json(test)
+    },
+  )
 
   app.get('/api/v1/machines/:id/speedtest-defaults', requireAuth(), (c) => {
     const id = c.req.param('id')
     return c.json(services.speedtestSettings.machineDefaults(id))
   })
 
-  app.patch('/api/v1/machines/:id/speedtest-defaults', requireAdmin(), async (c) => {
-    const id = c.req.param('id')
-    const body = parseBody(speedtestMachineDefaultsSchema, await c.req.json().catch(() => ({})))
-    const defaults = services.speedtestSettings.saveMachineDefaults(id, body, actorOf(c))
-    services.audit.log(
-      { type: 'user', id: actorOf(c), ip: c.get('clientIp') },
-      'speedtest.machine_defaults.updated',
-      { type: 'machine', id },
-      { fields: Object.keys(body) },
-    )
-    return c.json(defaults)
-  })
+  app.patch(
+    '/api/v1/machines/:id/speedtest-defaults',
+    requireAdmin(),
+    requireFreshSession(),
+    async (c) => {
+      const id = c.req.param('id')
+      const body = parseBody(speedtestMachineDefaultsSchema, await c.req.json().catch(() => ({})))
+      const defaults = services.speedtestSettings.saveMachineDefaults(id, body, actorOf(c))
+      services.audit.log(
+        { type: 'user', id: actorOf(c), ip: c.get('clientIp') },
+        'speedtest.machine_defaults.updated',
+        { type: 'machine', id },
+        { fields: Object.keys(body) },
+      )
+      return c.json(defaults)
+    },
+  )
 
   // -----------------------------------------------------------------------
   // External speedtest server registry
@@ -216,7 +226,7 @@ export function registerSpeedtestRoutes(app: Hono<AppEnv>, deps: AppDependencies
     c.json(services.speedtestSettings.listServers()),
   )
 
-  app.post('/api/v1/speedtest/servers', requireAdmin(), async (c) => {
+  app.post('/api/v1/speedtest/servers', requireAdmin(), requireFreshSession(), async (c) => {
     const body = parseBody(speedtestServerSchema, await c.req.json().catch(() => ({})))
     const server = services.speedtestSettings.createServer(body)
     services.audit.log(
@@ -228,18 +238,23 @@ export function registerSpeedtestRoutes(app: Hono<AppEnv>, deps: AppDependencies
     return c.json(server, 201)
   })
 
-  app.post('/api/v1/speedtest/servers/restore-builtins', requireAdmin(), (c) => {
-    const result = services.speedtestSettings.restoreBuiltins()
-    services.audit.log(
-      { type: 'user', id: actorOf(c), ip: c.get('clientIp') },
-      'speedtest.registry.restored',
-      { type: 'speedtest_registry', id: 'builtins' },
-      result,
-    )
-    return c.json(result)
-  })
+  app.post(
+    '/api/v1/speedtest/servers/restore-builtins',
+    requireAdmin(),
+    requireFreshSession(),
+    (c) => {
+      const result = services.speedtestSettings.restoreBuiltins()
+      services.audit.log(
+        { type: 'user', id: actorOf(c), ip: c.get('clientIp') },
+        'speedtest.registry.restored',
+        { type: 'speedtest_registry', id: 'builtins' },
+        result,
+      )
+      return c.json(result)
+    },
+  )
 
-  app.post('/api/v1/speedtest/servers/reset', requireAdmin(), async (c) => {
+  app.post('/api/v1/speedtest/servers/reset', requireAdmin(), requireFreshSession(), async (c) => {
     const body = await c.req.json().catch(() => ({}))
     if (body?.confirm !== 'RESET') {
       throw new ApiError(
@@ -258,42 +273,57 @@ export function registerSpeedtestRoutes(app: Hono<AppEnv>, deps: AppDependencies
     return c.json(result)
   })
 
-  app.patch('/api/v1/speedtest/servers/reorder', requireAdmin(), async (c) => {
-    const body = parseBody(reorderSchema, await c.req.json().catch(() => ({})))
-    return c.json(services.speedtestSettings.reorder(body.ids))
-  })
+  app.patch(
+    '/api/v1/speedtest/servers/reorder',
+    requireAdmin(),
+    requireFreshSession(),
+    async (c) => {
+      const body = parseBody(reorderSchema, await c.req.json().catch(() => ({})))
+      return c.json(services.speedtestSettings.reorder(body.ids))
+    },
+  )
 
   app.get('/api/v1/speedtest/servers/:serverId', requireAuth(), (c) =>
     c.json(services.speedtestSettings.server(c.req.param('serverId'))),
   )
 
-  app.patch('/api/v1/speedtest/servers/:serverId/enabled', requireAdmin(), async (c) => {
-    const body = parseBody(enabledSchema, await c.req.json().catch(() => ({})))
-    const server = services.speedtestSettings.setEnabled(c.req.param('serverId'), body.enabled)
-    services.audit.log(
-      { type: 'user', id: actorOf(c), ip: c.get('clientIp') },
-      'speedtest.server.enabled',
-      { type: 'speedtest_server', id: server.id },
-      { enabled: server.enabled },
-    )
-    return c.json(server)
-  })
+  app.patch(
+    '/api/v1/speedtest/servers/:serverId/enabled',
+    requireAdmin(),
+    requireFreshSession(),
+    async (c) => {
+      const body = parseBody(enabledSchema, await c.req.json().catch(() => ({})))
+      const server = services.speedtestSettings.setEnabled(c.req.param('serverId'), body.enabled)
+      services.audit.log(
+        { type: 'user', id: actorOf(c), ip: c.get('clientIp') },
+        'speedtest.server.enabled',
+        { type: 'speedtest_server', id: server.id },
+        { enabled: server.enabled },
+      )
+      return c.json(server)
+    },
+  )
 
-  app.patch('/api/v1/speedtest/servers/:serverId', requireAdmin(), async (c) => {
-    const serverId = c.req.param('serverId')
-    const raw = (await c.req.json().catch(() => ({}))) as Record<string, unknown>
-    const body = parseBody(speedtestServerSchema, { ...raw, id: serverId })
-    const server = services.speedtestSettings.updateServer(serverId, body)
-    services.audit.log(
-      { type: 'user', id: actorOf(c), ip: c.get('clientIp') },
-      'speedtest.server.updated',
-      { type: 'speedtest_server', id: server.id },
-      { host: server.host, ports: server.portExpression, enabled: server.enabled },
-    )
-    return c.json(server)
-  })
+  app.patch(
+    '/api/v1/speedtest/servers/:serverId',
+    requireAdmin(),
+    requireFreshSession(),
+    async (c) => {
+      const serverId = c.req.param('serverId')
+      const raw = (await c.req.json().catch(() => ({}))) as Record<string, unknown>
+      const body = parseBody(speedtestServerSchema, { ...raw, id: serverId })
+      const server = services.speedtestSettings.updateServer(serverId, body)
+      services.audit.log(
+        { type: 'user', id: actorOf(c), ip: c.get('clientIp') },
+        'speedtest.server.updated',
+        { type: 'speedtest_server', id: server.id },
+        { host: server.host, ports: server.portExpression, enabled: server.enabled },
+      )
+      return c.json(server)
+    },
+  )
 
-  app.delete('/api/v1/speedtest/servers/:serverId', requireAdmin(), (c) => {
+  app.delete('/api/v1/speedtest/servers/:serverId', requireAdmin(), requireFreshSession(), (c) => {
     const serverId = c.req.param('serverId')
     services.speedtestSettings.deleteServer(serverId)
     services.audit.log(
@@ -305,37 +335,47 @@ export function registerSpeedtestRoutes(app: Hono<AppEnv>, deps: AppDependencies
     return c.body(null, 204)
   })
 
-  app.post('/api/v1/speedtest/servers/:serverId/duplicate', requireAdmin(), (c) => {
-    const server = services.speedtestSettings.duplicateServer(c.req.param('serverId'))
-    services.audit.log(
-      { type: 'user', id: actorOf(c), ip: c.get('clientIp') },
-      'speedtest.server.duplicated',
-      { type: 'speedtest_server', id: server.id },
-      { source: c.req.param('serverId') },
-    )
-    return c.json(server, 201)
-  })
+  app.post(
+    '/api/v1/speedtest/servers/:serverId/duplicate',
+    requireAdmin(),
+    requireFreshSession(),
+    (c) => {
+      const server = services.speedtestSettings.duplicateServer(c.req.param('serverId'))
+      services.audit.log(
+        { type: 'user', id: actorOf(c), ip: c.get('clientIp') },
+        'speedtest.server.duplicated',
+        { type: 'speedtest_server', id: server.id },
+        { source: c.req.param('serverId') },
+      )
+      return c.json(server, 201)
+    },
+  )
 
   app.get('/api/v1/speedtest/servers/:serverId/results', requireAuth(), (c) => {
     const limit = Number(c.req.query('limit') ?? 10)
     return c.json(services.speedtests.recentForServer(c.req.param('serverId'), limit))
   })
 
-  app.post('/api/v1/speedtest/servers/:serverId/probe', requireAdmin(), async (c) => {
-    const body = parseBody(probeSchema, await c.req.json().catch(() => ({})))
-    const result = services.speedtests.probeServer({
-      serverId: c.req.param('serverId'),
-      machineId: body.machineId,
-      actor: actorOf(c),
-    })
-    services.audit.log(
-      { type: 'user', id: actorOf(c), ip: c.get('clientIp') },
-      'speedtest.server.probe',
-      { type: 'speedtest_server', id: result.serverId },
-      { machineId: result.machineId, ports: result.ports },
-    )
-    return c.json(result, 202)
-  })
+  app.post(
+    '/api/v1/speedtest/servers/:serverId/probe',
+    requireAdmin(),
+    requireFreshSession(),
+    async (c) => {
+      const body = parseBody(probeSchema, await c.req.json().catch(() => ({})))
+      const result = services.speedtests.probeServer({
+        serverId: c.req.param('serverId'),
+        machineId: body.machineId,
+        actor: actorOf(c),
+      })
+      services.audit.log(
+        { type: 'user', id: actorOf(c), ip: c.get('clientIp') },
+        'speedtest.server.probe',
+        { type: 'speedtest_server', id: result.serverId },
+        { machineId: result.machineId, ports: result.ports },
+      )
+      return c.json(result, 202)
+    },
+  )
 
   app.get('/api/v1/speedtest/servers/:serverId/probes', requireAuth(), (c) => {
     const limit = Number(c.req.query('limit') ?? 5)

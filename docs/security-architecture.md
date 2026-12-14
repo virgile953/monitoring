@@ -130,9 +130,15 @@ stable reason codes such as `management_disabled`, `provisioning_disabled`,
 - Roles remain `admin` and `viewer`. Viewers read operational state. Admins
   perform configuration and management operations.
 - Sensitive operations require a **fresh session** (created less than 24 hours
-  ago, `reauth_required` otherwise). The central policy in
-  `apps/server/src/security/permissions.ts` owns user access, demonstration,
-  operating-mode, machine-operation and management-configuration decisions.
+  ago, `reauth_required` otherwise; invalid timestamps fail closed). The central
+  policy in `apps/server/src/security/permissions.ts` owns user access,
+  demonstration, operating-mode, machine-operation and management-configuration
+  decisions.
+- When `twoFactorRequiredForAdmins` is enabled in persisted authentication
+  settings, administrators without TOTP enrollment receive
+  `two_factor_required` (HTTP 403) on administrator endpoints. The check runs
+  before freshness evaluation; viewers and `/api/v1/auth/me` stay accessible so
+  the administrator can enroll.
 - HTTP route classification is canonical in `tests/route-policy.ts` and
   verified by route inventory and runtime authorization tests.
 - Domain services, workers and WebSocket handlers call the same central policy;

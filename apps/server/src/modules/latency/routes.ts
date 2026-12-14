@@ -44,12 +44,12 @@ export function registerLatencyRoutes(app: Hono<AppEnv>, deps: AppDependencies):
     return c.json(services.latency.addTarget({ ...body, actor: actorOf(c) }))
   })
 
-  app.patch('/api/v1/latency/targets/:id', requireAdmin(), async (c) => {
+  app.patch('/api/v1/latency/targets/:id', requireAdmin(), requireFreshSession(), async (c) => {
     const body = parseBody(z.object({ enabled: z.boolean() }), await c.req.json())
     return c.json(services.latency.setTargetEnabled(c.req.param('id'), body.enabled, actorOf(c)))
   })
 
-  app.delete('/api/v1/latency/targets/:id', requireAdmin(), (c) => {
+  app.delete('/api/v1/latency/targets/:id', requireAdmin(), requireFreshSession(), (c) => {
     services.latency.removeTarget(c.req.param('id'))
     return c.json({ removed: true })
   })
@@ -70,7 +70,7 @@ export function registerLatencyRoutes(app: Hono<AppEnv>, deps: AppDependencies):
     )
   })
 
-  app.post('/api/v1/latency/refresh', requireAdmin(), async (c) => {
+  app.post('/api/v1/latency/refresh', requireAdmin(), requireFreshSession(), async (c) => {
     const body = parseBody(
       z.object({ machineIds: z.array(z.string().uuid()).max(200).optional() }),
       await c.req.json().catch(() => ({})),

@@ -10,7 +10,7 @@ import type { AppEnv, SessionData } from './types.ts'
 
 export { FRESH_SESSION_MAX_AGE_MS }
 
-export function authContext(auth: Auth) {
+export function authContext(auth: Auth, twoFactorRequired: () => boolean = () => false) {
   return createMiddleware<AppEnv>(async (c, next) => {
     let session: SessionData | null = null
     try {
@@ -19,6 +19,7 @@ export function authContext(auth: Auth) {
       session = null
     }
     c.set('session', session)
+    c.set('twoFactorRequiredForAdmins', twoFactorRequired())
     await next()
   })
 }
@@ -30,6 +31,8 @@ function requireAccess(requirement: RouteRequirement) {
       role: session?.user.role,
       sessionCreatedAt: session?.session.createdAt,
       requirement,
+      twoFactorRequired: c.get('twoFactorRequiredForAdmins') ?? false,
+      twoFactorEnabled: session?.user.twoFactorEnabled ?? false,
     })
     if (!decision.allowed) {
       return c.json(decisionToErrorBody(decision), decision.status as 401 | 403)

@@ -1,6 +1,6 @@
-import { useQuery } from '@tanstack/react-query'
+import { type QueryClient, useQuery } from '@tanstack/react-query'
 import { useRouterState } from '@tanstack/react-router'
-import { queryKeys } from './api'
+import { fetchSession, queryKeys } from './api'
 
 /**
  * Shell-level session and location hooks.
@@ -11,15 +11,16 @@ import { queryKeys } from './api'
 export function useSessionQuery() {
   return useQuery({
     queryKey: queryKeys.session,
-    queryFn: async () => {
-      const response = await fetch('/api/v1/auth/me', { credentials: 'same-origin' })
-      if (!response.ok) return null
-      return (await response.json()) as {
-        user: { id: string; name: string; email: string; role: string }
-      }
-    },
-    staleTime: 30_000,
+    queryFn: fetchSession,
+    staleTime: 15_000,
+    refetchInterval: 60_000,
+    refetchOnWindowFocus: true,
   })
+}
+
+/** Removes cached application queries while preserving the current session entry. */
+export function clearUserScopedQueries(queryClient: Pick<QueryClient, 'removeQueries'>): void {
+  queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== 'session' })
 }
 
 export function useCurrentPath(): string {

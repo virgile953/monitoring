@@ -1,6 +1,6 @@
 import { resolutionForRange } from '@monitoring/shared'
 import type { Hono } from 'hono'
-import { requireAdmin } from '../../auth/middleware.ts'
+import { requireAdmin, requireFreshSession } from '../../auth/middleware.ts'
 import type { AppEnv } from '../../auth/types.ts'
 import { ApiError } from '../../http/errors.ts'
 import { actorOf, normalizedArch } from '../../http/identity.ts'
@@ -194,18 +194,23 @@ export function registerMachineRoutes(app: Hono<AppEnv>, deps: AppDependencies):
     c.json(services.enrollment.listMachineCredentials(c.req.param('id'))),
   )
 
-  app.post('/api/v1/machines/:id/credentials/revoke', requireAdmin(), (c) => {
-    const id = c.req.param('id')
-    const count = services.enrollment.revokeMachineCredentials(id)
-    services.audit.log(
-      { type: 'user', id: actorOf(c), ip: c.get('clientIp') },
-      'machine.credentials.revoked',
-      { type: 'machine', id },
-      { revoked: count },
-    )
-    services.bus.emit('machine.changed', { machineId: id })
-    return c.json({ revoked: count })
-  })
+  app.post(
+    '/api/v1/machines/:id/credentials/revoke',
+    requireAdmin(),
+    requireFreshSession(),
+    (c) => {
+      const id = c.req.param('id')
+      const count = services.enrollment.revokeMachineCredentials(id)
+      services.audit.log(
+        { type: 'user', id: actorOf(c), ip: c.get('clientIp') },
+        'machine.credentials.revoked',
+        { type: 'machine', id },
+        { revoked: count },
+      )
+      services.bus.emit('machine.changed', { machineId: id })
+      return c.json({ revoked: count })
+    },
+  )
 
   app.get('/api/v1/machines/:id/interfaces', (c) => {
     const detail = services.machines.detail(c.req.param('id'))

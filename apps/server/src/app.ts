@@ -33,6 +33,7 @@ import { registerSettingsRoutes } from './modules/settings/routes.ts'
 import { registerSpeedtestRoutes } from './modules/speedtests/routes.ts'
 import { registerSystemRoutes } from './modules/system/routes.ts'
 import { RateLimiter } from './rate-limit.ts'
+import { getSettings } from './settings.ts'
 
 export { ApiError } from './http/errors.ts'
 export { installScript } from './modules/enrollment/install-script.ts'
@@ -72,7 +73,10 @@ export function createApp(input: {
   app.use('*', securityHeaders(config))
   app.use('*', privateNetworkGate(config))
   app.use('/api/v1/*', csrfProtection(config))
-  app.use('/api/v1/*', authContext(auth))
+  app.use(
+    '/api/v1/*',
+    authContext(auth, () => getSettings(services.db).authentication.twoFactorRequiredForAdmins),
+  )
 
   registerHealthRoutes(app, deps)
   registerAuthenticationRoutes(app, deps)

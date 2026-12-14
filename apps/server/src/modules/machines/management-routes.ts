@@ -106,38 +106,48 @@ export function registerMachineManagementRoutes(app: Hono<AppEnv>, deps: AppDepe
     return c.json(job)
   })
 
-  app.post('/api/v1/machines/:id/authorizations', requireAdmin(), async (c) => {
-    const body = parseBody(authorizationSchema, await c.req.json())
-    return c.json(
-      services.operations.addAuthorization({
-        machineId: c.req.param('id'),
-        kind: body.kind,
-        target: body.target,
-        actor: actorOf(c),
-      }),
-    )
-  })
+  app.post(
+    '/api/v1/machines/:id/authorizations',
+    requireAdmin(),
+    requireFreshSession(),
+    async (c) => {
+      const body = parseBody(authorizationSchema, await c.req.json())
+      return c.json(
+        services.operations.addAuthorization({
+          machineId: c.req.param('id'),
+          kind: body.kind,
+          target: body.target,
+          actor: actorOf(c),
+        }),
+      )
+    },
+  )
 
-  app.delete('/api/v1/machines/:id/authorizations/:authorizationId', requireAdmin(), (c) => {
-    services.operations.removeAuthorization(
-      c.req.param('id'),
-      c.req.param('authorizationId'),
-      actorOf(c),
-    )
-    return c.json({ removed: true })
-  })
+  app.delete(
+    '/api/v1/machines/:id/authorizations/:authorizationId',
+    requireAdmin(),
+    requireFreshSession(),
+    (c) => {
+      services.operations.removeAuthorization(
+        c.req.param('id'),
+        c.req.param('authorizationId'),
+        actorOf(c),
+      )
+      return c.json({ removed: true })
+    },
+  )
 
-  app.put('/api/v1/machines/:id/wol', requireAdmin(), async (c) => {
+  app.put('/api/v1/machines/:id/wol', requireAdmin(), requireFreshSession(), async (c) => {
     const body = parseBody(wolSchema, await c.req.json())
     return c.json(services.operations.saveWol(c.req.param('id'), body, actorOf(c)))
   })
 
-  app.delete('/api/v1/machines/:id/wol', requireAdmin(), (c) => {
+  app.delete('/api/v1/machines/:id/wol', requireAdmin(), requireFreshSession(), (c) => {
     services.operations.removeWol(c.req.param('id'), actorOf(c))
     return c.json({ removed: true })
   })
 
-  app.post('/api/v1/machines/:id/approve', requireAdmin(), (c) => {
+  app.post('/api/v1/machines/:id/approve', requireAdmin(), requireFreshSession(), (c) => {
     const id = c.req.param('id')
     services.machines.approve(id)
     services.audit.log(

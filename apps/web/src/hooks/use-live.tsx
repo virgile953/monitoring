@@ -94,6 +94,15 @@ export function useConnectionStatus(): ConnectionStatus {
   )
 }
 
+/** Clears all user-scoped live buffers and state when identity changes or logout occurs. */
+export function resetLiveState(): void {
+  buffers.clear()
+  for (const set of listeners.values()) for (const listener of set) listener()
+  speedtestByMachine.clear()
+  for (const set of speedtestListeners.values()) for (const listener of set) listener()
+  setStatus('disconnected')
+}
+
 const LiveContext = createContext<{ status: ConnectionStatus }>({ status: 'disconnected' })
 
 export function LiveProvider({ children }: { children: ReactNode }): ReactNode {

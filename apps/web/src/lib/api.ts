@@ -21,6 +21,9 @@ export interface ApiErrorBody {
   code?: string
 }
 
+export const SESSION_INVALID_EVENT = 'monitoring:session-invalid'
+export const REAUTH_REQUIRED_EVENT = 'monitoring:reauth-required'
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -44,11 +47,24 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     } catch {
       // Non-JSON error response.
     }
-    throw new ApiError(
+    const apiError = new ApiError(
       body.error?.message ?? body.message ?? `Request failed (${response.status})`,
       response.status,
       body.error?.code ?? body.code,
     )
+    if (typeof window !== 'undefined') {
+      if (
+        response.status === 401 &&
+        url.startsWith('/api/v1/') &&
+        !url.startsWith('/api/v1/auth/me')
+      ) {
+        window.dispatchEvent(new Event(SESSION_INVALID_EVENT))
+      }
+      if (apiError.code === 'reauth_required') {
+        window.dispatchEvent(new Event(REAUTH_REQUIRED_EVENT))
+      }
+    }
+    throw apiError
   }
   if (response.status === 204) return undefined as T
   return (await response.json()) as T

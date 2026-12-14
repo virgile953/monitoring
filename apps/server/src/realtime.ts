@@ -1,5 +1,5 @@
 import type { AppDatabase } from '@monitoring/database'
-import { availabilityEvents } from '@monitoring/database'
+import { session as authSession, user as authUser, availabilityEvents } from '@monitoring/database'
 import type { AgentMessage, LatencyPlanTarget, ServerToAgentMessage } from '@monitoring/protocol'
 import {
   AGENT_MESSAGE_MAX_BYTES,
@@ -160,6 +160,38 @@ export class RealtimeHub {
     for (const socket of this.dashboardSockets) this.sendSnapshot(socket)
   }
 
+  /**
+   * Drops dashboard sockets whose session expired, was revoked, or whose user
+   * role changed since the upgrade. Called periodically and after logout events.
+   */
+  revalidateDashboardSessions(now = Date.now()): void {
+    for (const socket of [...this.dashboardSockets]) {
+      const row = this.db
+        .select({
+          sessionUserId: authSession.userId,
+          expiresAt: authSession.expiresAt,
+          userRole: authUser.role,
+          banned: authUser.banned,
+          banExpires: authUser.banExpires,
+        })
+        .from(authSession)
+        .innerJoin(authUser, eq(authUser.id, authSession.userId))
+        .where(eq(authSession.id, socket.data.sessionId))
+        .get()
+      const banned = row?.banned && (!row.banExpires || row.banExpires.getTime() > now)
+      const valid =
+        row !== undefined &&
+        row.sessionUserId === socket.data.userId &&
+        row.expiresAt.getTime() > now &&
+        !banned &&
+        (row.userRole ?? 'viewer') === socket.data.role
+      if (!valid) {
+        socket.close(4001, 'session invalid')
+        this.dashboardSockets.delete(socket)
+      }
+    }
+  }
+
   private subscribe(): void {
     this.unsubscribers.push(
       this.bus.on('telemetry.received', (payload) => {
@@ -195,6 +227,18 @@ export class RealtimeHub {
       this.bus.on('machine.removed', ({ machineId }) => {
         for (const socket of this.dashboardSockets) {
           if (socket.data.subscriptions) socket.data.subscriptions.delete(machineId)
+        }
+        this.disconnectMachine(machineId, 'Machine removed')
+      }),
+      this.bus.on('agent.credential.revoked', ({ machineId }) => {
+        this.disconnectMachine(machineId, 'Credential revoked')
+      }),
+      this.bus.on('auth.session.changed', ({ userId, sessionId }) => {
+        for (const socket of [...this.dashboardSockets]) {
+          if (socket.data.userId !== userId) continue
+          if (sessionId && socket.data.sessionId !== sessionId) continue
+          socket.close(4001, 'session invalid')
+          this.dashboardSockets.delete(socket)
         }
       }),
       this.bus.on('incident.changed', ({ incidentId }) => {
@@ -611,6 +655,8 @@ export class RealtimeHub {
     raw: string | Buffer,
   ): void {
     const ws = socket as unknown as Bun.ServerWebSocket<DashboardSocketData>
+    this.revalidateDashboardSessions()
+    if (!this.dashboardSockets.has(ws)) return
     if (raw.length > DASHBOARD_MESSAGE_MAX_BYTES) {
       ws.close(4009, 'message too large')
       return

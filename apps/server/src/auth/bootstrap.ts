@@ -62,11 +62,11 @@ export async function bootstrapAdministrator(
         action: 'admin.bootstrap',
         targetType: 'user',
         targetId: userId,
-        details: { email: config.adminEmail },
+        details: null,
       })
       .run()
   })
-  logger.info('auth.admin.bootstrap', { userId, email: config.adminEmail })
+  logger.info('auth.admin.bootstrap', { userId })
 }
 
 export async function ensureUserRole(db: AppDatabase, email: string, role: 'admin' | 'viewer') {

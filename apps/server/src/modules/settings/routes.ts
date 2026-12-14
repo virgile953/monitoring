@@ -116,7 +116,7 @@ export function registerSettingsRoutes(app: Hono<AppEnv>, deps: AppDependencies)
 
   app.get('/api/v1/settings', (c) => c.json(getSettings(services.db)))
 
-  app.patch('/api/v1/settings/:section', requireAdmin(), async (c) => {
+  app.patch('/api/v1/settings/:section', requireAdmin(), requireFreshSession(), async (c) => {
     const section = c.req.param('section') as keyof AppSettingsDTO
     if (!(section in sectionSchemas))
       throw new ApiError(404, 'not_found', 'Unknown settings section')

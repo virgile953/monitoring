@@ -1,6 +1,6 @@
 import type { Hono } from 'hono'
 import { z } from 'zod'
-import { requireAdmin } from '../../auth/middleware.ts'
+import { requireAdmin, requireFreshSession } from '../../auth/middleware.ts'
 import type { AppEnv } from '../../auth/types.ts'
 import { ApiError } from '../../http/errors.ts'
 import { actorOf } from '../../http/identity.ts'
@@ -45,7 +45,7 @@ export function registerNotificationRoutes(app: Hono<AppEnv>, deps: AppDependenc
     return c.json({ removed: true })
   })
 
-  app.post('/api/v1/notifications/:id/test', requireAdmin(), async (c) => {
+  app.post('/api/v1/notifications/:id/test', requireAdmin(), requireFreshSession(), async (c) => {
     const result = await services.notifications.test(c.req.param('id'))
     return c.json(result)
   })

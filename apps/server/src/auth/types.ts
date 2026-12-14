@@ -7,6 +7,7 @@ export interface RequestVariables {
   remoteAddress: string | null
   clientIp: string
   session: SessionData | null
+  twoFactorRequiredForAdmins: boolean
 }
 
 export interface AppBindings {

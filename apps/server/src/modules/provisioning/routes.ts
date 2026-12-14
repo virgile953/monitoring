@@ -85,22 +85,32 @@ export function registerProvisioningRoutes(app: Hono<AppEnv>, deps: AppDependenc
     c.json(services.provisioning.listHostKeys()),
   )
 
-  app.post('/api/v1/provisioning/host-keys/scan', requireAdmin(), async (c) => {
-    const body = parseBody(scanSchema, await c.req.json())
-    return c.json(await services.provisioning.scanHost(body.host, body.port))
-  })
+  app.post(
+    '/api/v1/provisioning/host-keys/scan',
+    requireAdmin(),
+    requireFreshSession(),
+    async (c) => {
+      const body = parseBody(scanSchema, await c.req.json())
+      return c.json(await services.provisioning.scanHost(body.host, body.port))
+    },
+  )
 
-  app.post('/api/v1/provisioning/host-keys/approve', requireAdmin(), async (c) => {
-    const body = parseBody(approveKeySchema, await c.req.json())
-    services.provisioning.approveHostKey(body.host, body.port, body.keyType, actorOf(c))
-    services.audit.log(
-      { type: 'user', id: actorOf(c), ip: c.get('clientIp') },
-      'provisioning.host_key.approved',
-      { type: 'ssh_host_key', id: `${body.host}:${body.port}` },
-      { keyType: body.keyType },
-    )
-    return c.json({ approved: true })
-  })
+  app.post(
+    '/api/v1/provisioning/host-keys/approve',
+    requireAdmin(),
+    requireFreshSession(),
+    async (c) => {
+      const body = parseBody(approveKeySchema, await c.req.json())
+      services.provisioning.approveHostKey(body.host, body.port, body.keyType, actorOf(c))
+      services.audit.log(
+        { type: 'user', id: actorOf(c), ip: c.get('clientIp') },
+        'provisioning.host_key.approved',
+        { type: 'ssh_host_key', id: `${body.host}:${body.port}` },
+        { keyType: body.keyType },
+      )
+      return c.json({ approved: true })
+    },
+  )
 
   app.get('/api/v1/provisioning/jobs', requireAdmin(), (c) =>
     c.json(services.provisioning.listJobs(Math.min(Number(c.req.query('limit') ?? 50), 200))),
@@ -122,7 +132,7 @@ export function registerProvisioningRoutes(app: Hono<AppEnv>, deps: AppDependenc
     return c.json(job)
   })
 
-  app.post('/api/v1/provisioning/jobs/:id/cancel', requireAdmin(), (c) => {
+  app.post('/api/v1/provisioning/jobs/:id/cancel', requireAdmin(), requireFreshSession(), (c) => {
     const job = services.provisioning.cancelJob(c.req.param('id'))
     services.audit.log(
       { type: 'user', id: actorOf(c), ip: c.get('clientIp') },

@@ -325,6 +325,7 @@ export class EnrollmentService {
       .set({ revokedAt: Date.now() })
       .where(and(eq(machineCredentials.machineId, machineId), isNull(machineCredentials.revokedAt)))
       .run()
+    this.bus.emit('agent.credential.revoked', { machineId })
     this.bus.emit('machine.changed', { machineId })
     return changesOf(result)
   }

@@ -6,8 +6,13 @@ import { admin } from 'better-auth/plugins/admin'
 import { twoFactor } from 'better-auth/plugins/two-factor'
 import type { AppConfig } from '../config.ts'
 import type { Logger } from '../logger.ts'
+import { getSettings } from '../settings.ts'
 
 export function createAuth(config: AppConfig, db: AppDatabase, logger: Logger) {
+  const authentication = getSettings(db).authentication
+  const sessionExpiryDays = Math.min(Math.max(authentication.sessionExpiryDays, 1), 365)
+  const expiresIn = sessionExpiryDays * 24 * 60 * 60
+  const updateAge = Math.min(24 * 60 * 60, Math.floor(expiresIn / 2))
   return betterAuth({
     appName: 'Infrastructure Monitoring',
     database: drizzleAdapter(db, {
@@ -26,9 +31,12 @@ export function createAuth(config: AppConfig, db: AppDatabase, logger: Logger) {
       autoSignIn: true,
     },
     session: {
-      expiresIn: 60 * 60 * 24 * 7,
-      updateAge: 60 * 60 * 24,
-      cookieCache: { enabled: true, maxAge: 300 },
+      expiresIn,
+      updateAge,
+      // Read the session row on every request so sign-out, revocation, role
+      // changes and bans take effect immediately instead of after a cached
+      // cookie window.
+      cookieCache: { enabled: false },
     },
     rateLimit: {
       enabled: true,
@@ -68,7 +76,7 @@ export function createAuth(config: AppConfig, db: AppDatabase, logger: Logger) {
       user: {
         create: {
           after: async (newUser) => {
-            logger.info('auth.user.created', { userId: newUser.id, email: newUser.email })
+            logger.info('auth.user.created', { userId: newUser.id })
           },
         },
       },

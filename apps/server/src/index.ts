@@ -65,6 +65,7 @@ const appServer = Bun.serve<SocketData>({
       const data: DashboardSocketData = {
         kind: 'dashboard',
         userId: session.user.id,
+        sessionId: session.session.id,
         role: session.user.role ?? 'viewer',
         subscriptions: null,
         connectedAt: Date.now(),
@@ -199,6 +200,8 @@ const provisioningPoll = setInterval(() => {
   }
 }, 3_000)
 provisioningPoll.unref?.()
+const sessionRevalidation = setInterval(() => hub.revalidateDashboardSessions(), 5_000)
+sessionRevalidation.unref?.()
 
 logger.info('server.started', {
   environment: config.env,
@@ -217,6 +220,7 @@ async function shutdown(signal: string) {
   shuttingDown = true
   logger.info('server.shutting_down', { signal })
   clearInterval(provisioningPoll)
+  clearInterval(sessionRevalidation)
   services.availability.stop()
   services.aggregation.stop()
   services.retention.stop()

@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { ApiError, api, queryKeys } from '@/lib/api'
+import { useSessionQuery } from '@/lib/session'
 import { cn } from '@/lib/utils'
 
 export type SettingsSection = keyof AppSettingsDTO
@@ -143,9 +144,17 @@ const FIELDS: Record<SettingsSection, FieldDef[]> = {
     {
       key: 'twoFactorRequiredForAdmins',
       label: 'Require two-factor authentication for admins',
+      description:
+        'Administrators must enroll TOTP before using administrator API actions. Takes effect immediately.',
       kind: 'boolean',
     },
-    { key: 'sessionExpiryDays', label: 'Session lifetime', kind: 'number', suffix: 'days' },
+    {
+      key: 'sessionExpiryDays',
+      label: 'Session lifetime',
+      description: 'Applied to new sessions after the server restarts.',
+      kind: 'number',
+      suffix: 'days',
+    },
   ],
   speedtest: [],
 }
@@ -476,13 +485,7 @@ function ChangePasswordCard() {
 
 function TwoFactorCard() {
   const queryClient = useQueryClient()
-  const session = useQuery({
-    queryKey: queryKeys.session,
-    queryFn: async () =>
-      (await fetch('/api/v1/auth/me', { credentials: 'same-origin' })).ok
-        ? await (await fetch('/api/v1/auth/me', { credentials: 'same-origin' })).json()
-        : null,
-  })
+  const session = useSessionQuery()
   const [enableData, setEnableData] = useState<{ totpURI: string; backupCodes: string[] } | null>(
     null,
   )
@@ -506,9 +509,19 @@ function TwoFactorCard() {
     },
     onError: (error) => toast.error(error instanceof Error ? error.message : 'Invalid code'),
   })
-  const enabled = Boolean(
-    (session.data as { user?: { twoFactorEnabled?: boolean } } | null)?.user?.twoFactorEnabled,
-  )
+  const disable = useMutation({
+    mutationFn: () =>
+      api.post('/api/auth/two-factor/disable', {
+        password: prompt('Confirm your password to disable two-factor authentication') ?? '',
+      }),
+    onSuccess: () => {
+      toast.success('Two-factor authentication disabled')
+      void queryClient.invalidateQueries({ queryKey: queryKeys.session })
+    },
+    onError: (error) =>
+      toast.error(error instanceof Error ? error.message : 'Unable to disable 2FA'),
+  })
+  const enabled = Boolean(session.data?.user.twoFactorEnabled)
   return (
     <Card className="mt-4">
       <CardHeader>
@@ -519,7 +532,19 @@ function TwoFactorCard() {
       </CardHeader>
       <CardContent className="space-y-3 text-xs">
         {enabled ? (
-          <p className="text-emerald-500">Two-factor authentication is enabled for this account.</p>
+          <div className="space-y-3">
+            <p className="text-emerald-500">
+              Two-factor authentication is enabled for this account.
+            </p>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => disable.mutate()}
+              disabled={disable.isPending}
+            >
+              Disable two-factor authentication
+            </Button>
+          </div>
         ) : enableData ? (
           <>
             <p>

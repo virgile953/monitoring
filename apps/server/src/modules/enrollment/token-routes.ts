@@ -1,6 +1,6 @@
 import type { Hono } from 'hono'
 import { z } from 'zod'
-import { requireAdmin } from '../../auth/middleware.ts'
+import { requireAdmin, requireFreshSession } from '../../auth/middleware.ts'
 import type { AppEnv } from '../../auth/types.ts'
 import { actorOf } from '../../http/identity.ts'
 import type { AppDependencies } from '../../http/types.ts'
@@ -21,7 +21,7 @@ export function registerEnrollmentTokenRoutes(app: Hono<AppEnv>, deps: AppDepend
     c.json(services.enrollment.listTokens()),
   )
 
-  app.post('/api/v1/enrollment-tokens', requireAdmin(), async (c) => {
+  app.post('/api/v1/enrollment-tokens', requireAdmin(), requireFreshSession(), async (c) => {
     const body = parseBody(tokenSchema, await c.req.json())
     const token = services.enrollment.createToken({ ...body, createdBy: actorOf(c) })
     services.audit.log(
@@ -33,8 +33,13 @@ export function registerEnrollmentTokenRoutes(app: Hono<AppEnv>, deps: AppDepend
     return c.json(token)
   })
 
-  app.delete('/api/v1/enrollment-tokens/:id', requireAdmin(), (c) => {
+  app.delete('/api/v1/enrollment-tokens/:id', requireAdmin(), requireFreshSession(), (c) => {
     services.enrollment.revokeToken(c.req.param('id'))
+    services.audit.log(
+      { type: 'user', id: actorOf(c), ip: c.get('clientIp') },
+      'enrollment_token.revoked',
+      { type: 'enrollment_token', id: c.req.param('id') },
+    )
     return c.json({ revoked: true })
   })
 }

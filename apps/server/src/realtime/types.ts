@@ -17,6 +17,7 @@ export interface AgentSocketData {
 export interface DashboardSocketData {
   kind: 'dashboard'
   userId: string
+  sessionId: string
   role: string
   subscriptions: Set<string> | null
   connectedAt: number

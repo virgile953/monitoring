@@ -5,7 +5,7 @@ import { createTestContext, type TestContext } from './helpers.ts'
 
 type Role = 'admin' | 'viewer' | null
 
-function fakeAuth(role: Role, sessionAgeMs = 0): Auth {
+function fakeAuth(role: Role, sessionAgeMs = 0, twoFactorEnabled = true): Auth {
   return {
     api: {
       getSession: async () =>
@@ -16,6 +16,7 @@ function fakeAuth(role: Role, sessionAgeMs = 0): Auth {
                 name: role,
                 email: `${role}@example.com`,
                 role,
+                twoFactorEnabled,
               },
               session: {
                 id: `session-${role}`,
@@ -181,5 +182,62 @@ describe('HTTP route authorization matrix', () => {
     const result = await call({ role: 'admin' }, 'PATCH', '/api/v1/settings/nope', {})
     expect(result.status).toBe(404)
     expect(result.body.error?.code).toBe('not_found')
+  })
+})
+
+describe('two-factor requirement for administrators', () => {
+  let context: TestContext
+  beforeEach(() => {
+    context = createTestContext()
+  })
+  afterEach(() => {
+    context.close()
+  })
+
+  function app(actor: { role: Role; twoFactorEnabled?: boolean }) {
+    return createApp({
+      config: { ...context.services.config, dashboardPublic: true },
+      services: context.services,
+      auth: fakeAuth(actor.role, 0, actor.twoFactorEnabled ?? false),
+      logger: context.services.logger,
+    })
+  }
+
+  async function setRequirement(enabled: boolean) {
+    const response = await app({ role: 'admin', twoFactorEnabled: true }).request(
+      '/api/v1/settings/authentication',
+      {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          twoFactorRequiredForAdmins: enabled,
+          sessionExpiryDays: 7,
+        }),
+      },
+    )
+    expect(response.status).toBe(200)
+  }
+
+  test('blocks admin actions until an admin enrolls two-factor authentication', async () => {
+    await setRequirement(true)
+    const blocked = await app({ role: 'admin', twoFactorEnabled: false }).request('/api/v1/audit')
+    expect(blocked.status).toBe(403)
+    const body = (await blocked.json()) as { error?: { code?: string; message?: string } }
+    expect(body.error?.code).toBe('two_factor_required')
+    expect(body.error?.message).toContain('Two-factor authentication')
+
+    const enrolled = await app({ role: 'admin', twoFactorEnabled: true }).request('/api/v1/audit')
+    expect(enrolled.status).toBe(200)
+
+    const viewer = await app({ role: 'viewer' }).request('/api/v1/machines')
+    expect(viewer.status).toBe(200)
+
+    const me = await app({ role: 'admin', twoFactorEnabled: false }).request('/api/v1/auth/me')
+    expect(me.status).toBe(200)
+  })
+
+  test('does not require two-factor authentication by default', async () => {
+    const response = await app({ role: 'admin', twoFactorEnabled: false }).request('/api/v1/audit')
+    expect(response.status).toBe(200)
   })
 })

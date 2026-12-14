@@ -26,6 +26,7 @@ export type PermissionReasonCode =
   | 'unauthorized'
   | 'forbidden'
   | 'reauth_required'
+  | 'two_factor_required'
   | 'demo_mode'
   | 'management_disabled'
   | 'provisioning_disabled'
@@ -97,6 +98,8 @@ export interface UserAccessInput {
   role?: UserRole | string | null
   sessionCreatedAt?: number | string | Date | null
   requirement: RouteRequirement
+  twoFactorRequired?: boolean
+  twoFactorEnabled?: boolean
   now?: number
 }
 
@@ -107,6 +110,14 @@ export function evaluateUserAccess(input: UserAccessInput): PermissionDecision {
   if (input.requirement === 'authenticated') return permissionAllowed()
   if (input.role !== 'admin') {
     return permissionDenied('forbidden', 'Administrator role required', 'authorization', 403)
+  }
+  if (input.twoFactorRequired && !input.twoFactorEnabled) {
+    return permissionDenied(
+      'two_factor_required',
+      'Two-factor authentication is required for administrator accounts',
+      'authentication',
+      403,
+    )
   }
   if (input.requirement === 'admin') return permissionAllowed()
 

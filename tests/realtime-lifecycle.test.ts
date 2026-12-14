@@ -8,7 +8,13 @@ import { consumeRateLimit, parseJsonFrame } from '../apps/server/src/realtime/ra
 import { safeSend } from '../apps/server/src/realtime/send.ts'
 import type { SocketData } from '../apps/server/src/realtime/types.ts'
 import { RealtimeHub } from '../apps/server/src/realtime.ts'
-import { agentSessions, machines, networkInterfaces } from '../packages/database/src/index.ts'
+import {
+  agentSessions,
+  session as authSession,
+  user as authUser,
+  machines,
+  networkInterfaces,
+} from '../packages/database/src/index.ts'
 import { createTestContext, enrollMachine, snapshot, type TestContext } from './helpers.ts'
 
 type FakeSocket = {
@@ -40,11 +46,12 @@ function fakeAgent(machineId: string): FakeSocket {
   })
 }
 
-function fakeDashboard(): FakeSocket {
+function fakeDashboard(sessionId = 'session-1', role = 'admin', userId = 'user-1'): FakeSocket {
   return fakeSocket({
     kind: 'dashboard',
-    userId: 'user-1',
-    role: 'admin',
+    userId,
+    sessionId,
+    role,
     subscriptions: null,
     connectedAt: 0,
     windowStart: 0,
@@ -104,6 +111,50 @@ function createHub(context: TestContext) {
   )
 }
 
+function seedDashboardSession(
+  context: TestContext,
+  options: {
+    userId?: string
+    sessionId?: string
+    role?: string
+    expiresAt?: Date
+    banned?: boolean
+  } = {},
+): { userId: string; sessionId: string } {
+  const userId = options.userId ?? 'user-1'
+  const sessionId = options.sessionId ?? 'session-1'
+  const now = new Date()
+  const existing = context.runtime.db.select().from(authUser).where(eq(authUser.id, userId)).get()
+  if (!existing) {
+    context.runtime.db
+      .insert(authUser)
+      .values({
+        id: userId,
+        name: userId,
+        email: `${userId}@example.test`,
+        emailVerified: true,
+        createdAt: now,
+        updatedAt: now,
+        role: options.role ?? 'admin',
+        twoFactorEnabled: false,
+        banned: options.banned ?? false,
+      })
+      .run()
+  }
+  context.runtime.db
+    .insert(authSession)
+    .values({
+      id: sessionId,
+      expiresAt: options.expiresAt ?? new Date(now.getTime() + 3_600_000),
+      token: `token-${sessionId}`,
+      userId,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .run()
+  return { userId, sessionId }
+}
+
 function asWs(socket: FakeSocket): Bun.ServerWebSocket<SocketData> {
   return socket as unknown as Bun.ServerWebSocket<SocketData>
 }
@@ -140,6 +191,7 @@ describe('safe websocket send', () => {
     const socket = fakeSocket({
       kind: 'dashboard',
       userId: 'u',
+      sessionId: 's',
       role: 'admin',
       subscriptions: null,
       connectedAt: 0,
@@ -362,6 +414,7 @@ describe('realtime connection lifecycle', () => {
     const context = createTestContext()
     const hub = createHub(context)
     try {
+      seedDashboardSession(context)
       const machine = enrollMachine(context)
       const handlers = hub.handlers()
       const subscribed = fakeDashboard()
@@ -459,6 +512,87 @@ describe('realtime connection lifecycle', () => {
       expect(hub.sendToAgent(machine.machineId, { type: 'ack' })).toBe(false)
       hub.disconnectMachine(machine.machineId)
       expect(socket.closes.filter((entry) => entry.code === 4003)).toHaveLength(1)
+    } finally {
+      hub.stop()
+      context.close()
+    }
+  })
+})
+
+describe('realtime session and credential revocation', () => {
+  test('closes dashboard sockets after logout, role change, expiry, or ban', () => {
+    const context = createTestContext()
+    const hub = createHub(context)
+    try {
+      const seeded = seedDashboardSession(context)
+      const handlers = hub.handlers()
+      const socket = fakeDashboard(seeded.sessionId, 'admin', seeded.userId)
+      handlers.open(asWs(socket))
+
+      handlers.message(asWs(socket), JSON.stringify({ type: 'ping' }))
+      expect(sentTypes(socket)).toContain('pong')
+
+      context.runtime.db
+        .update(authUser)
+        .set({ role: 'viewer' })
+        .where(eq(authUser.id, seeded.userId))
+        .run()
+      handlers.message(asWs(socket), JSON.stringify({ type: 'ping' }))
+      expect(socket.closes).toContainEqual({ code: 4001, reason: 'session invalid' })
+
+      context.runtime.db
+        .update(authUser)
+        .set({ role: 'admin' })
+        .where(eq(authUser.id, seeded.userId))
+        .run()
+      const expiring = fakeDashboard(seeded.sessionId, 'admin', seeded.userId)
+      handlers.open(asWs(expiring))
+      hub.revalidateDashboardSessions(Date.now() + 10_000_000)
+      expect(expiring.closes).toContainEqual({ code: 4001, reason: 'session invalid' })
+
+      const second = seedDashboardSession(context, { sessionId: 'session-2' })
+      const logoutSocket = fakeDashboard(second.sessionId, 'admin', second.userId)
+      handlers.open(asWs(logoutSocket))
+      context.services.bus.emit('auth.session.changed', {
+        userId: second.userId,
+        sessionId: second.sessionId,
+      })
+      expect(logoutSocket.closes).toContainEqual({ code: 4001, reason: 'session invalid' })
+
+      const third = seedDashboardSession(context, { userId: 'user-3', sessionId: 'session-3' })
+      const banned = fakeDashboard(third.sessionId, 'admin', third.userId)
+      handlers.open(asWs(banned))
+      context.runtime.db
+        .update(authUser)
+        .set({ banned: true, banReason: 'test' })
+        .where(eq(authUser.id, third.userId))
+        .run()
+      hub.revalidateDashboardSessions()
+      expect(banned.closes).toContainEqual({ code: 4001, reason: 'session invalid' })
+    } finally {
+      hub.stop()
+      context.close()
+    }
+  })
+
+  test('disconnects agents on credential revocation and machine removal', () => {
+    const context = createTestContext()
+    const hub = createHub(context)
+    try {
+      const machine = enrollMachine(context)
+      const handlers = hub.handlers()
+      const credentialRevoked = fakeAgent(machine.machineId)
+      handlers.open(asWs(credentialRevoked))
+      context.services.bus.emit('agent.credential.revoked', {
+        machineId: machine.machineId,
+      })
+      expect(credentialRevoked.closes).toContainEqual({ code: 4003, reason: 'revoked' })
+      expect(sentTypes(credentialRevoked)).toContain('revoked')
+
+      const machineRemoved = fakeAgent(machine.machineId)
+      handlers.open(asWs(machineRemoved))
+      context.services.bus.emit('machine.removed', { machineId: machine.machineId })
+      expect(machineRemoved.closes).toContainEqual({ code: 4003, reason: 'revoked' })
     } finally {
       hub.stop()
       context.close()

@@ -5,12 +5,28 @@ server host is serious. The following boundaries are intentional.
 
 ## Dashboard authentication
 
-- Better Auth with secure, HTTP-only session cookies, origin/CSRF checks and rate limiting.
-- Public registration disabled. The first administrator is bootstrapped from environment variables.
-- TOTP two-factor authentication is supported. The UI exposes enrollment; recovery codes are shown
-  once and must be stored offline.
+- Better Auth with secure, HTTP-only, `SameSite=Lax` session cookies (the `Secure` flag is always
+  set in production), origin/CSRF checks and rate limiting. `APP_URL` must be the public origin;
+  configure `TRUSTED_ORIGINS` and `TRUSTED_PROXIES` when behind a reverse proxy.
+- Public registration disabled. The first administrator is bootstrapped from environment variables
+  only while the user table is empty. Startup never reapplies bootstrap credentials or overwrites an
+  existing administrator, and passwords are never logged or audited.
+- Sessions default to 7 days with renewal after 24 hours. Administrators can configure 1–365 days
+  in **Settings → Authentication**; the new lifetime applies to newly issued sessions after a server
+  restart. Session cookies are validated against SQLite on every request with the Better Auth cookie
+  cache disabled, so sign-out, session deletion, role changes and bans take effect immediately.
+- Dashboard WebSocket connections carry the session id. The server revalidates the session, user
+  role and ban state on every dashboard message and every five seconds, and disconnects matching
+  sockets on logout. The dashboard clears user-scoped query caches and live buffers on logout,
+  identity change and session invalidation.
+- TOTP two-factor authentication is supported. The UI supports enrollment, verification with an
+  authenticator code or one-time backup code, and removal with password confirmation. Recovery codes
+  are shown once and must be stored offline. Administrators can require 2FA for all administrator
+  API access in **Settings → Authentication** (takes effect immediately; non-compliant admins
+  receive `403 two_factor_required` until they enroll).
 - Administrator and read-only viewer roles. Sensitive operations also require a session younger than
-  24 hours.
+  24 hours (`reauth_required`); the dashboard displays a reauthentication banner prompting sign-out
+  and sign-in. See `docs/permissions.md` for the route and action matrix.
 - A private-network gate rejects dashboard/API requests from non-private addresses when
   `DASHBOARD_PUBLIC=false`. Health, token-gated agent enrollment and downloads are exempt.
 
@@ -26,7 +42,8 @@ logs. Use a unique passphrase rather than reusing a password from another servic
 
 - Each machine gets a unique high-entropy `mch_` credential; only its SHA-256+pepper hash is stored.
 - Credentials are scoped to one machine and cannot access `/api/v1` dashboard endpoints.
-- Revocation takes effect on the next connection or message.
+- Revocation takes effect immediately: active agent connections are closed with code `4003`, and
+  new connections or messages using the revoked credential are rejected.
 - Enrollment tokens are `enr_` values, single-use, short-lived (60 s–24 h), stored hashed, optional
   auto-approval, and can be bound to one machine for recovery.
 - Unknown agents do not become trusted machines. Manual tokens without auto-approval create a
@@ -72,6 +89,22 @@ capabilities to the agent.
   telemetry arrives.
 - The browser-facing app has no SSH keys and never executes the worker. In Docker the provisioner is
   a separate profile mounting only its key directory and database.
+- SSH machine operations and wake-on-LAN require `OPERATING_MODE=managed`; the provisioning worker
+  itself is a separate process. Install, agent update and rollback jobs additionally require
+  `OPERATING_MODE=provisioning`. New installations default to `monitoring`, where management and
+  provisioning are disabled. Workers re-check mode, machine management state, host-key approval,
+  target allowlists and job cancellation before executing queued work.
+
+## Operating modes and centralized policy
+
+`OPERATING_MODE` selects `monitoring` (default), `managed` or `provisioning`. The legacy
+`PROVISIONING_ENABLED=true` value maps to `provisioning` when `OPERATING_MODE` is unset.
+Authorization decisions for dashboard access, demonstration restrictions, management configuration,
+machine operations and provisioning are centralized in `apps/server/src/security/permissions.ts`,
+which returns typed decisions with stable reason codes such as `management_disabled`,
+`provisioning_disabled`, `agent_offline`, `host_key_not_approved` and `demo_mode`. Authorization is
+evaluated separately from machine availability. Denied requests fail before changing persistent
+state. See `docs/security-architecture.md` and `docs/permissions.md`.
 
 ## Application hardening
 

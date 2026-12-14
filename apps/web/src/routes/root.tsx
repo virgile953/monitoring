@@ -1,12 +1,14 @@
 import type { QueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import { createRootRouteWithContext, Link, Outlet, useNavigate } from '@tanstack/react-router'
 import { AlertTriangleIcon, HomeIcon, Loader2Icon } from 'lucide-react'
-import { useEffect } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AppShell } from '@/components/layout/app-shell'
 import { Button } from '@/components/ui/button'
 import { TooltipProvider } from '@/components/ui/tooltip'
-import { LiveProvider } from '@/hooks/use-live'
-import { useCurrentPath, useSessionQuery } from '@/lib/session'
+import { LiveProvider, resetLiveState } from '@/hooks/use-live'
+import { api, REAUTH_REQUIRED_EVENT, SESSION_INVALID_EVENT } from '@/lib/api'
+import { clearUserScopedQueries, useCurrentPath, useSessionQuery } from '@/lib/session'
 
 export interface RouterContext {
   queryClient: QueryClient
@@ -55,14 +57,54 @@ export const rootRoute = createRootRouteWithContext<RouterContext>()({
 function RootComponent() {
   const path = useCurrentPath()
   const session = useSessionQuery()
+  const queryClient = useQueryClient()
   const navigate = useNavigate()
   const isLogin = path === '/login'
+  const userId = session.data?.user.id ?? null
+  const previousUserId = useRef<string | null>(null)
+  const [reauthRequired, setReauthRequired] = useState(false)
 
   useEffect(() => {
     if (!isLogin && !session.isLoading && !session.data) {
       void navigate({ to: '/login' })
     }
   }, [isLogin, navigate, session.data, session.isLoading])
+
+  // Drop all data scoped to a previous authenticated user on logout or identity change.
+  useEffect(() => {
+    if (previousUserId.current === userId) return
+    clearUserScopedQueries(queryClient)
+    resetLiveState()
+    previousUserId.current = userId
+    setReauthRequired(false)
+  }, [queryClient, userId])
+
+  useEffect(() => {
+    const onInvalid = () => {
+      queryClient.clear()
+      resetLiveState()
+      if (path !== '/login') void navigate({ to: '/login' })
+    }
+    const onReauth = () => setReauthRequired(true)
+    window.addEventListener(SESSION_INVALID_EVENT, onInvalid)
+    window.addEventListener(REAUTH_REQUIRED_EVENT, onReauth)
+    return () => {
+      window.removeEventListener(SESSION_INVALID_EVENT, onInvalid)
+      window.removeEventListener(REAUTH_REQUIRED_EVENT, onReauth)
+    }
+  }, [navigate, path, queryClient])
+
+  const signOutForReauth = async () => {
+    try {
+      await api.post('/api/v1/auth/logout')
+    } catch {
+      // The server may already have invalidated the session.
+    }
+    queryClient.clear()
+    resetLiveState()
+    setReauthRequired(false)
+    await navigate({ to: '/login' })
+  }
 
   if (isLogin) return <Outlet />
   if (session.isLoading) {
@@ -75,6 +117,19 @@ function RootComponent() {
   if (!session.data) return null
   return (
     <TooltipProvider delayDuration={200}>
+      {reauthRequired ? (
+        <div
+          role="alert"
+          className="fixed inset-x-0 top-0 z-50 flex flex-wrap items-center justify-center gap-2 border-b border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 backdrop-blur dark:text-amber-200"
+        >
+          <span>
+            Reauthentication required: sign out and sign in again before making sensitive changes.
+          </span>
+          <Button size="sm" variant="outline" onClick={() => void signOutForReauth()}>
+            Sign out
+          </Button>
+        </div>
+      ) : null}
       <LiveProvider>
         <AppShell />
       </LiveProvider>
