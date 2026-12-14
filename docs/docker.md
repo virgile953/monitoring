@@ -205,4 +205,4 @@ Cross-compilation is not a runtime test: architecture-specific runtime verificat
 container runtime on the local architecture). See [upgrading.md](upgrading.md) and
 [rollback.md](rollback.md) for upgrade and rollback behavior.
 
-See [Rackonte server updates](server-updates.md) for the optional native coordinator, approval policy, backup ownership and recovery limits.
+See [Rackonte server updates](server-updates.md) for the native coordinator (default for Rackonte native layouts), approval policy, backup ownership and recovery limits.

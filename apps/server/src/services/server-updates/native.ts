@@ -21,7 +21,7 @@ const approval = z
     target: z.string().regex(/^\d+\.\d+\.\d+$/),
     digest: z.string().regex(/^[a-f0-9]{64}$/),
     migration: z.string().min(1),
-    workers: z.literal(false),
+    workers: z.boolean(),
     recovery: z.literal('unchanged-schema'),
     protocol: z.literal(1),
     manualActions: z.literal(false),

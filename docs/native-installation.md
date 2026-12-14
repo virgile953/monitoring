@@ -204,4 +204,4 @@ procedure and rollback backup requirement are documented in [upgrading.md](upgra
 [rollback.md](rollback.md). Official published archives are reserved for Phase 8C; build locally or
 import signed private releases until configured.
 
-See [Rackonte server updates](server-updates.md) for the optional native coordinator, approval policy, backup ownership and recovery limits.
+See [Rackonte server updates](server-updates.md) for the native coordinator (default for Rackonte native layouts), approval policy, backup ownership and recovery limits.

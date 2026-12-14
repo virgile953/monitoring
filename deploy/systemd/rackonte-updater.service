@@ -1,13 +1,13 @@
 [Unit]
 Description=Rackonte native release coordinator
-After=local-fs.target
+After=local-fs.target network-online.target
+Wants=network-online.target
 
 [Service]
 User=rackonte-updater
 Group=rackonte-control
-Environment=RACKONTE_UPDATER=enabled
 WorkingDirectory=/var/lib/rackonte-updater
-ExecStart=/usr/bin/bun /usr/local/lib/rackonte-updater.js
+ExecStart=/usr/bin/bun /opt/rackonte/current/lib/rackonte-updater.js
 RuntimeDirectory=rackonte-updater
 RuntimeDirectoryMode=0750
 StateDirectory=rackonte-updater

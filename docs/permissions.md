@@ -115,4 +115,4 @@ from ordinary dashboard requests is rejected. Route classification is recorded f
 channel changes, manual checks, downloads, imports, removals, pinning, verification failures and
 rollout initiation/cancellation without logging credentials or authorization headers.
 
-See [Rackonte server updates](server-updates.md) for the optional native coordinator, approval policy, backup ownership and recovery limits.
+See [Rackonte server updates](server-updates.md) for the native coordinator (default for Rackonte native layouts), approval policy, backup ownership and recovery limits.

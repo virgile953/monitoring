@@ -4,19 +4,31 @@ import { assertExternalExecutionAllowed } from '../execution.ts'
 import { SoftwareUpdateError } from '../software-updates/errors.ts'
 import type { Order } from './lifecycle.ts'
 
+const DISABLED_VALUES = new Set(['disabled', 'manual', 'false', 'off'])
+
 export async function coordinator(config: AppConfig, order?: Order) {
+  const databasePath =
+    process.env.RACKONTE_DATABASE_PATH?.trim() || '/var/lib/rackonte/monitoring.sqlite'
+  const socket = process.env.RACKONTE_UPDATER_SOCKET?.trim() || '/run/rackonte-updater/control.sock'
+  const explicitMode = process.env.RACKONTE_UPDATER?.trim().toLowerCase()
+  // The native Rackonte layout includes the coordinator by default. Operators
+  // can explicitly return to manual guidance with RACKONTE_UPDATER=disabled.
   const enabled =
     getServerBuildInfo().installationMethod === 'native-linux' &&
-    process.env.RACKONTE_UPDATER === 'enabled' &&
-    config.databasePath === '/var/lib/rackonte/monitoring.sqlite' &&
-    !config.demoMode
+    config.databasePath === databasePath &&
+    !config.demoMode &&
+    !(explicitMode && DISABLED_VALUES.has(explicitMode))
   if (!enabled && !order) return { mode: config.demoMode ? 'simulation' : 'manual', history: [] }
   if (!enabled)
-    throw new SoftwareUpdateError('manual_required', 'Assisted installation is disabled', 409)
+    throw new SoftwareUpdateError(
+      'manual_required',
+      'The native update coordinator is disabled for this installation',
+      409,
+    )
   assertExternalExecutionAllowed(config, 'server-update')
   try {
     const response = await fetch('http://localhost/control', {
-      unix: '/run/rackonte-updater/control.sock',
+      unix: socket,
       method: order ? 'POST' : 'GET',
       body: order ? JSON.stringify(order) : undefined,
       signal: AbortSignal.timeout(6000),

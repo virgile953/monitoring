@@ -7,6 +7,7 @@ Wants=network-online.target
 Type=simple
 User=rackonte
 Group=rackonte
+SupplementaryGroups=rackonte-control
 WorkingDirectory=/opt/rackonte/current
 EnvironmentFile=/etc/rackonte/rackonte.env
 Environment=INSTALLATION_METHOD=native-linux RACKONTE_LAYOUT=native STATIC_DIR=/opt/rackonte/current/apps/web/dist

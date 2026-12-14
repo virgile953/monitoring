@@ -250,4 +250,8 @@ Environment source/offline settings take precedence over dashboard-managed updat
 are reported as overrides; trusted signing keys are never editable in the dashboard. Changing update
 preferences never starts a deployment. See [update-sources.md](update-sources.md) for source behavior and [versioning.md](versioning.md) for build metadata.
 
-See [Rackonte server updates](server-updates.md) for the optional native coordinator, approval policy, backup ownership and recovery limits.
+See [Rackonte server updates](server-updates.md) for the native coordinator (default for Rackonte native layouts), approval policy, backup ownership and recovery limits.
+
+## Native coordinator configuration
+
+Native Rackonte layouts (`/opt/rackonte`, `/var/lib/rackonte/monitoring.sqlite`, `INSTALLATION_METHOD=native-linux`) use the coordinator by default. Set `RACKONTE_UPDATER=disabled` to force manual guidance. Optional overrides for non-default paths/services: `RACKONTE_ROOT`, `RACKONTE_DATABASE_PATH`, `RACKONTE_UPDATER_STATE_DIR`, `RACKONTE_UPDATER_SOCKET`, `RACKONTE_UPDATER_INBOX`, `RACKONTE_HEALTH_URL` (default `http://127.0.0.1:3000`), `RACKONTE_SERVICE` (default `rackonte.service`), `RACKONTE_PROVISIONER_SERVICE` (default `rackonte-provisioner.service`) and `RACKONTE_SYSTEMCTL` (default `/usr/bin/systemctl`).

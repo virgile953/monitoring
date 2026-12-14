@@ -2,8 +2,9 @@
 
 Start in **Settings → Software updates**. Discovery, automatic catalog refresh, automatic verified
 downloads and installation have separate controls. An offline or failed check can leave a stale
-verified catalog. Confirm the last successful check and operator release notes. Manual upgrades
-are the default for every installation. No public project registry or signing key is assumed.
+verified catalog. Confirm the last successful check and operator release notes. Compose, Dokploy,
+legacy/development/unknown installations use manual guidance. Native Rackonte installations include
+the coordinator by default; no public project registry or signing key is assumed.
 
 ## Manual providers
 
@@ -28,40 +29,55 @@ health. On failure preserve the failed database including WAL state and the pre-
 Review newer writes before authorizing a restore. Never start an older application against
 incompatible migrations. See [rollback](rollback.md).
 
-## Optional native coordinator
+## Native coordinator (default for Rackonte native layouts)
 
-This is a constrained staging feature. The rehearsal uses real local Bun bundles and SQLite with
-a process adapter. Host service policy, permissions and systemd activation need staging validation.
-The central server and fleet agents do not run the coordinator. Only a fresh administrator session
-may submit or cancel a request. Monitoring mode is sufficient. Demo cannot contact the socket.
+The central server and fleet agents do not run privileged host control themselves. Only a fresh
+administrator session may submit or cancel a request. Monitoring mode is sufficient. Demo cannot
+contact the socket. A native installation using `/opt/rackonte`, `/var/lib/rackonte/monitoring.sqlite`
+and `INSTALLATION_METHOD=native-linux` uses the coordinator automatically; set
+`RACKONTE_UPDATER=disabled` only to return to manual instructions.
 
-Supported installations use Linux AMD64 or ARM64, Bun 1.3 or later, GNU tar, diff, systemd,
-one application process on loopback port 3000, no separately running workers and one SQLite
-database. Use identical database migrations, protocol 1 and stable forward releases with no
-manual actions. Treat every migration, credential transition, worker upgrade and uncertain
-downgrade path as manual. No unattended selection or installation policy is supported.
+This remains a constrained staging feature: the rehearsal uses real local Bun bundles and SQLite
+with a process adapter; verify host service policy, permissions, power-loss recovery and schema
+handling in staging. Supported installations use Linux AMD64 or ARM64, Bun 1.3 or later, GNU tar,
+diff, systemd, one application process, one SQLite database, identical migrations, protocol 1 and
+stable forward releases with no manual actions. An optional `rackonte-provisioner.service` may run
+for SSH provisioning; the coordinator stops it before the application, restarts it only after the
+new version passes readiness, and rejects active provisioning jobs/rollouts during preflight. Use
+`workers: true` in approval metadata when the worker is enabled. Treat every migration, credential
+transition and uncertain downgrade path as manual. No unattended selection or installation policy
+is supported.
 
 1. Prepare /opt/rackonte/releases with a verified release unpacked under its exact version and
    /opt/rackonte/current pointing to that directory. Use deploy/systemd/rackonte.service and
    /etc/rackonte/rackonte.env. Keep the service identity unprivileged. Set DATA_DIR to
    /var/lib/rackonte and DATABASE_PATH to /var/lib/rackonte/monitoring.sqlite. Remove stale
-   MONITORING_VERSION and MONITORING_VERSION_FILE overrides. Confirm the running version.
-2. Build independently with `bun run build:updater`. Install dist/rackonte-updater.js as
-   /usr/local/lib/rackonte-updater.js owned by the operator. Install the supplied
-   rackonte-updater.service separately. Create the rackonte-updater account and rackonte-control
-   group. Give the app supplementary membership for socket access only. The updater owns the
-   release tree and private state directory /var/lib/rackonte-updater. Allow the application
-   read and traverse access to release files only. Provide the coordinator read access to the
-   database directory, database, WAL and SHM files through scoped ACLs including default ACLs.
-   Verify read access across restarts without making secrets world-readable. Treat the coordinator
-   as a trusted database reader. Grant only start and stop of rackonte.service via local service
-   policy. Do not grant general systemctl, sudo or Docker access. Use one coordinator per host.
+   MONITORING_VERSION and build metadata overrides; the running version is read from the release
+   `version.json`/`RELEASE.json` under current. Confirm the running version.
+2. Releases include the coordinator bundle at `lib/rackonte-updater.js`, the systemd units and the
+   polkit rule `deploy/polkit/50-rackonte-updater.rules`. `deploy/scripts/setup-coordinator.sh`
+   creates the service identities/groups, directories, installs the units/policy and enables them;
+   set `BUN_BIN` when Bun is not `/usr/bin/bun`. The updater service runs
+   `/opt/rackonte/current/lib/rackonte-updater.js` by default (an independent copy is optional).
+   Give the app user supplementary membership in `rackonte-control` for socket access only. The
+   updater owns the release tree via systemd `ReadWritePaths=/opt/rackonte` and private state
+   `/var/lib/rackonte-updater`. Provide read/traverse access to release files and scoped ACL read
+   access to the database, WAL and SHM including default ACLs for new WAL/SHM files. Verify read
+   access across restarts without making secrets world-readable. Treat the coordinator as a trusted
+   database reader. The supplied polkit rule grants only start and stop of `rackonte.service` and
+   `rackonte-provisioner.service` to `rackonte-updater`; do not grant general systemctl, sudo or
+   Docker access. Use one coordinator per host. Override paths/services only when required:
+   `RACKONTE_ROOT`, `RACKONTE_DATABASE_PATH`, `RACKONTE_UPDATER_STATE_DIR`,
+   `RACKONTE_UPDATER_SOCKET`, `RACKONTE_UPDATER_INBOX`, `RACKONTE_HEALTH_URL`,
+   `RACKONTE_SERVICE`, `RACKONTE_PROVISIONER_SERVICE`, `RACKONTE_SYSTEMCTL`. For a non-loopback
+   listener set `RACKONTE_HEALTH_URL` to the local listener used by the proxy.
 3. Stage the signed release-catalog.json, matching native archive and independently trusted
    public.pem in /etc/rackonte/updater. Only the operator may write here. Review the exact release,
-   runtime, free space, worker absence, protocol, schema and recovery path before writing
-   approval.json. The following illustrates its fields. Replace the digest with the exact 64
-   lowercase hexadecimal characters from the verified artifact. The approval is local operator
-   policy in addition to the Ed25519 catalog signature.
+   runtime, free space, worker state, protocol, schema and recovery path before writing
+   approval.json. Set `workers` to true when the provisioner worker is enabled. The following
+   illustrates its fields. Replace the digest with the exact 64 lowercase hexadecimal characters
+   from the verified artifact. The approval is local operator policy in addition to the Ed25519
+   catalog signature.
 
 ```json
 {
@@ -69,15 +85,16 @@ downgrade path as manual. No unattended selection or installation policy is supp
   "target": "0.1.2",
   "digest": "replace-with-verified-sha256",
   "migration": "0011_software_updates",
-  "workers": false,
+  "workers": true,
   "recovery": "unchanged-schema",
   "protocol": 1,
   "manualActions": false
 }
 ```
 
-4. Start the coordinator unit and check `systemctl status rackonte-updater.service`. Enable
-   RACKONTE_UPDATER=enabled in the server environment and restart the server. Ensure the
+4. Start the coordinator unit and check `systemctl status rackonte-updater.service`. No updater
+   opt-in environment variable is required for the native Rackonte layout; the server detects and
+   uses the socket by default. Ensure the
    dashboard's trusted source advertises the same target and digest. In **Server** review the
    approved update, release notes, interruption and recovery limits. Confirm immediately or
    choose a future local time. The coordinator stores the absolute time, actor, immutable digest
@@ -102,9 +119,10 @@ downgrade path as manual. No unattended selection or installation policy is supp
    then verify readiness. An intervention record blocks new updates. Return to manual management
    until the incident is resolved. Preserve the journal before provisioning new coordinator state.
    Failed or recovered targets may leave staged directories. Inspect them before retrying.
-7. To disable assistance, cancel any pending work, wait for terminal status, stop and disable
-   rackonte-updater.service and remove RACKONTE_UPDATER from the server environment. Restart
-   the application and verify monitoring. Upgrade the independent bundle only between operations.
+7. To disable assistance explicitly, cancel any pending work, wait for terminal status, set
+   RACKONTE_UPDATER=disabled in the server environment, stop and disable rackonte-updater.service,
+   restart the application and verify monitoring. The release bundle can be upgraded only between
+   operations when using an independent copy.
 
 ### Notifications
 

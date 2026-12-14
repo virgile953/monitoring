@@ -94,3 +94,38 @@ test('notification observations are deduplicated and demo never consults the coo
     ctx.close()
   }
 })
+
+test('native Rackonte layout defaults to the coordinator and can opt out', async () => {
+  const { coordinator } = await import('../apps/server/src/services/server-updates/client.ts')
+  const { createConfig } = await import('../apps/server/src/config.ts')
+  const dir = mkdtempSync(join(tmpdir(), 'rackonte-client-'))
+  const config = createConfig({
+    env: 'test',
+    isProduction: false,
+    databasePath: '/var/lib/rackonte/monitoring.sqlite',
+    dataDir: dir,
+    backupsDir: join(dir, 'backups'),
+    artifactsDir: join(dir, 'artifacts'),
+    artifactCacheDir: join(dir, 'cache'),
+    staticDir: dir,
+  })
+  const previousInstallation = process.env.INSTALLATION_METHOD
+  const previousUpdater = process.env.RACKONTE_UPDATER
+  const previousSocket = process.env.RACKONTE_UPDATER_SOCKET
+  try {
+    process.env.INSTALLATION_METHOD = 'native-linux'
+    process.env.RACKONTE_UPDATER_SOCKET = join(dir, 'missing.sock')
+    delete process.env.RACKONTE_UPDATER
+    expect((await coordinator(config)).mode).toBe('unreachable')
+    process.env.RACKONTE_UPDATER = 'disabled'
+    expect((await coordinator(config)).mode).toBe('manual')
+  } finally {
+    if (previousInstallation === undefined) delete process.env.INSTALLATION_METHOD
+    else process.env.INSTALLATION_METHOD = previousInstallation
+    if (previousUpdater === undefined) delete process.env.RACKONTE_UPDATER
+    else process.env.RACKONTE_UPDATER = previousUpdater
+    if (previousSocket === undefined) delete process.env.RACKONTE_UPDATER_SOCKET
+    else process.env.RACKONTE_UPDATER_SOCKET = previousSocket
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

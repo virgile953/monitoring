@@ -3,7 +3,7 @@ name: monitoring
 # Production distribution configuration. It runs prebuilt images and does not
 # require the source repository or a local build context. Set MONITORING_IMAGE
 # to a locally built or private registry image and MONITORING_VERSION to the
-# pinned release version (for example 0.1.1). No official public image is
+# pinned release version (for example 0.1.2). No official public image is
 # implied by this template.
 x-monitoring-image: &monitoring-image
   image: "${MONITORING_IMAGE:?Set MONITORING_IMAGE to a locally built or private registry image}:${MONITORING_VERSION:?Set MONITORING_VERSION to a pinned release version}"

@@ -15,7 +15,7 @@ export interface VersionManifest {
 
 const FALLBACK_VERSION: VersionManifest = {
   schemaVersion: 1,
-  server: '0.1.1',
+  server: '0.1.2',
   agent: '0.6.3',
   api: 'v1',
   agentProtocol: 1,
@@ -53,6 +53,64 @@ export function loadVersionManifest(): VersionManifest {
   }
   cached = { ...FALLBACK_VERSION }
   return cached
+}
+
+interface ReleaseMetadata {
+  schemaVersion: number
+  component: 'server'
+  version: string
+  channel?: string
+  commit?: string
+  buildTimestamp?: string
+}
+
+const releaseMetadataCache = new Map<string, ReleaseMetadata | null>()
+
+function loadReleaseMetadata(
+  env: Record<string, string | undefined> = process.env,
+): ReleaseMetadata | null {
+  const candidates = [
+    env.MONITORING_RELEASE_FILE,
+    resolve(import.meta.dir, '../../../RELEASE.json'),
+    resolve(process.cwd(), 'RELEASE.json'),
+    resolve(import.meta.dir, '../RELEASE.json'),
+  ].filter((value): value is string => Boolean(value))
+  for (const candidate of candidates) {
+    if (releaseMetadataCache.has(candidate)) {
+      const cached = releaseMetadataCache.get(candidate)
+      if (cached) return cached
+      continue
+    }
+    if (!existsSync(candidate)) {
+      releaseMetadataCache.set(candidate, null)
+      continue
+    }
+    try {
+      const parsed = JSON.parse(readFileSync(candidate, 'utf8')) as Partial<ReleaseMetadata>
+      if (
+        parsed.schemaVersion === 1 &&
+        parsed.component === 'server' &&
+        typeof parsed.version === 'string' &&
+        parsed.version.length > 0
+      ) {
+        const metadata: ReleaseMetadata = {
+          schemaVersion: 1,
+          component: 'server',
+          version: parsed.version,
+          channel: typeof parsed.channel === 'string' ? parsed.channel : undefined,
+          commit: typeof parsed.commit === 'string' ? parsed.commit : undefined,
+          buildTimestamp:
+            typeof parsed.buildTimestamp === 'string' ? parsed.buildTimestamp : undefined,
+        }
+        releaseMetadataCache.set(candidate, metadata)
+        return metadata
+      }
+      releaseMetadataCache.set(candidate, null)
+    } catch {
+      releaseMetadataCache.set(candidate, null)
+    }
+  }
+  return null
 }
 
 export type InstallationMethod =
@@ -113,11 +171,15 @@ export function getServerBuildInfo(
   env: Record<string, string | undefined> = process.env,
 ): ServerBuildInfo {
   const manifest = loadVersionManifest()
+  const release = loadReleaseMetadata(env)
   const explicitVersion = env.MONITORING_VERSION?.trim()
-  const channelInfo = normalizeChannel(env.MONITORING_BUILD_CHANNEL?.trim().toLowerCase())
-  const releaseId = env.MONITORING_RELEASE_ID?.trim() || null
+  const version = explicitVersion || release?.version || manifest.server
+  const channelValue =
+    env.MONITORING_BUILD_CHANNEL?.trim().toLowerCase() ?? release?.channel?.toLowerCase()
+  const channelInfo = normalizeChannel(channelValue)
+  const releaseId = env.MONITORING_RELEASE_ID?.trim() || (release ? `server-${version}` : null)
   const development = channelInfo.development
-  const rawTimestamp = env.MONITORING_BUILD_TIMESTAMP?.trim()
+  const rawTimestamp = env.MONITORING_BUILD_TIMESTAMP?.trim() || release?.buildTimestamp
   let buildTimestamp: string | null = null
   if (rawTimestamp) {
     const parsed = Number(rawTimestamp)
@@ -127,8 +189,8 @@ export function getServerBuildInfo(
   }
   return {
     application: 'monitoring-server',
-    version: explicitVersion || manifest.server,
-    gitCommit: env.MONITORING_BUILD_COMMIT?.trim() || null,
+    version,
+    gitCommit: env.MONITORING_BUILD_COMMIT?.trim() || release?.commit || null,
     buildTimestamp,
     channel: channelInfo.channel,
     releaseId,

@@ -57,8 +57,8 @@ const agent070Amd = artifact('monitoring-agent-0.7.0-linux-amd64', 'agent 0.7.0 
 const agent070Arm = artifact('monitoring-agent-0.7.0-linux-arm64', 'agent 0.7.0 arm64')
 const agentBetaAmd = artifact('monitoring-agent-0.8.0-beta.1-linux-amd64', 'agent beta amd64')
 const agentBetaArm = artifact('monitoring-agent-0.8.0-beta.1-linux-arm64', 'agent beta arm64')
-const server012Amd = artifact('monitoring-server-0.1.2-linux-amd64.tar.gz', 'server 0.1.2 amd64')
-const server012Arm = artifact('monitoring-server-0.1.2-linux-arm64.tar.gz', 'server 0.1.2 arm64')
+const server013Amd = artifact('monitoring-server-0.1.3-linux-amd64.tar.gz', 'server 0.1.3 amd64')
+const server013Arm = artifact('monitoring-server-0.1.3-linux-arm64.tar.gz', 'server 0.1.3 arm64')
 const localReleases = [
   {
     version: '0.6.3',
@@ -95,28 +95,28 @@ const absolute = (item: { name: string }) => `${mockRepo.url}artifacts/${item.na
 const mockReleases = [
   {
     component: 'server' as const,
-    version: '0.1.2',
+    version: '0.1.3',
     channel: 'stable' as const,
-    releaseId: 'server-0.1.2',
+    releaseId: 'server-0.1.3',
     publishedAt,
     sourceRevision: 'eeee2e0000000000000000000000000000000001',
-    notes: 'Server 0.1.2 improves release verification and update discovery.',
+    notes: 'Server 0.1.3 improves release verification and update discovery.',
     platforms: ['linux'],
     architectures: ['amd64' as const, 'arm64' as const],
     artifacts: [
       {
-        id: 'server-0.1.2-amd64',
-        ...server012Amd,
+        id: 'server-0.1.3-amd64',
+        ...server013Amd,
         platform: 'linux' as const,
         architecture: 'amd64' as const,
-        url: absolute(server012Amd),
+        url: absolute(server013Amd),
       },
       {
-        id: 'server-0.1.2-arm64',
-        ...server012Arm,
+        id: 'server-0.1.3-arm64',
+        ...server013Arm,
         platform: 'linux' as const,
         architecture: 'arm64' as const,
-        url: absolute(server012Arm),
+        url: absolute(server013Arm),
       },
     ],
     minimumServerVersion: null,

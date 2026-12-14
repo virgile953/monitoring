@@ -51,7 +51,7 @@ The agent layout preserves the existing installer/release-manifest integration
 (`manifest.json` with the historical Ed25519 signature over UTF-8 `JSON.stringify(releases)`) while
 adding the versioned signed catalog envelope. Server native archives contain compiled server,
 provisioning worker and backup-worker bundles, compiled frontend, migrations, systemd templates,
-`env.example`, launcher `bin/monitoring-server`, and `RELEASE.json`; they do not contain databases,
+`env.example`, launcher `bin/monitoring-server`, the coordinator bundle `lib/rackonte-updater.js`, coordinator systemd/polkit/script files, and `RELEASE.json`; they do not contain databases,
 `.env`, keys, credentials, backups, logs, source maps or development dependencies. Native archives
 are runtime-dependent and require Bun >= 1.3 on the host; they are not standalone executables.
 

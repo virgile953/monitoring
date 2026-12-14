@@ -93,3 +93,40 @@ describe('authoritative version manifest', () => {
     expect(release.installationMethod).toBe('docker-compose')
   })
 })
+
+describe('native release metadata', () => {
+  test('reads version and commit metadata from RELEASE.json without env overrides', async () => {
+    const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const dir = mkdtempSync(join(tmpdir(), 'rackonte-release-meta-'))
+    const file = join(dir, 'RELEASE.json')
+    try {
+      writeFileSync(
+        file,
+        JSON.stringify({
+          schemaVersion: 1,
+          component: 'server',
+          version: '9.8.7',
+          channel: 'stable',
+          commit: 'abcdef1234567890',
+          buildTimestamp: '2026-12-14T20:44:25.000Z',
+          official: false,
+        }),
+      )
+      const info = getServerBuildInfo({
+        NODE_ENV: 'production',
+        MONITORING_RELEASE_FILE: file,
+        INSTALLATION_METHOD: 'native-linux',
+      })
+      expect(info.version).toBe('9.8.7')
+      expect(info.channel).toBe('stable')
+      expect(info.development).toBe(false)
+      expect(info.gitCommit).toBe('abcdef1234567890')
+      expect(info.buildTimestamp).toBe('2026-12-14T20:44:25.000Z')
+      expect(info.installationMethod).toBe('native-linux')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})

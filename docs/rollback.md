@@ -35,4 +35,4 @@ and current signed agent manifests remain verified by the legacy signature bytes
 Supported private deployments can keep using operator-owned signing keys and local/private release
 sources without official project infrastructure.
 
-See [Rackonte server updates](server-updates.md) for the optional native coordinator, approval policy, backup ownership and recovery limits.
+See [Rackonte server updates](server-updates.md) for the native coordinator (default for Rackonte native layouts), approval policy, backup ownership and recovery limits.

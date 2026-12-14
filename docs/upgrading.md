@@ -99,4 +99,4 @@ an incompatible newer schema. Agent rollback uses retained signed artifacts and 
 rollback controls where supported; the verified cache protects active and known rollback artifacts
 from removal. See [rollback.md](rollback.md).
 
-See [Rackonte server updates](server-updates.md) for the optional native coordinator, approval policy, backup ownership and recovery limits.
+See [Rackonte server updates](server-updates.md) for the native coordinator (default for Rackonte native layouts), approval policy, backup ownership and recovery limits.

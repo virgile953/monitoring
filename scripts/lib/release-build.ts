@@ -263,6 +263,7 @@ function serverPackageJson(options: BuildOptions): Record<string, unknown> {
       start: 'bun apps/server/dist/index.js',
       provisioner: 'bun apps/server/dist/provisioner.js',
       'backup-worker': 'bun apps/server/dist/backup-worker.js',
+      updater: 'bun apps/server/dist/rackonte-updater.js',
     },
   }
 }
@@ -283,12 +284,14 @@ async function stageServer(
   })
 
   const serverDist = join(root, 'apps/server/dist')
-  for (const name of ['index.js', 'provisioner.js', 'backup-worker.js']) {
+  for (const name of ['index.js', 'provisioner.js', 'backup-worker.js', 'rackonte-updater.js']) {
     const source = join(serverDist, name)
     if (!existsSync(source)) throw new Error(`Server bundle is missing: ${source}`)
     await mkdir(join(stage, 'apps/server/dist'), { recursive: true })
     await copyFile(source, join(stage, 'apps/server/dist', name))
   }
+  await mkdir(join(stage, 'lib'), { recursive: true })
+  await copyFile(join(serverDist, 'rackonte-updater.js'), join(stage, 'lib/rackonte-updater.js'))
   await copyTreeFiltered(
     join(root, 'apps/web/dist'),
     join(stage, 'apps/web/dist'),
@@ -300,6 +303,12 @@ async function stageServer(
   )
   if (existsSync(join(root, 'deploy/systemd'))) {
     await copyTreeFiltered(join(root, 'deploy/systemd'), join(stage, 'deploy/systemd'))
+  }
+  if (existsSync(join(root, 'deploy/polkit'))) {
+    await copyTreeFiltered(join(root, 'deploy/polkit'), join(stage, 'deploy/polkit'))
+  }
+  if (existsSync(join(root, 'deploy/scripts'))) {
+    await copyTreeFiltered(join(root, 'deploy/scripts'), join(stage, 'deploy/scripts'))
   }
   const envExample = existsSync(join(root, '.env.example')) ? join(root, '.env.example') : null
   if (envExample) await copyFile(envExample, join(stage, 'env.example'))

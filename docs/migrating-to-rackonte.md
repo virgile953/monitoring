@@ -37,4 +37,4 @@ selection. Explicit paths take precedence. Existing checkout and container defau
 Disable the old service before starting the new one. Check the same identities and data before
 retiring any old paths. Recovery requires the old environment and a schema-compatible database.
 
-See [server updates](server-updates.md) for staging the optional coordinator.
+See [server updates](server-updates.md) for native coordinator setup (enabled by default in the Rackonte layout).
