@@ -27,6 +27,10 @@ type remoteCacheState struct {
 	Generation    string                     `json:"generation"`
 	Digest        string                     `json:"digest"`
 	Config        *protocol.MonitoringConfig `json:"config,omitempty"`
+	// Inactive marks a cached managed overlay that local policy no longer
+	// permits. It is retained as historical metadata for reconciliation but is
+	// never applied until the server explicitly delivers a new snapshot.
+	Inactive bool `json:"inactive,omitempty"`
 }
 
 const remoteCacheFormatVersion = 1
@@ -212,82 +216,6 @@ func containsString(values []string, target string) bool {
 	return false
 }
 
-// effectiveFromRemote resolves the actual runtime configuration from the
-// original local configuration plus the accepted remote state. Local
-// restrictions always win and are reported as limitations rather than silent
-// clamping.
-func effectiveFromRemote(local config.Config, state *remoteCacheState) (config.Config, *protocol.MonitoringConfig, []protocol.ConfigLimitation, string) {
-	effective := local.Clone()
-	if state == nil || state.Mode == "local" || state.Config == nil {
-		return effective, nil, nil, "applied"
-	}
-	remote := protocol.NormalizeMonitoringConfig(state.Config)
-	limitations := make([]protocol.ConfigLimitation, 0)
-	enabled := make([]string, 0, len(remote.EnabledCollectors))
-	allowed := map[string]bool{}
-	var allowedSet map[string]bool
-	if local.LocalRestrictions != nil && local.LocalRestrictions.AllowedCollectors != nil {
-		allowedSet = map[string]bool{}
-		for _, key := range *local.LocalRestrictions.AllowedCollectors {
-			allowedSet[key] = true
-		}
-	}
-	for _, key := range remote.EnabledCollectors {
-		if allowedSet != nil && !allowedSet[key] {
-			limitations = append(limitations, protocol.ConfigLimitation{Code: "collector_blocked_by_local_restriction", Collector: key})
-			continue
-		}
-		if key == protocol.CollectorDocker && !local.DockerEnabled {
-			limitations = append(limitations, protocol.ConfigLimitation{Code: "collector_blocked_by_local_restriction", Collector: key})
-			continue
-		}
-		if key == protocol.CollectorUpdates && !local.UpdatesEnabled {
-			limitations = append(limitations, protocol.ConfigLimitation{Code: "collector_blocked_by_local_restriction", Collector: key})
-			continue
-		}
-		allowed[key] = true
-		enabled = append(enabled, key)
-	}
-	intervals := make(map[string]int, len(remote.Intervals))
-	for key, value := range remote.Intervals {
-		if local.LocalRestrictions != nil {
-			if minimum, ok := local.LocalRestrictions.MinimumIntervalMs[key]; ok && minimum > value {
-				value = minimum
-				limitations = append(limitations, protocol.ConfigLimitation{Code: "interval_raised_to_local_minimum", Field: "intervals." + key})
-			}
-		}
-		intervals[key] = value
-	}
-	effectiveRemoteInput := protocol.MonitoringConfig{
-		Intervals:            intervals,
-		EnabledCollectors:    enabled,
-		MonitoredServices:    copyStringSlice(remote.MonitoredServices),
-		AccountingInterfaces: copyStringSlice(remote.AccountingInterfaces),
-	}
-	effectiveRemote := protocol.NormalizeMonitoringConfig(&effectiveRemoteInput)
-	if effective.Intervals == nil {
-		effective.Intervals = make(map[string]int, len(effectiveRemote.Intervals)+len(local.Intervals))
-	}
-	for key, value := range local.Intervals {
-		if _, exists := effective.Intervals[key]; !exists {
-			effective.Intervals[key] = value
-		}
-	}
-	for key, value := range effectiveRemote.Intervals {
-		effective.Intervals[key] = value
-	}
-	effective.EnabledCollectors = append([]string{}, effectiveRemote.EnabledCollectors...)
-	effective.MonitoredServices = append([]string{}, effectiveRemote.MonitoredServices...)
-	effective.AccountingInterfaces = append([]string{}, effectiveRemote.AccountingInterfaces...)
-	effective.DockerEnabled = local.DockerEnabled && containsString(effective.EnabledCollectors, protocol.CollectorDocker)
-	effective.UpdatesEnabled = local.UpdatesEnabled && containsString(effective.EnabledCollectors, protocol.CollectorUpdates)
-	status := "applied"
-	if len(limitations) > 0 {
-		status = "limited"
-	}
-	return effective, &effectiveRemote, limitations, status
-}
-
 func monitoringFieldsEqual(left, right config.Config) bool {
 	if !reflect.DeepEqual(left.Intervals, right.Intervals) {
 		return false
@@ -313,12 +241,15 @@ func (runtime *Runtime) localBaseConfig() config.Config {
 // loadRemoteConfig applies a valid cached remote overlay during startup.
 // Corrupt, unbound or invalid caches are ignored safely: the agent starts from
 // its local configuration and will re-ack a fresh server snapshot when one is
-// delivered.
+// delivered. Local disablement always wins and keeps an otherwise valid cache
+// as inactive metadata; removing the disable later still requires an explicit
+// server snapshot instead of silently reactivating stale cached values.
 func (runtime *Runtime) loadRemoteConfigAtStartup() {
 	runtime.remoteMu.Lock()
 	defer runtime.remoteMu.Unlock()
 	local := runtime.cfg.Load().Clone()
 	runtime.localConfig = local
+	policy := newLocalMonitoringPolicy(local)
 	state, err := loadRemoteCache(local)
 	if err != nil {
 		runtime.log.Warn("ignoring remote monitoring configuration cache", map[string]any{"error": err.Error()})
@@ -327,14 +258,38 @@ func (runtime *Runtime) loadRemoteConfigAtStartup() {
 	if state == nil {
 		return
 	}
-	effective, _, limitations, status := effectiveFromRemote(local, state)
+	if !policy.centralizedPermitted() {
+		if state.Mode == "managed" && state.Config != nil && !state.Inactive {
+			state.Inactive = true
+			if err := saveRemoteCache(local, state); err != nil {
+				runtime.log.Warn("persisting inactive remote configuration cache failed", map[string]any{"error": err.Error()})
+			}
+		}
+		runtime.remoteState = state
+		effective := local.Clone()
+		runtime.cfg.Store(&effective)
+		runtime.log.Info("centralized monitoring configuration disabled locally; keeping local configuration", map[string]any{
+			"mode": state.Mode, "revision": state.Revision, "generation": state.Generation, "cacheInactive": state.Inactive,
+		})
+		return
+	}
+	if state.Inactive {
+		runtime.remoteState = state
+		effective := local.Clone()
+		runtime.cfg.Store(&effective)
+		runtime.log.Info("remote monitoring configuration cache is inactive; waiting for explicit server snapshot", map[string]any{
+			"revision": state.Revision, "generation": state.Generation,
+		})
+		return
+	}
+	resolution := policy.resolve(state)
 	runtime.remoteState = state
-	runtime.cfg.Store(&effective)
+	runtime.cfg.Store(&resolution.effective)
 	runtime.log.Info("loaded remote monitoring configuration cache", map[string]any{
-		"mode": state.Mode, "revision": state.Revision, "generation": state.Generation, "status": status,
+		"mode": state.Mode, "revision": state.Revision, "generation": state.Generation, "status": resolution.status,
 	})
-	if len(limitations) > 0 {
-		runtime.log.Warn("remote monitoring configuration limited by local restrictions", map[string]any{"limitations": limitations})
+	if len(resolution.limitations) > 0 {
+		runtime.log.Warn("remote monitoring configuration limited by local restrictions", map[string]any{"limitations": resolution.limitations})
 	}
 }
 
@@ -397,7 +352,9 @@ func (runtime *Runtime) rejectSnapshot(snapshot protocol.MonitoringConfigSnapsho
 
 // applyMonitoringSnapshot validates, persists before applying, swaps runtime
 // configuration atomically (restarting loops only when monitoring behavior
-// changed) and sends a truthful config_applied acknowledgement.
+// changed) and sends a truthful config_applied acknowledgement. Every path
+// consults localMonitoringPolicy before a managed overlay can affect runtime
+// state, including duplicate deliveries.
 func (runtime *Runtime) applyMonitoringSnapshot(snapshot protocol.MonitoringConfigSnapshot) {
 	runtime.remoteMu.Lock()
 	defer runtime.remoteMu.Unlock()
@@ -414,6 +371,15 @@ func (runtime *Runtime) applyMonitoringSnapshot(snapshot protocol.MonitoringConf
 	if local.MachineID == "" {
 		local = runtime.cfg.Load().Clone()
 	}
+	policy := newLocalMonitoringPolicy(local)
+
+	if snapshot.Mode == "managed" && !policy.centralizedPermitted() {
+		runtime.log.Warn("rejected remote monitoring configuration because centralized management is disabled locally", map[string]any{
+			"revision": snapshot.Revision, "generation": snapshot.Generation,
+		})
+		runtime.sendConfigApplied(snapshot, "rejected", "blocked_local", nil, nil)
+		return
+	}
 
 	if runtime.remoteState != nil && runtime.remoteState.Generation == snapshot.Generation {
 		current := runtime.remoteState
@@ -428,18 +394,43 @@ func (runtime *Runtime) applyMonitoringSnapshot(snapshot protocol.MonitoringConf
 		if snapshot.Revision == current.Revision && snapshot.Digest == current.Digest && snapshot.Mode == current.Mode {
 			// Duplicate delivery: idempotently recompute the effective view
 			// under current local restrictions and re-ack without a restart.
-			effectiveCfg, effectiveMonitoring, limitations, status := effectiveFromRemote(local, current)
-			if !monitoringFieldsEqual(*runtime.cfg.Load(), effectiveCfg) {
-				runtime.cfg.Store(&effectiveCfg)
+			// An inactive cache is only reactivated by an explicit server
+			// snapshot, persisted before it can affect runtime state.
+			nextState := current
+			if current.Inactive {
+				candidate := *current
+				candidate.Inactive = false
+				if err := saveRemoteCache(local, &candidate); err != nil {
+					runtime.log.Error("persisting remote monitoring configuration failed", map[string]any{"error": err.Error()})
+					runtime.sendConfigApplied(snapshot, "rejected", "persistence_failure", nil, nil)
+					return
+				}
+				nextState = &candidate
+			}
+			var resolution monitoringResolution
+			if snapshot.Mode == "local" {
+				resolution = policy.resolveLocal()
+			} else {
+				resolution = policy.resolve(nextState)
+			}
+			if resolution.status == "rejected" {
+				runtime.sendConfigApplied(snapshot, "rejected", resolution.reasonCode, nil, nil)
+				return
+			}
+			changed := !monitoringFieldsEqual(*runtime.cfg.Load(), resolution.effective)
+			runtime.remoteState = nextState
+			if changed {
+				runtime.cfg.Store(&resolution.effective)
 				runtime.syncDisabledCollectors()
 				runtime.queueCollectorStatus()
 				runtime.startLoops()
 			}
-			reasonCode := "applied"
-			if status == "limited" {
-				reasonCode = "local_restriction"
+			if current.Inactive {
+				runtime.log.Info("explicit server snapshot reactivated remote monitoring configuration", map[string]any{
+					"revision": snapshot.Revision, "generation": snapshot.Generation,
+				})
 			}
-			runtime.sendConfigApplied(snapshot, status, reasonCode, limitations, effectiveMonitoring)
+			runtime.sendConfigApplied(snapshot, resolution.status, resolution.reasonCode, resolution.limitations, resolution.effectiveRemote)
 			return
 		}
 	}
@@ -451,46 +442,37 @@ func (runtime *Runtime) applyMonitoringSnapshot(snapshot protocol.MonitoringConf
 			runtime.sendConfigApplied(snapshot, "rejected", "persistence_failure", nil, nil)
 			return
 		}
-		effective := local.Clone()
-		changed := !monitoringFieldsEqual(*runtime.cfg.Load(), effective)
+		resolution := policy.resolveLocal()
+		changed := !monitoringFieldsEqual(*runtime.cfg.Load(), resolution.effective)
 		runtime.remoteState = nextState
 		if changed {
-			runtime.cfg.Store(&effective)
+			runtime.cfg.Store(&resolution.effective)
 			runtime.log.Info("restored local monitoring configuration", map[string]any{"revision": snapshot.Revision})
 			runtime.syncDisabledCollectors()
 			runtime.queueCollectorStatus()
 			runtime.startLoops()
 		}
-		runtime.sendConfigApplied(snapshot, "applied", "applied", nil, nil)
+		runtime.sendConfigApplied(snapshot, resolution.status, resolution.reasonCode, nil, nil)
 		return
 	}
 
-	if local.LocalRestrictions != nil && local.LocalRestrictions.DisableRemoteManagement {
-		runtime.sendConfigApplied(snapshot, "rejected", "blocked_local", nil, nil)
-		return
-	}
 	nextState := buildCacheState(local, snapshot, normalized)
-	effective, effectiveMonitoring, limitations, status := effectiveFromRemote(local, nextState)
-	if status == "limited" {
-		for _, limitation := range limitations {
-			if limitation.Code == "collector_blocked_by_local_restriction" {
-				// Partial local restrictions are reported as limitations; the
-				// remote configuration still applies for the allowed subset.
-				_ = limitation
-			}
-		}
+	resolution := policy.resolve(nextState)
+	if resolution.status == "rejected" {
+		runtime.sendConfigApplied(snapshot, "rejected", resolution.reasonCode, nil, nil)
+		return
 	}
 	if err := saveRemoteCache(local, nextState); err != nil {
 		runtime.log.Error("persisting remote monitoring configuration failed", map[string]any{"error": err.Error()})
 		runtime.sendConfigApplied(snapshot, "rejected", "persistence_failure", nil, nil)
 		return
 	}
-	changed := !monitoringFieldsEqual(*runtime.cfg.Load(), effective)
+	changed := !monitoringFieldsEqual(*runtime.cfg.Load(), resolution.effective)
 	runtime.remoteState = nextState
 	if changed {
-		runtime.cfg.Store(&effective)
+		runtime.cfg.Store(&resolution.effective)
 		runtime.log.Info("applying remote monitoring configuration", map[string]any{
-			"revision": snapshot.Revision, "generation": snapshot.Generation, "status": status,
+			"revision": snapshot.Revision, "generation": snapshot.Generation, "status": resolution.status,
 		})
 		runtime.syncDisabledCollectors()
 		runtime.queueCollectorStatus()
@@ -500,12 +482,10 @@ func (runtime *Runtime) applyMonitoringSnapshot(snapshot protocol.MonitoringConf
 			"revision": snapshot.Revision, "generation": snapshot.Generation,
 		})
 	}
-	reasonCode := "applied"
-	if status == "limited" {
-		reasonCode = "local_restriction"
-		runtime.log.Warn("remote monitoring configuration limited by local restrictions", map[string]any{"limitations": limitations})
+	if resolution.status == "limited" {
+		runtime.log.Warn("remote monitoring configuration limited by local restrictions", map[string]any{"limitations": resolution.limitations})
 	}
-	runtime.sendConfigApplied(snapshot, status, reasonCode, limitations, effectiveMonitoring)
+	runtime.sendConfigApplied(snapshot, resolution.status, resolution.reasonCode, resolution.limitations, resolution.effectiveRemote)
 }
 
 // currentEffectiveMonitoring returns the actual monitoring settings currently

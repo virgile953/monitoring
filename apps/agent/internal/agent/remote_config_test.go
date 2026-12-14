@@ -504,3 +504,184 @@ func TestRemoteConfigNoOverlapDuringRepeatedApplies(t *testing.T) {
 		t.Fatalf("cpu loops leaked: %d", active[protocol.CollectorCPU])
 	}
 }
+
+func TestRemoteConfigDisabledBlocksCachedAndDuplicateSnapshots(t *testing.T) {
+	dataDir := t.TempDir()
+	local := remoteTestLocalConfig(t, dataDir)
+	const generation = "generation-disabled"
+	remote := managedTestSnapshot(3, generation, managedTestConfig(func(cfg *protocol.MonitoringConfig) {
+		cfg.Intervals["cpu"] = 12000
+		cfg.EnabledCollectors = []string{protocol.CollectorCPU, protocol.CollectorMemory, protocol.CollectorNetwork}
+	}))
+
+	first, firstSession := newRemoteTestRuntime(t, local)
+	first.applyMonitoringSnapshot(*remote)
+	if ack := readRemoteConfigAck(t, firstSession); ack.Status != "applied" {
+		t.Fatalf("seed managed ack = %+v", ack)
+	}
+
+	disabledLocal := local.Clone()
+	disabledLocal.LocalRestrictions = &config.LocalRestrictions{DisableRemoteManagement: true}
+	restarted := New(disabledLocal, logging.New("error"))
+	restarted.loadRemoteConfigAtStartup()
+	got := restarted.Config()
+	if !monitoringFieldsEqual(got, disabledLocal) {
+		t.Fatalf("disabled startup applied cached remote config: %+v", got)
+	}
+	if got.Intervals["cpu"] != 5000 || len(got.EnabledCollectors) != 2 ||
+		got.EnabledCollectors[0] != protocol.CollectorCPU || got.EnabledCollectors[1] != protocol.CollectorMemory ||
+		len(got.MonitoredServices) != 1 || got.MonitoredServices[0] != "ssh.service" ||
+		len(got.AccountingInterfaces) != 1 || got.AccountingInterfaces[0] != "eth0" {
+		t.Fatalf("disabled startup did not restore full local monitoring config: %+v", got)
+	}
+	if got.ServerURL != local.ServerURL || got.MachineID != local.MachineID || got.Credential != local.Credential {
+		t.Fatalf("disabled startup changed identity settings: %+v", got)
+	}
+
+	cached, err := loadRemoteCache(disabledLocal)
+	if err != nil {
+		t.Fatalf("loading inactive cache: %v", err)
+	}
+	if cached == nil || !cached.Inactive || cached.Revision != 3 || cached.Config == nil {
+		t.Fatalf("disabled startup cache state = %+v", cached)
+	}
+
+	disabledRuntime, disabledSession := newRemoteTestRuntime(t, disabledLocal)
+	// Duplicate delivery of an already accepted revision must not reactivate
+	// the overlay while centralized management is disabled.
+	disabledRuntime.applyMonitoringSnapshot(*remote)
+	if ack := readRemoteConfigAck(t, disabledSession); ack.Status != "rejected" || ack.ReasonCode != "blocked_local" {
+		t.Fatalf("disabled duplicate ack = %+v", ack)
+	}
+	if got := disabledRuntime.Config(); !monitoringFieldsEqual(got, disabledLocal) {
+		t.Fatalf("disabled duplicate applied remote config: %+v", got)
+	}
+	// A newer revision while disabled is also rejected without changing runtime.
+	newer := managedTestSnapshot(4, generation, managedTestConfig(func(cfg *protocol.MonitoringConfig) {
+		cfg.Intervals["cpu"] = 13000
+	}))
+	disabledRuntime.applyMonitoringSnapshot(*newer)
+	if ack := readRemoteConfigAck(t, disabledSession); ack.Status != "rejected" || ack.ReasonCode != "blocked_local" {
+		t.Fatalf("disabled newer ack = %+v", ack)
+	}
+	if got := disabledRuntime.Config(); !monitoringFieldsEqual(got, disabledLocal) {
+		t.Fatalf("disabled newer applied remote config: %+v", got)
+	}
+
+	// Explicit server local ownership restores local config and acks applied.
+	localSnapshot := localTestSnapshot(5, generation)
+	disabledRuntime.applyMonitoringSnapshot(*localSnapshot)
+	if ack := readRemoteConfigAck(t, disabledSession); ack.Status != "applied" || ack.ReasonCode != "applied" || ack.EffectiveConfig != nil {
+		t.Fatalf("disabled local ownership ack = %+v", ack)
+	}
+	if got := disabledRuntime.Config(); !monitoringFieldsEqual(got, disabledLocal) {
+		t.Fatalf("disabled local ownership changed runtime: %+v", got)
+	}
+}
+
+func TestRemoteConfigReenableRequiresExplicitServerSnapshot(t *testing.T) {
+	dataDir := t.TempDir()
+	local := remoteTestLocalConfig(t, dataDir)
+	const generation = "generation-reenable"
+	remote := managedTestSnapshot(3, generation, managedTestConfig(func(cfg *protocol.MonitoringConfig) {
+		cfg.Intervals["cpu"] = 14000
+	}))
+	seed, seedSession := newRemoteTestRuntime(t, local)
+	seed.applyMonitoringSnapshot(*remote)
+	if ack := readRemoteConfigAck(t, seedSession); ack.Status != "applied" {
+		t.Fatalf("seed ack = %+v", ack)
+	}
+
+	disabledLocal := local.Clone()
+	disabledLocal.LocalRestrictions = &config.LocalRestrictions{DisableRemoteManagement: true}
+	disabled := New(disabledLocal, logging.New("error"))
+	disabled.loadRemoteConfigAtStartup()
+	if got := disabled.Config(); !monitoringFieldsEqual(got, disabledLocal) {
+		t.Fatalf("disabled startup overlay applied: %+v", got)
+	}
+
+	// Removing the local disable must not silently reactivate the stale cache.
+	enabledLocal := local.Clone()
+	enabled := New(enabledLocal, logging.New("error"))
+	enabled.loadRemoteConfigAtStartup()
+	if got := enabled.Config(); !monitoringFieldsEqual(got, enabledLocal) {
+		t.Fatalf("re-enabled startup silently applied inactive cache: %+v", got)
+	}
+
+	// An explicit server snapshot is required, and then applies normally.
+	enabledRuntime, enabledSession := newRemoteTestRuntime(t, enabledLocal)
+	// Preserve the inactive cache metadata for reconciliation before connecting.
+	state, err := loadRemoteCache(enabledLocal)
+	if err != nil || state == nil || !state.Inactive {
+		t.Fatalf("inactive cache missing before reconnect: state=%+v err=%v", state, err)
+	}
+	enabledRuntime.remoteState = state
+	enabledRuntime.applyMonitoringSnapshot(*remote)
+	if ack := readRemoteConfigAck(t, enabledSession); ack.Status != "applied" || ack.Revision != 3 {
+		t.Fatalf("re-enabled explicit snapshot ack = %+v", ack)
+	}
+	got := enabledRuntime.Config()
+	if got.Intervals["cpu"] != 14000 || len(got.EnabledCollectors) != 3 {
+		t.Fatalf("re-enabled explicit snapshot not applied: %+v", got)
+	}
+	activeState, err := loadRemoteCache(enabledLocal)
+	if err != nil || activeState == nil || activeState.Inactive {
+		t.Fatalf("cache did not return active after explicit snapshot: state=%+v err=%v", activeState, err)
+	}
+}
+
+func TestRemoteConfigLocalCollectorRestrictions(t *testing.T) {
+	dataDir := t.TempDir()
+	local := remoteTestLocalConfig(t, dataDir)
+	local.DockerEnabled = false
+	local.UpdatesEnabled = false
+	local.LocalRestrictions = &config.LocalRestrictions{
+		MinimumIntervalMs: map[string]int{"cpu": 20000},
+	}
+	runtime, session := newRemoteTestRuntime(t, local)
+	remote := managedTestSnapshot(2, "generation-restrictions", managedTestConfig(func(cfg *protocol.MonitoringConfig) {
+		cfg.EnabledCollectors = []string{
+			protocol.CollectorCPU,
+			protocol.CollectorMemory,
+			protocol.CollectorDocker,
+			protocol.CollectorUpdates,
+		}
+		cfg.Intervals["cpu"] = 5000
+	}))
+	runtime.applyMonitoringSnapshot(*remote)
+	ack := readRemoteConfigAck(t, session)
+	if ack.Status != "limited" || ack.ReasonCode != "local_restriction" {
+		t.Fatalf("restricted ack = %+v", ack)
+	}
+	if ack.EffectiveConfig == nil || !sameStrings(ack.EffectiveConfig.EnabledCollectors, []string{protocol.CollectorCPU, protocol.CollectorMemory}) {
+		t.Fatalf("effective collectors = %+v", ack.EffectiveConfig)
+	}
+	if ack.EffectiveConfig.Intervals["cpu"] != 20000 {
+		t.Fatalf("local minimum interval not enforced: %+v", ack.EffectiveConfig.Intervals)
+	}
+	if len(ack.Limitations) != 3 {
+		t.Fatalf("limitations = %+v", ack.Limitations)
+	}
+	effective := runtime.Config()
+	if effective.DockerEnabled || effective.UpdatesEnabled {
+		t.Fatalf("local Docker/Updates disablement lost: docker=%v updates=%v", effective.DockerEnabled, effective.UpdatesEnabled)
+	}
+	if !sameStrings(effective.EnabledCollectors, []string{protocol.CollectorCPU, protocol.CollectorMemory}) {
+		t.Fatalf("runtime collectors = %v", effective.EnabledCollectors)
+	}
+
+	// An explicit empty local allowlist blocks every collector, including the
+	// local fallback list, and remains a limited remote application.
+	empty := []string{}
+	emptyLocal := remoteTestLocalConfig(t, t.TempDir())
+	emptyLocal.LocalRestrictions = &config.LocalRestrictions{AllowedCollectors: &empty}
+	emptyRuntime, emptySession := newRemoteTestRuntime(t, emptyLocal)
+	emptyRuntime.applyMonitoringSnapshot(*remote)
+	emptyAck := readRemoteConfigAck(t, emptySession)
+	if emptyAck.Status != "limited" || emptyAck.EffectiveConfig == nil || len(emptyAck.EffectiveConfig.EnabledCollectors) != 0 {
+		t.Fatalf("empty allowlist ack = %+v", emptyAck)
+	}
+	if got := emptyRuntime.Config().EnabledCollectors; got == nil || len(got) != 0 {
+		t.Fatalf("empty allowlist runtime collectors = %v", got)
+	}
+}
