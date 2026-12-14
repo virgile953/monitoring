@@ -179,3 +179,7 @@ job bounds.
   deployments should terminate TLS at a reverse proxy and keep the application
   listener private or loopback-bound.
 - Backups are not encrypted by the application; see [`backups.md`](./backups.md).
+
+## Release artifacts
+
+Release metadata validation, Ed25519 signature verification, checksum/size checks and signing key ownership are documented in [release-signing.md](release-signing.md).

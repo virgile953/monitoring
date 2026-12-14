@@ -1,0 +1,85 @@
+# Release signing and artifact trust
+
+Agent binaries are distributed through a signed manifest in `AGENT_ARTIFACTS_DIR`.
+The server and agent never execute a downloaded manifest or treat an unsigned artifact as
+trusted in production.
+
+## Trust categories
+
+| Category                      | How it is produced                                                                                                             | Server behaviour                                                                              |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| Official trusted release      | Manifest signed with the project's release private key, matching the public key configured as `AGENT_SIGNING_PUBLIC_KEY`.      | Accepted in production after signature, metadata and SHA-256 verification.                    |
+| Privately signed custom build | Manifest signed with an independent keypair owned by the operator; its public key is configured as `AGENT_SIGNING_PUBLIC_KEY`. | Accepted with the same checks. The server does not embed a single mandatory release identity. |
+| Local development artifact    | Unsigned manifest built without `AGENT_SIGNING_PRIVATE_KEY` outside production.                                                | Accepted only outside `NODE_ENV=production` with a warning; never accepted in production.     |
+
+An unexpected signing key, a missing or malformed signature, or an invalid manifest is
+rejected as a whole: no releases from that manifest are imported. In production a missing
+public key also rejects every manifest (`agent_release_public_key_missing`).
+
+## Verification pipeline
+
+1. **Manifest signature.** `scripts/build-agent.ts` signs the UTF-8 bytes of
+   `JSON.stringify(manifest.releases)` with Ed25519 and stores a base64 signature in
+   `manifest.json`. The server verifies it with Node's `crypto.verify`, loading
+   `AGENT_SIGNING_PUBLIC_KEY` either as an inline PEM or as a path to a public-key file.
+   No custom signature construction is used.
+2. **Metadata validation.** Each release must have a semantic version, architecture
+   `amd64` or `arm64`, lowercase 64-character SHA-256 checksum, positive bounded
+   `sizeBytes`, protocol version `1`, positive integer build timestamp, a basename
+   `artifactFile`, and channel `stable` or `legacy`. Duplicate `version:arch` entries
+   keep the first valid entry; invalid entries are skipped without importing partial
+   data.
+3. **Filesystem containment.** Artifact paths must resolve inside the artifact root,
+   must be regular files (symlinks are rejected), and are checked again after realpath
+   resolution.
+4. **Artifact integrity.** File size must equal `sizeBytes` and the SHA-256 digest must
+   equal `checksum` before a release is inserted or updated.
+5. **Download and update.** The agent download endpoint re-verifies the artifact on each
+   request and refuses invalid files with `503 artifact_invalid`. The provisioning
+   worker re-hashes the artifact before upload, verifies the remote checksum after
+   transfer, and only verifies an update after the agent authenticates with a new
+   session and fresh telemetry. Rollback selects the retained previous release through
+   the same verified artifact checks.
+
+Releases rejected during sync are logged with event names such as
+`agent_release_signature_invalid`, `agent_release_checksum_mismatch`,
+`agent_release_artifact_size_mismatch`, or `agent_release_entry_invalid`. Logs include
+version/architecture context, never signing material.
+
+## Key ownership and custody
+
+- The **public verification key** is `AGENT_SIGNING_PUBLIC_KEY` on the server. It is
+  safe to publish and is intended to be published with official releases in Phase 8.
+  Each installation owns the value it trusts.
+- The **private signing key** is only needed by the build/publishing environment that
+  runs `bun run agent:build`. It must stay offline or in a controlled release environment,
+  never in the monitoring server, the provisioner, the agent host, or the repository.
+- `scripts/build-agent.ts` requires `AGENT_SIGNING_PRIVATE_KEY` in production builds and
+  reuses the existing release manifest so historical binaries remain available for
+  rollback.
+
+Official public release keys and release infrastructure are reserved for Phase 8. No
+production key or release artifact was created or replaced during this phase.
+
+## Rotation, retention and recovery
+
+- Because one signature covers the serialized `releases` array, rotating a key requires
+  re-signing the complete retained manifest with the new private key and distributing
+  the new public key to servers before the signed manifest is synced.
+- Keep historical release files referenced by the manifest as long as machines may
+  roll back to them. Removing a binary that the manifest still references fails sync
+  for that entry and prevents rollback to it.
+- If a private key is lost, existing signed artifacts remain verifiable with the matching
+  public key, but new releases require a new keypair and a re-signed manifest. If a key
+  is suspected compromised, stop distributing its manifest, replace the trusted public
+  key, re-sign retained releases with a new key, and use normal agent update/rollback
+  controls.
+- Artifact directories are operator-controlled. Do not grant write access to the
+  monitoring server process; only the release process should update files there.
+
+## Local and custom builds
+
+For a privately signed build, generate an Ed25519 keypair, sign the manifest with
+`AGENT_SIGNING_PRIVATE_KEY`, and configure the corresponding public key in the server's
+`AGENT_SIGNING_PUBLIC_KEY`. An unsigned manifest is intended only for local development
+and tests; production startup and sync will not trust it.

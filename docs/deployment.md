@@ -139,6 +139,7 @@ source has been retired; see [`agent-migration.md`](agent-migration.md).
 Copy `artifacts/agent/` to `AGENT_ARTIFACTS_DIR` and set `AGENT_SIGNING_PUBLIC_KEY` to the public
 PEM and `AGENT_LATEST_VERSION=0.6.0`. Production release sync rejects unsigned or invalid
 manifests. Keep the private key offline; it is only needed when publishing a release.
+See [release-signing.md](release-signing.md) for verification, rotation and custom signing keys.
 
 ## 3. Optional remote management
 

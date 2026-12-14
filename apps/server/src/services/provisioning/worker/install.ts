@@ -93,7 +93,13 @@ export async function runInstall(
     const release = ctx.db
       .select()
       .from(agentReleases)
-      .where(eq(agentReleases.arch, arch))
+      .where(
+        and(
+          eq(agentReleases.arch, arch),
+          eq(agentReleases.channel, 'stable'),
+          eq(agentReleases.protocolVersion, 1),
+        ),
+      )
       .orderBy(desc(agentReleases.buildTimestamp))
       .limit(1)
       .get()

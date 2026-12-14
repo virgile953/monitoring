@@ -102,6 +102,13 @@ export function registerEnrollmentRoutes(app: Hono<AppEnv>, deps: AppDependencie
     if (!existsSync(release.artifactPath)) {
       throw new ApiError(503, 'artifact_missing', 'Agent artifact is missing on the server')
     }
+    if (!services.releases.verifyArtifact(release)) {
+      throw new ApiError(
+        503,
+        'artifact_invalid',
+        'Agent artifact failed integrity verification on the server',
+      )
+    }
     const file = Bun.file(release.artifactPath)
     return new Response(file, {
       headers: {

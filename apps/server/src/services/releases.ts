@@ -1,7 +1,7 @@
 import { createHash, randomUUID, verify } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { basename, join, resolve, sep } from 'node:path'
 import { agentReleases, machines, provisioningJobs } from '@monitoring/database'
 import type {
   AgentReleaseDTO,
@@ -29,6 +29,81 @@ interface ReleaseManifest {
   signature?: string
 }
 
+export const SUPPORTED_AGENT_PROTOCOL_VERSION = 1
+const MAX_AGENT_ARTIFACT_BYTES = 512 * 1024 * 1024
+const VERSION_PATTERN = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
+const CHECKSUM_PATTERN = /^[a-f0-9]{64}$/
+const ARTIFACT_FILE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+const RELEASE_CHANNELS = new Set(['stable', 'legacy'])
+
+interface ValidatedReleaseEntry extends ReleaseManifestEntry {
+  channel: string
+  notes: string | null
+  artifactPath: string
+}
+
+function validateEntryMetadata(raw: unknown): { entry?: ReleaseManifestEntry; reason?: string } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { reason: 'not_object' }
+  const value = raw as Record<string, unknown>
+  if (typeof value.version !== 'string' || !VERSION_PATTERN.test(value.version)) {
+    return { reason: 'invalid_version' }
+  }
+  if (value.arch !== 'amd64' && value.arch !== 'arm64') return { reason: 'unsupported_arch' }
+  if (typeof value.checksum !== 'string' || !CHECKSUM_PATTERN.test(value.checksum.toLowerCase())) {
+    return { reason: 'invalid_checksum' }
+  }
+  if (
+    typeof value.sizeBytes !== 'number' ||
+    !Number.isSafeInteger(value.sizeBytes) ||
+    value.sizeBytes <= 0 ||
+    value.sizeBytes > MAX_AGENT_ARTIFACT_BYTES
+  ) {
+    return { reason: 'invalid_size' }
+  }
+  if (value.protocolVersion !== SUPPORTED_AGENT_PROTOCOL_VERSION) {
+    return { reason: 'unsupported_protocol' }
+  }
+  if (
+    typeof value.buildTimestamp !== 'number' ||
+    !Number.isSafeInteger(value.buildTimestamp) ||
+    value.buildTimestamp <= 0
+  ) {
+    return { reason: 'invalid_build_timestamp' }
+  }
+  if (
+    typeof value.artifactFile !== 'string' ||
+    !ARTIFACT_FILE_PATTERN.test(value.artifactFile) ||
+    value.artifactFile.includes('..') ||
+    basename(value.artifactFile) !== value.artifactFile
+  ) {
+    return { reason: 'invalid_artifact_file' }
+  }
+  if (
+    value.notes !== undefined &&
+    value.notes !== null &&
+    (typeof value.notes !== 'string' || value.notes.length > 4000)
+  ) {
+    return { reason: 'invalid_notes' }
+  }
+  const channel = value.channel === undefined ? 'stable' : value.channel
+  if (typeof channel !== 'string' || !RELEASE_CHANNELS.has(channel)) {
+    return { reason: 'invalid_channel' }
+  }
+  return {
+    entry: {
+      version: value.version,
+      arch: value.arch,
+      checksum: value.checksum.toLowerCase(),
+      sizeBytes: value.sizeBytes,
+      protocolVersion: value.protocolVersion,
+      buildTimestamp: value.buildTimestamp,
+      notes: (value.notes as string | null | undefined) ?? null,
+      channel,
+      artifactFile: value.artifactFile,
+    },
+  }
+}
+
 export class AgentReleaseService {
   constructor(
     private readonly db: import('@monitoring/database').AppDatabase,
@@ -43,31 +118,83 @@ export class AgentReleaseService {
     if (!existsSync(manifestPath)) return 0
     let manifest: ReleaseManifest
     try {
-      manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as ReleaseManifest
+      const parsed = JSON.parse(await readFile(manifestPath, 'utf8')) as unknown
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        this.logger.warn('agent_release_manifest_invalid', { reason: 'not_object' })
+        return 0
+      }
+      manifest = parsed as ReleaseManifest
     } catch (error) {
       this.logger.warn('agent_release_manifest_invalid', { error: String(error) })
       return 0
     }
-    if (!Array.isArray(manifest.releases)) return 0
+    if (!Array.isArray(manifest.releases)) {
+      this.logger.warn('agent_release_manifest_invalid', { reason: 'releases_not_array' })
+      return 0
+    }
     if (!this.verifyManifest(manifest)) {
       this.logger.error('agent_release_manifest_untrusted')
       return 0
     }
-    let synced = 0
-    for (const entry of manifest.releases) {
-      if (
-        !entry.version ||
-        !['amd64', 'arm64'].includes(entry.arch) ||
-        !entry.checksum ||
-        !entry.artifactFile
-      ) {
+    const seen = new Set<string>()
+    const validEntries: ValidatedReleaseEntry[] = []
+    for (const raw of manifest.releases as unknown[]) {
+      const validated = validateEntryMetadata(raw)
+      if (!validated.entry) {
+        const summary = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
+        this.logger.warn('agent_release_entry_invalid', {
+          reason: validated.reason,
+          version: typeof summary.version === 'string' ? summary.version : null,
+          arch: typeof summary.arch === 'string' ? summary.arch : null,
+        })
         continue
       }
-      const artifactPath = join(this.artifactRoot, basename(entry.artifactFile))
-      if (!existsSync(artifactPath)) continue
-      const actual = createHash('sha256')
-        .update(await readFile(artifactPath))
-        .digest('hex')
+      const entry = validated.entry
+      const identity = `${entry.version}:${entry.arch}`
+      if (seen.has(identity)) {
+        this.logger.error('agent_release_manifest_duplicate', {
+          version: entry.version,
+          arch: entry.arch,
+        })
+        continue
+      }
+      seen.add(identity)
+      const artifactPath = this.resolveArtifactPath(entry.artifactFile)
+      if (!artifactPath) {
+        this.logger.warn('agent_release_artifact_invalid_path', {
+          version: entry.version,
+          arch: entry.arch,
+        })
+        continue
+      }
+      let stats: ReturnType<typeof lstatSync>
+      try {
+        stats = lstatSync(artifactPath)
+      } catch {
+        this.logger.warn('agent_release_artifact_missing', {
+          version: entry.version,
+          arch: entry.arch,
+        })
+        continue
+      }
+      if (!stats.isFile() || stats.isSymbolicLink()) {
+        this.logger.error('agent_release_artifact_not_regular_file', {
+          version: entry.version,
+          arch: entry.arch,
+        })
+        continue
+      }
+      if (stats.size !== entry.sizeBytes) {
+        this.logger.error('agent_release_artifact_size_mismatch', {
+          version: entry.version,
+          arch: entry.arch,
+          expected: entry.sizeBytes,
+          actual: stats.size,
+        })
+        continue
+      }
+      const data = await readFile(artifactPath)
+      const actual = createHash('sha256').update(data).digest('hex')
       if (actual !== entry.checksum) {
         this.logger.error('agent_release_checksum_mismatch', {
           version: entry.version,
@@ -75,6 +202,15 @@ export class AgentReleaseService {
         })
         continue
       }
+      validEntries.push({
+        ...entry,
+        notes: entry.notes ?? null,
+        channel: entry.channel ?? 'stable',
+        artifactPath,
+      })
+    }
+    let synced = 0
+    for (const entry of validEntries) {
       await this.db
         .insert(agentReleases)
         .values({
@@ -87,7 +223,7 @@ export class AgentReleaseService {
           buildTimestamp: entry.buildTimestamp,
           notes: entry.notes ?? null,
           channel: entry.channel ?? 'stable',
-          artifactPath,
+          artifactPath: entry.artifactPath,
           manifest: JSON.stringify({ ...entry, artifactFile: basename(entry.artifactFile) }),
         })
         .onConflictDoUpdate({
@@ -97,7 +233,7 @@ export class AgentReleaseService {
             sizeBytes: entry.sizeBytes,
             protocolVersion: entry.protocolVersion,
             buildTimestamp: entry.buildTimestamp,
-            artifactPath,
+            artifactPath: entry.artifactPath,
             notes: entry.notes ?? null,
             channel: entry.channel ?? 'stable',
             manifest: JSON.stringify({ ...entry, artifactFile: basename(entry.artifactFile) }),
@@ -112,6 +248,42 @@ export class AgentReleaseService {
     return synced
   }
 
+  resolveArtifactPath(artifactFile: string): string | null {
+    if (
+      !ARTIFACT_FILE_PATTERN.test(artifactFile) ||
+      artifactFile.includes('..') ||
+      basename(artifactFile) !== artifactFile
+    ) {
+      return null
+    }
+    try {
+      const root = realpathSync(this.artifactRoot)
+      const candidate = resolve(root, artifactFile)
+      if (!candidate.startsWith(`${root}${sep}`)) return null
+      const stats = lstatSync(candidate)
+      if (!stats.isFile() || stats.isSymbolicLink()) return null
+      const real = realpathSync(candidate)
+      if (!real.startsWith(`${root}${sep}`)) return null
+      return real
+    } catch {
+      return null
+    }
+  }
+
+  verifyArtifact(release: { artifactPath: string; checksum: string; sizeBytes: number }): boolean {
+    try {
+      const stats = lstatSync(release.artifactPath)
+      if (!stats.isFile() || stats.isSymbolicLink() || stats.size !== release.sizeBytes) {
+        return false
+      }
+      const data = readFileSync(release.artifactPath)
+      if (data.byteLength !== release.sizeBytes) return false
+      return createHash('sha256').update(data).digest('hex') === release.checksum
+    } catch {
+      return false
+    }
+  }
+
   private verifyManifest(manifest: ReleaseManifest): boolean {
     if (!this.signingPublicKey) {
       if (process.env.NODE_ENV === 'production') {
@@ -121,19 +293,24 @@ export class AgentReleaseService {
       this.logger.warn('agent_release_manifest_unsigned_dev')
       return true
     }
-    if (!manifest.signature) return false
+    if (typeof manifest.signature !== 'string' || manifest.signature.length === 0) {
+      this.logger.error('agent_release_signature_missing')
+      return false
+    }
     try {
+      const signature = Buffer.from(manifest.signature, 'base64')
+      if (signature.length !== 64) {
+        this.logger.error('agent_release_signature_malformed')
+        return false
+      }
       const value = this.signingPublicKey.trim()
       const key =
         value.includes('BEGIN PUBLIC KEY') || value.includes('BEGIN ED25519')
           ? value.replace(/\\n/g, '\n')
           : readFileSync(value, 'utf8')
-      return verify(
-        null,
-        Buffer.from(JSON.stringify(manifest.releases)),
-        key,
-        Buffer.from(manifest.signature, 'base64'),
-      )
+      const valid = verify(null, Buffer.from(JSON.stringify(manifest.releases)), key, signature)
+      if (!valid) this.logger.error('agent_release_signature_invalid')
+      return valid
     } catch (error) {
       this.logger.error('agent_release_signature_error', { error: String(error) })
       return false
@@ -181,7 +358,7 @@ export class AgentReleaseService {
         channel: release.channel,
         createdAt: release.createdAt,
         installedMachines: installed,
-        verified: existsSync(release.artifactPath),
+        verified: this.verifyArtifact(release),
         outdatedMachines:
           latest?.id === release.id
             ? fleet.filter(

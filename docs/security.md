@@ -57,7 +57,9 @@ logs. Use a unique passphrase rather than reusing a password from another servic
 
 The supported agent is the Go implementation in `apps/agent`. It uses the same `monitoring-agent`
 service account, service unit and hardening as the retired TypeScript agent. Agent release manifests are Ed25519-signed and the server only syncs releases whose
-checksums match the signed manifest; the signed Go release is the default download.
+metadata, size and checksum match the signed manifest; the signed Go release is the default
+download. See [release-signing.md](release-signing.md) for trust categories, key custody,
+rotation and local custom builds.
 
 The agent configuration and its parent directory are owned by the `monitoring-agent` user with
 `0600`/`0700` permissions so the agent can atomically persist its credential after enrollment. It is

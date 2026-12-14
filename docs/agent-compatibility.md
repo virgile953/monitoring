@@ -96,7 +96,7 @@ those values over the live configuration channel.
 
 ## Upgrade and rollback
 
-1. Enroll and run an agent only from the signed release manifest.
+1. Enroll and run an agent only from the signed release manifest (see [release-signing.md](release-signing.md)).
 2. The server verifies the artifact checksum and, in production, the Ed25519 signature.
 3. A canary rollout updates a bounded set of machines first.
 4. Rollback targets the previous release recorded for the machine.
