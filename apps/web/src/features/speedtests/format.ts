@@ -59,6 +59,7 @@ export function sourceUnavailableReason(
   if (machine.disabled) return 'monitoring disabled'
   if (machine.status !== 'online' && machine.status !== 'degraded') return machine.status
   if (!machine.capabilities.includes('speedtest')) return 'no speedtest capability'
+  if (!machine.capabilities.includes('commands')) return 'agent does not accept commands'
   return null
 }
 

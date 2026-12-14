@@ -158,6 +158,9 @@ export class SpeedtestService {
         422,
       )
     }
+    if (!machine.capabilities.includes('commands')) {
+      throw new SpeedtestError('unsupported_agent', 'This agent does not accept commands', 422)
+    }
     this.expireStale()
     const now = Date.now()
     const active = this.db

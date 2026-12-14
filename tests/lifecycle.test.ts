@@ -18,7 +18,12 @@ import { createTestContext, enrollMachine } from './helpers.ts'
 function online(context: ReturnType<typeof createTestContext>, id: string) {
   context.services.db
     .update(machines)
-    .set({ status: 'online', lastHeartbeatAt: Date.now(), lastSeenAt: Date.now() })
+    .set({
+      status: 'online',
+      lastHeartbeatAt: Date.now(),
+      lastSeenAt: Date.now(),
+      capabilities: ['commands'],
+    })
     .where(eq(machines.id, id))
     .run()
 }

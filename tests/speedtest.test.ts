@@ -337,6 +337,17 @@ describe('speedtest service', () => {
     }
   })
 
+  test('rejects speedtest starts when the agent does not accept commands', () => {
+    const context = createTestContext()
+    try {
+      const machine = enrollMachine(context)
+      online(context, machine.machineId, ['speedtest'])
+      expect(() => begin(context, machine.machineId)).toThrow('does not accept commands')
+    } finally {
+      context.close()
+    }
+  })
+
   test('keeps a legacy single-target payload for older agents', () => {
     const context = createTestContext()
     try {

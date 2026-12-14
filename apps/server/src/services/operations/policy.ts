@@ -134,6 +134,9 @@ export function actionAvailability(
     if (machine.status !== 'online' && machine.status !== 'degraded') {
       return 'Agent is not connected'
     }
+    if (!machine.capabilities.includes('commands')) {
+      return 'Agent does not accept commands'
+    }
     return null
   }
   if (!context.provisioningEnabled) return 'Provisioning worker is disabled on this server'

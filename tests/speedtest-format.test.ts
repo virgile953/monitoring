@@ -98,7 +98,14 @@ describe('speedtest presentation helpers', () => {
       'no speedtest capability',
     )
     expect(
-      sourceUnavailableReason({ disabled: false, status: 'degraded', capabilities: ['speedtest'] }),
+      sourceUnavailableReason({ disabled: false, status: 'online', capabilities: ['speedtest'] }),
+    ).toBe('agent does not accept commands')
+    expect(
+      sourceUnavailableReason({
+        disabled: false,
+        status: 'degraded',
+        capabilities: ['speedtest', 'commands'],
+      }),
     ).toBeNull()
   })
 })

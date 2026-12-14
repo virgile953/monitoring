@@ -33,6 +33,7 @@ function machine(overrides: Partial<MachineRow> = {}): MachineRow {
     passwordlessSudo: true,
     managementCapabilities: { hostname: 'host' },
     managementNetwork: 'lan',
+    capabilities: ['commands'],
     ...overrides,
   } as MachineRow
 }
@@ -171,12 +172,18 @@ describe('operations availability policy', () => {
   const backupRun = ACTION_MAP.get('backup.run')!
   const managementTest = ACTION_MAP.get('management.test')!
 
-  test('agent actions only depend on connection state', () => {
+  test('agent actions only depend on connection state and command support', () => {
     expect(actionAvailability(machine(), agentRefresh, context())).toBeNull()
     expect(actionAvailability(machine({ status: 'degraded' }), agentRefresh, context())).toBeNull()
     expect(actionAvailability(machine({ status: 'offline' }), agentRefresh, context())).toBe(
       'Agent is not connected',
     )
+    expect(actionAvailability(machine({ capabilities: [] }), agentRefresh, context())).toBe(
+      'Agent does not accept commands',
+    )
+    expect(
+      actionAvailability(machine({ capabilities: ['unknown-feature'] }), agentRefresh, context()),
+    ).toBe('Agent does not accept commands')
   })
 
   test('ssh actions enforce provisioning and host trust in order', () => {
