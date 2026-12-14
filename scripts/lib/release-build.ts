@@ -329,6 +329,9 @@ exec bun apps/server/dist/index.js "$@"
     official: officialFlag(options),
   })
   for (const file of await walkFiles(stage)) fixedPermissions(file)
+  // Keep the runtime-dependent launcher executable after normalizing the rest
+  // of the archive tree to deterministic non-executable file permissions.
+  chmodSync(join(stage, 'bin/monitoring-server'), 0o755)
   return stage
 }
 
