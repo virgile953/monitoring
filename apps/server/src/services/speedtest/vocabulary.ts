@@ -1,0 +1,21 @@
+import {
+  SPEEDTEST_DIRECTION_MODES,
+  SPEEDTEST_IP_VERSIONS,
+  SPEEDTEST_PORT_STRATEGIES,
+  SPEEDTEST_PROVIDER_TYPES,
+  SPEEDTEST_SERVER_CLASSIFICATIONS,
+  SPEEDTEST_SERVER_IP_VERSIONS,
+  SPEEDTEST_SERVER_SELECTION_STRATEGIES,
+  SPEEDTEST_TRANSPORTS,
+} from '@monitoring/protocol'
+
+/** Runtime vocabularies shared by registry input validation and selection. */
+export const PROVIDERS = new Set<string>(SPEEDTEST_PROVIDER_TYPES)
+export const TRANSPORTS = new Set<string>(SPEEDTEST_TRANSPORTS)
+export const IP_VERSIONS = new Set<string>(SPEEDTEST_IP_VERSIONS)
+export const SERVER_IP_VERSIONS = new Set<string>(SPEEDTEST_SERVER_IP_VERSIONS)
+export const DIRECTIONS = new Set<string>(['download', 'upload'])
+export const DIRECTION_MODES = new Set<string>(SPEEDTEST_DIRECTION_MODES)
+export const SELECTION_STRATEGIES = new Set<string>(SPEEDTEST_SERVER_SELECTION_STRATEGIES)
+export const PORT_STRATEGIES = new Set<string>(SPEEDTEST_PORT_STRATEGIES)
+export const CLASSIFICATIONS = new Set<string>(SPEEDTEST_SERVER_CLASSIFICATIONS)
