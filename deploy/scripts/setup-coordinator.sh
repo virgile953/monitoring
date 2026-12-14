@@ -22,6 +22,15 @@ install -d -o rackonte -g rackonte -m 2770 /var/lib/rackonte
 install -d -o rackonte-provisioner -g rackonte-provisioner -m 0750 /var/lib/rackonte-provisioner
 install -d -o root -g rackonte -m 0750 /etc/rackonte
 install -d -o root -g rackonte-control -m 0750 /etc/rackonte/updater
+if command -v setfacl >/dev/null 2>&1 && [[ -d /var/lib/rackonte ]]; then
+  # SQLite read-only connections in WAL mode still need directory write access
+  # to create WAL/SHM sidecars when they are absent after a clean stop.
+  setfacl -m u:rackonte-updater:rwx /var/lib/rackonte
+  setfacl -d -m u::rwx,g::rwx,o::---,u:rackonte-updater:rw-,m::rwx /var/lib/rackonte
+  for state_file in /var/lib/rackonte/monitoring.sqlite /var/lib/rackonte/monitoring.sqlite-wal /var/lib/rackonte/monitoring.sqlite-shm; do
+    [[ -e "$state_file" ]] && setfacl -m u:rackonte-updater:rw- "$state_file"
+  done
+fi
 if [[ -f ${release_dir}/lib/rackonte-updater.js ]]; then
   install -o root -g root -m 0644 "${release_dir}/lib/rackonte-updater.js" /usr/local/lib/rackonte-updater.js
 fi

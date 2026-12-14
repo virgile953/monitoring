@@ -2,7 +2,7 @@ import { createHash, randomUUID, verify } from 'node:crypto'
 import { type BigIntStats, existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { basename, join, resolve, sep } from 'node:path'
-import { agentReleases, machines, provisioningJobs } from '@monitoring/database'
+import { agentReleases, appSettings, machines, provisioningJobs } from '@monitoring/database'
 import type {
   AgentReleaseDTO,
   AgentUpdatePreviewDTO,
@@ -39,6 +39,7 @@ export const SUPPORTED_AGENT_PROTOCOL_VERSION = 1
 const MAX_AGENT_ARTIFACT_BYTES = 512 * 1024 * 1024
 const CHECKSUM_PATTERN = /^[a-f0-9]{64}$/
 const ARTIFACT_FILE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+const VERIFICATION_CACHE_KEY = 'internal.releaseVerificationCache'
 
 interface ValidatedReleaseEntry extends ReleaseManifestEntry {
   channel: string
@@ -140,6 +141,7 @@ export class AgentReleaseService {
   // artifacts once and records a stat fingerprint; hot read paths such as list()
   // only trust the cached result while the file metadata is unchanged.
   private readonly verificationCache = new Map<string, ArtifactVerificationRecord>()
+  private verificationCacheLoaded = false
 
   constructor(
     private readonly db: import('@monitoring/database').AppDatabase,
@@ -147,9 +149,68 @@ export class AgentReleaseService {
     private readonly bus: EventBus,
     private readonly logger: Logger,
     private readonly signingPublicKey?: string,
-  ) {}
+  ) {
+    this.loadVerificationCache()
+  }
+
+  private loadVerificationCache(): void {
+    if (this.verificationCacheLoaded) return
+    this.verificationCacheLoaded = true
+    try {
+      const row = this.db
+        .select({ value: appSettings.value })
+        .from(appSettings)
+        .where(eq(appSettings.key, VERIFICATION_CACHE_KEY))
+        .get()
+      if (!row?.value || typeof row.value !== 'object') return
+      const entries = (row.value as { entries?: Record<string, unknown> }).entries
+      if (!entries || typeof entries !== 'object') return
+      for (const [path, raw] of Object.entries(entries)) {
+        if (!raw || typeof raw !== 'object') continue
+        const value = raw as Record<string, unknown>
+        if (
+          typeof value.fingerprint === 'string' &&
+          typeof value.checksum === 'string' &&
+          typeof value.sizeBytes === 'number' &&
+          Number.isSafeInteger(value.sizeBytes) &&
+          typeof value.verified === 'boolean'
+        ) {
+          this.verificationCache.set(path, {
+            fingerprint: value.fingerprint,
+            checksum: value.checksum,
+            sizeBytes: value.sizeBytes,
+            verified: value.verified,
+          })
+        }
+      }
+    } catch {
+      // A corrupt or unavailable cache is ignored and rebuilt from artifacts.
+    }
+  }
+
+  private persistVerificationCache(): void {
+    try {
+      const entries: Record<string, ArtifactVerificationRecord> = {}
+      for (const [path, record] of this.verificationCache) entries[path] = record
+      const value = { version: 1, entries }
+      const now = Date.now()
+      this.db
+        .insert(appSettings)
+        .values({ key: VERIFICATION_CACHE_KEY, value, updatedAt: now, updatedBy: null })
+        .onConflictDoUpdate({
+          target: appSettings.key,
+          set: { value, updatedAt: now, updatedBy: null },
+        })
+        .run()
+    } catch (error) {
+      this.logger.warn('agent_release_verification_cache_persist_failed', {
+        error: String(error),
+      })
+    }
+  }
 
   async syncFromArtifacts(): Promise<number> {
+    this.loadVerificationCache()
     const manifestPath = join(this.artifactRoot, 'manifest.json')
     if (!existsSync(manifestPath)) return 0
     let manifest: ReleaseManifest
@@ -174,6 +235,7 @@ export class AgentReleaseService {
     }
     const seen = new Set<string>()
     const validEntries: ValidatedReleaseEntry[] = []
+    let verificationCacheChanged = false
     for (const raw of manifest.releases as unknown[]) {
       const validated = validateEntryMetadata(raw)
       if (!validated.entry) {
@@ -257,6 +319,7 @@ export class AgentReleaseService {
           sizeBytes: entry.sizeBytes,
           verified: true,
         })
+        verificationCacheChanged = true
       }
       validEntries.push({
         ...entry,
@@ -265,6 +328,7 @@ export class AgentReleaseService {
         artifactPath,
       })
     }
+    if (verificationCacheChanged) this.persistVerificationCache()
     let synced = 0
     for (const entry of validEntries) {
       await this.db
@@ -402,6 +466,7 @@ export class AgentReleaseService {
   }
 
   verifyArtifact(release: { artifactPath: string; checksum: string; sizeBytes: number }): boolean {
+    this.loadVerificationCache()
     try {
       const before = artifactFingerprint(release.artifactPath)
       if (!before || before.stats.size !== BigInt(release.sizeBytes)) {
@@ -423,6 +488,7 @@ export class AgentReleaseService {
         sizeBytes: release.sizeBytes,
         verified,
       })
+      this.persistVerificationCache()
       return verified
     } catch {
       this.verificationCache.delete(release.artifactPath)
@@ -435,6 +501,7 @@ export class AgentReleaseService {
     checksum: string
     sizeBytes: number
   }): boolean {
+    this.loadVerificationCache()
     const cached = this.verificationCache.get(release.artifactPath)
     if (
       !cached?.verified ||

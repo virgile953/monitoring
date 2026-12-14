@@ -407,12 +407,12 @@ export class ArtifactCacheService {
           url: url ?? existing.url,
           updatedAt: now,
         }
-        if (localPath && localValid && !keepStatus) {
+        if (localPath && localValid) {
           update.status = 'ready'
           update.cachePath = localPath
           update.operatorSupplied = true
           update.error = null
-          update.completedAt = now
+          update.completedAt = existing.completedAt ?? now
           update.bytesDownloaded = artifact.sizeBytes
         } else if (!keepStatus && existing.status === 'removed') {
           update.status = localPath ? (localValid ? 'ready' : 'available') : 'available'
