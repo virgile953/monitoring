@@ -84,6 +84,7 @@ export const ROUTE_POLICIES: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/v1/machines/:id/configuration/revisions/:revision': 'authenticated',
   'GET /api/v1/backups': 'authenticated',
   'GET /api/v1/system/mode': 'authenticated',
+  'GET /api/v1/system/build-info': 'authenticated',
 
   // Administrator-only reads and mutations.
   'GET /api/v1/audit': 'admin',

@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "server": "0.1.0",
+  "agent": "0.6.3",
+  "api": "v1",
+  "agentProtocol": 1,
+  "databaseMigration": "0010_agent_configuration",
+  "releaseCatalogSchema": 1,
+  "releaseManifestSchema": 1
+}

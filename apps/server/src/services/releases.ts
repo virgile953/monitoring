@@ -8,6 +8,12 @@ import type {
   AgentUpdatePreviewDTO,
   FleetAgentMachineDTO,
 } from '@monitoring/protocol'
+import {
+  channelForVersion,
+  compareSemVer,
+  isSemVer,
+  normalizeReleaseChannel,
+} from '@monitoring/shared/semver.ts'
 import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import type { EventBus } from '../events.ts'
 import type { Logger } from '../logger.ts'
@@ -31,10 +37,8 @@ interface ReleaseManifest {
 
 export const SUPPORTED_AGENT_PROTOCOL_VERSION = 1
 const MAX_AGENT_ARTIFACT_BYTES = 512 * 1024 * 1024
-const VERSION_PATTERN = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 const CHECKSUM_PATTERN = /^[a-f0-9]{64}$/
 const ARTIFACT_FILE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
-const RELEASE_CHANNELS = new Set(['stable', 'legacy'])
 
 interface ValidatedReleaseEntry extends ReleaseManifestEntry {
   channel: string
@@ -45,7 +49,7 @@ interface ValidatedReleaseEntry extends ReleaseManifestEntry {
 function validateEntryMetadata(raw: unknown): { entry?: ReleaseManifestEntry; reason?: string } {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { reason: 'not_object' }
   const value = raw as Record<string, unknown>
-  if (typeof value.version !== 'string' || !VERSION_PATTERN.test(value.version)) {
+  if (typeof value.version !== 'string' || !isSemVer(value.version)) {
     return { reason: 'invalid_version' }
   }
   if (value.arch !== 'amd64' && value.arch !== 'arm64') return { reason: 'unsupported_arch' }
@@ -85,8 +89,13 @@ function validateEntryMetadata(raw: unknown): { entry?: ReleaseManifestEntry; re
   ) {
     return { reason: 'invalid_notes' }
   }
-  const channel = value.channel === undefined ? 'stable' : value.channel
-  if (typeof channel !== 'string' || !RELEASE_CHANNELS.has(channel)) {
+  let channel: string
+  try {
+    channel =
+      typeof value.channel === 'string'
+        ? normalizeReleaseChannel(value.channel)
+        : channelForVersion(value.version)
+  } catch {
     return { reason: 'invalid_channel' }
   }
   return {
@@ -568,19 +577,9 @@ export function normalizeArch(arch: string | null | undefined): string | null {
 
 /** Numeric semantic-version comparison; never lexical. */
 export function compareVersions(a: string, b: string): number {
-  const parse = (value: string) => {
-    const [core, prerelease] = value.replace(/^v/, '').split('-', 2)
-    const numbers = (core ?? '').split('.').map((part) => Number.parseInt(part, 10) || 0)
-    return { numbers, prerelease: prerelease ?? '' }
+  try {
+    return compareSemVer(a, b)
+  } catch {
+    return a.localeCompare(b)
   }
-  const left = parse(a)
-  const right = parse(b)
-  for (let index = 0; index < Math.max(left.numbers.length, right.numbers.length); index += 1) {
-    const difference = (left.numbers[index] ?? 0) - (right.numbers[index] ?? 0)
-    if (difference !== 0) return difference
-  }
-  if (left.prerelease === right.prerelease) return 0
-  if (!left.prerelease) return 1
-  if (!right.prerelease) return -1
-  return left.prerelease.localeCompare(right.prerelease, undefined, { numeric: true })
 }

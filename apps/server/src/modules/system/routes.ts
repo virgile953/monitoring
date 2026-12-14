@@ -1,6 +1,7 @@
 import type { Hono } from 'hono'
 import { requireAdmin } from '../../auth/middleware.ts'
 import type { AppEnv } from '../../auth/types.ts'
+import { getServerBuildInfo } from '../../build-info.ts'
 import type { AppDependencies } from '../../http/types.ts'
 
 export function registerSystemRoutes(app: Hono<AppEnv>, deps: AppDependencies): void {
@@ -26,6 +27,8 @@ export function registerSystemRoutes(app: Hono<AppEnv>, deps: AppDependencies): 
       },
     }),
   )
+
+  app.get('/api/v1/system/build-info', (c) => c.json(getServerBuildInfo()))
 
   app.get('/api/v1/audit', requireAdmin(), (c) =>
     c.json(
