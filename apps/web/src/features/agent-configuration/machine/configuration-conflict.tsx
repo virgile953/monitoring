@@ -29,7 +29,6 @@ export function ConfigurationConflictNotice({
   busy?: boolean
 }) {
   const [expanded, setExpanded] = useState(true)
-  if (conflicts.length === 0 && details.length === 0) return null
   const hasConflicts = conflicts.length > 0
   return (
     <div

@@ -19,6 +19,7 @@ process.env.DATA_DIR = join(root, 'data')
 process.env.ARTIFACTS_DIR = join(root, 'artifacts')
 process.env.ADMIN_EMAIL = 'admin@example.com'
 process.env.ADMIN_PASSWORD = 'correct-horse-battery'
+process.env.DEMO_MODE = 'true'
 process.env.SIMULATOR_ENABLED = 'true'
 process.env.SIMULATOR_LOOP = 'true'
 process.env.LOG_LEVEL = 'warn'
