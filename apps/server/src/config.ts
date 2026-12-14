@@ -323,7 +323,7 @@ export function createConfig(
     adminEmail: optionalEnv('ADMIN_EMAIL'),
     adminPassword: optionalEnv('ADMIN_PASSWORD'),
     agentSigningPublicKey: optionalEnv('AGENT_SIGNING_PUBLIC_KEY'),
-    agentLatestVersion: optionalEnv('AGENT_LATEST_VERSION') ?? '0.6.0',
+    agentLatestVersion: optionalEnv('AGENT_LATEST_VERSION') ?? '0.6.1',
     metrics: envBool('METRICS_ENABLED', false),
   }
 

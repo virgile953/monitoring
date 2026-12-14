@@ -37,7 +37,7 @@ Capabilities are advertised separately in the announcement:
 {
   "type": "announce",
   "protocolVersion": 1,
-  "agentVersion": "0.6.0",
+  "agentVersion": "0.6.1",
   "capabilities": ["commands", "latency", "speedtest", "speedtest-fallback", "wol-relay"]
 }
 ```

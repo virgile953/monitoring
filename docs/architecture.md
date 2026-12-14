@@ -57,8 +57,8 @@ telemetry path.
 `apps/agent` is the supported agent runtime. It is a protocol-compatible Go implementation of the
 original TypeScript agent, is built as a static Linux binary for `amd64` and `arm64`, speaks protocol
 v1, and reads the same `agent.json` format. The signed release manifest marks the Go agent
-(`0.6.0`) `stable`; `0.6.0` adds the `speedtest-fallback` capability for automatic port/server
-fallback.
+(`0.6.1`) `stable`; `0.6.1` adds the `monitoring_config.v1` capability for centrally managed
+agent configuration. `speedtest-fallback` remains available for automatic port/server fallback.
 
 Collectors run in independent goroutines with hard deadlines, and filesystem collection filters
 `/proc/self/mounts` before statfs, skipping NFS/CIFS/SMB/FUSE-remote mounts. This keeps heartbeat and
