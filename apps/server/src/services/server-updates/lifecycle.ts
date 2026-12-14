@@ -61,6 +61,7 @@ export class Lifecycle {
       )
       .all()
     let plan: Plan | null = null
+    if (this.busy) return { history, plan, blocker: null }
     let blocker: string | null = null
     try {
       plan = this.adapter.inspect()

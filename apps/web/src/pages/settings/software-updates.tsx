@@ -7,6 +7,7 @@ import { ErrorState, LoadingState, PageHeader } from '@/components/page'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { AgentUpdatesTable } from '@/features/software-updates/agent-updates-table'
+import { DemoProgress } from '@/features/software-updates/demo-progress'
 import { useSoftwareUpdateActions } from '@/features/software-updates/mutations'
 import { ReleaseInventory } from '@/features/software-updates/release-inventory'
 import { pendingKey, ServerControl } from '@/features/software-updates/server-control'
@@ -35,6 +36,8 @@ function SoftwareUpdatesPage() {
     queryKey: queryKeys.softwareUpdates.overview,
     queryFn: () => api.get<SoftwareUpdateOverviewDTO>('/software-updates/overview'),
     refetchInterval: (query) => {
+      if (query.state.error && sessionStorage.getItem(pendingKey))
+        return Math.min(30000, 2000 * 2 ** Math.min(4, query.state.errorUpdateCount))
       const data = query.state.data
       const activeDownload = data?.releases.some((release) =>
         release.artifacts.some((artifact) =>
@@ -104,7 +107,9 @@ function SoftwareUpdatesPage() {
           <UpdatesOverview data={data} onOpenTab={(tab) => setActiveTab(tab)} />
         </TabsContent>
         <TabsContent value="server" className="mt-3">
-          {isAdmin && data.serverUpdate.installationMethod === 'native-linux' ? (
+          {data.discovery.demoMode ? (
+            <DemoProgress />
+          ) : isAdmin && data.serverUpdate.installationMethod === 'native-linux' ? (
             <ServerControl server={data.serverUpdate} />
           ) : null}
           <ServerUpdateCard server={data.serverUpdate} isAdmin={isAdmin} />

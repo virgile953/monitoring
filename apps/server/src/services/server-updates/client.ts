@@ -8,6 +8,7 @@ export async function coordinator(config: AppConfig, order?: Order) {
   const enabled =
     getServerBuildInfo().installationMethod === 'native-linux' &&
     process.env.RACKONTE_UPDATER === 'enabled' &&
+    config.databasePath === '/var/lib/rackonte/monitoring.sqlite' &&
     !config.demoMode
   if (!enabled && !order) return { mode: config.demoMode ? 'simulation' : 'manual', history: [] }
   if (!enabled)

@@ -302,7 +302,7 @@ export function UpdateSettings({ isAdmin, demoMode }: { isAdmin: boolean; demoMo
               </Badge>
             ))}
             <Badge variant="outline">
-              Manual installation · See Server for provider instructions
+              Unattended installation disabled · See Server for deployment options
             </Badge>
             <Badge variant="outline">Automatic agent installation: disabled by default</Badge>
           </div>

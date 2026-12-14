@@ -61,6 +61,7 @@ export function ServerControl({ server }: { server: ServerUpdateSummaryDTO }) {
       })
     },
     onSuccess: () => {
+      setTime('')
       setReview(undefined)
       void status.refetch()
     },

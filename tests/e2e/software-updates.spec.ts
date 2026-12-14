@@ -574,3 +574,76 @@ test('Dokploy and demonstration installations show appropriate guidance and synt
     await demo.stop()
   }
 })
+
+test('native approval review, scheduled cancellation and recovery history use coordinator state', async ({
+  page,
+}) => {
+  let stage = ''
+  let id = ''
+  const digest = 'a'.repeat(64)
+  const plan = { from: '0.1.1', target: '0.1.2', digest, migration: '0011_software_updates' }
+  await page.route('**/api/v1/software-updates/overview', async (route) => {
+    const response = await route.fetch()
+    const json = await response.json()
+    const release = json.releases.find((r: { component: string }) => r.component === 'server')
+    release.artifacts[0].checksum = digest
+    Object.assign(json.serverUpdate, {
+      installationMethod: 'native-linux',
+      availableVersion: plan.target,
+      availableRelease: release,
+    })
+    await route.fulfill({ response, json })
+  })
+  await page.route('**/api/v1/software-updates/server', async (route) => {
+    if (route.request().method() === 'POST') {
+      const order = route.request().postDataJSON()
+      expect(order.confirmed).toBe(true)
+      expect(order.target).toBe(plan.target)
+      if (order.action === 'cancel') {
+        expect(order.id).toBe(id)
+        stage = 'cancelled'
+      } else {
+        expect(order.digest).toBe(digest)
+        id = order.id
+        stage = order.at > Date.now() + 60000 ? 'scheduled' : 'checking'
+      }
+      await route.fulfill({ json: { accepted: true } })
+      return
+    }
+    await route.fulfill({
+      json: {
+        mode: 'native',
+        plan,
+        history: stage
+          ? [
+              {
+                id,
+                actor: 'admin',
+                stage,
+                previous: plan.from,
+                target: plan.target,
+                at: Date.now(),
+                updated: Date.now(),
+              },
+            ]
+          : [],
+      },
+    })
+  })
+  await openSoftwareUpdates(page)
+  await page.getByRole('tab', { name: 'Server' }).click()
+  await page.getByText('Review approved update').click()
+  await expect(page.getByText(/Signed Linux archive verified/)).toBeVisible()
+  await page.locator('#server-start').fill('2099-01-02T03:04')
+  await page.getByText('Confirm schedule').click()
+  await page.getByText('Cancel scheduled update').click()
+  await expect(page.getByText(/0.1.1 → 0.1.2 · cancelled/)).toBeVisible()
+  await page.getByText('Review approved update').click()
+  await page.locator('#server-start').fill('')
+  await page.getByText('Confirm update now').click()
+  await expect(page.getByText(/0.1.1 → 0.1.2 · checking/)).toBeVisible()
+  stage = 'recovered'
+  await page.reload()
+  await expect(page.getByText(/0.1.1 → 0.1.2 · recovered/)).toBeVisible()
+  await page.screenshot({ path: `${screenshotDir}/rackonte-recovery.png`, fullPage: true })
+})
