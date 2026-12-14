@@ -12,6 +12,7 @@ import { redactText } from '@monitoring/shared/redact.ts'
 import { and, asc, eq, lte } from 'drizzle-orm'
 import type { AppConfig } from '../config.ts'
 import type { Logger } from '../logger.ts'
+import { assertExternalExecutionAllowed, externalExecutionAllowed } from './execution.ts'
 
 type DestinationConfig = Record<string, unknown>
 
@@ -157,6 +158,9 @@ export class NotificationService {
   }
 
   async test(id: string): Promise<{ ok: boolean; error?: string }> {
+    if (!externalExecutionAllowed(this.config)) {
+      return { ok: false, error: 'Notifications are disabled in demonstration mode' }
+    }
     const row = this.db
       .select()
       .from(notificationDestinations)
@@ -189,6 +193,7 @@ export class NotificationService {
   }
 
   async processQueue(now = Date.now()): Promise<void> {
+    if (!externalExecutionAllowed(this.config)) return
     if (this.running) return
     this.running = true
     try {
@@ -279,6 +284,7 @@ export class NotificationService {
     config: DestinationConfig,
     payload: Record<string, unknown>,
   ): Promise<void> {
+    assertExternalExecutionAllowed(this.config, 'notification-delivery')
     if (type === 'webhook') {
       const url = String(config.url ?? '')
       validateWebhookUrl(url)

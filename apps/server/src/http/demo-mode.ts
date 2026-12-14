@@ -4,34 +4,65 @@ import type { AppConfig } from '../config.ts'
 import { ApiError } from './errors.ts'
 
 /**
- * Demonstration installations run with synthetic machines and must not be able
- * to reach real infrastructure. Read-only exploration stays available; any
- * action that would queue a remote command, probe a public endpoint, send a
- * notification or provision a host is refused server-side.
+ * Demonstration HTTP policy.
+ *
+ * Demonstration installations run with synthetic machines. Read-only viewing
+ * is always available. Mutations are denied unless they are explicitly known
+ * to be local-only: authentication, preferences, incident/alert bookkeeping
+ * and local inventory metadata. New mutation routes are therefore blocked by
+ * default until someone deliberately classifies them.
+ *
+ * This middleware is only the first line of defence. Background workers,
+ * WebSocket handlers and internal service calls do not pass through it, so
+ * every external side effect also checks `assertExternalExecutionAllowed` in
+ * `services/execution.ts` immediately before executing.
  */
 export function demoModeGuard(config: AppConfig): MiddlewareHandler<AppEnv> {
   if (!config.demoMode) return async (_c, next) => next()
   return async (c, next) => {
-    const method = c.req.method
-    const path = c.req.path
-    if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return next()
-    if (isBlockedDemoMutation(path)) {
-      throw new ApiError(
-        403,
-        'demo_mode',
-        'This action is disabled in demonstration mode because it could contact real infrastructure.',
-      )
-    }
-    return next()
+    if (demoMutationAllowed(c.req.method, c.req.path)) return next()
+    throw new ApiError(
+      403,
+      'demo_mode',
+      'This action is disabled in demonstration mode because it could contact real infrastructure.',
+    )
   }
 }
 
-function isBlockedDemoMutation(path: string): boolean {
-  if (path.startsWith('/api/v1/provisioning')) return true
-  if (path.startsWith('/api/v1/speedtest')) return true
-  if (path.startsWith('/api/v1/monitors')) return true
-  if (path.startsWith('/api/v1/notifications')) return true
-  if (path.startsWith('/api/v1/rollouts')) return true
-  if (path === '/api/v1/latency/refresh') return true
-  return /^\/api\/v1\/machines\/[^/]+\/(actions|agent-update|speedtests|wol)$/.test(path)
+interface Rule {
+  method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+  path: RegExp
+}
+
+const LOCAL_ONLY_MUTATIONS: Rule[] = [
+  // Sign-in and sign-out are local authentication flows.
+  { method: 'POST', path: /^\/api\/v1\/auth\/.+$/ },
+  // Dashboard and collector settings are stored in the local database.
+  { method: 'PATCH', path: /^\/api\/v1\/settings\/[^/]+\/?$/ },
+  // Local incident and alert state.
+  { method: 'POST', path: /^\/api\/v1\/incidents\/[^/]+\/(acknowledge|resolve)\/?$/ },
+  { method: 'PATCH', path: /^\/api\/v1\/alert-rules\/[^/]+\/?$/ },
+  // Notification destinations may be edited locally; delivery and tests are
+  // separate routes below and are always denied.
+  { method: 'POST', path: /^\/api\/v1\/notifications\/?$/ },
+  { method: 'PATCH', path: /^\/api\/v1\/notifications\/[^/]+\/?$/ },
+  { method: 'DELETE', path: /^\/api\/v1\/notifications\/[^/]+\/?$/ },
+  // Inventory metadata and local service labels.
+  { method: 'PATCH', path: /^\/api\/v1\/machines\/[^/]+\/?$/ },
+  { method: 'PATCH', path: /^\/api\/v1\/services\/[^/]+\/[^/]+\/?$/ },
+  // Quotas are computed from local data.
+  { method: 'POST', path: /^\/api\/v1\/quotas\/?$/ },
+  { method: 'PATCH', path: /^\/api\/v1\/quotas\/[^/]+\/?$/ },
+  { method: 'DELETE', path: /^\/api\/v1\/quotas\/[^/]+\/?$/ },
+  // Local release compatibility preview. It does not dispatch anything.
+  { method: 'POST', path: /^\/api\/v1\/agent-releases\/preview\/?$/ },
+  // Local database backup. No external command is executed.
+  { method: 'POST', path: /^\/api\/v1\/backups\/?$/ },
+]
+
+export function demoMutationAllowed(method: string, path: string): boolean {
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return true
+  return LOCAL_ONLY_MUTATIONS.some(
+    (rule) => rule.method === method && rule.path.test(path.split('?')[0] ?? path),
+  )
 }

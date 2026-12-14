@@ -122,7 +122,7 @@ const loopStates: Array<{
   sequence: number
 }> = []
 for (const definition of definitions) {
-  const enrolled = services.enrollment.enroll({
+  const enrolled = services.enrollment.enrollSimulated({
     token: services.enrollment.createToken({
       label: 'simulator',
       ttlSeconds: 3600,

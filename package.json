@@ -28,6 +28,8 @@
     "test:e2e": "playwright test",
     "test:protocol": "bun run scripts/protocol-test.ts",
     "test:compatibility": "bun run scripts/compatibility-test.ts",
+    "test:docker": "bun run scripts/docker-smoke.ts",
+    "test:onboarding": "bun run scripts/onboarding-smoke.ts",
     "test:api-compat": "bun run scripts/api-compat.ts",
     "test:go": "go -C apps/agent test ./...",
     "test:go:race": "go -C apps/agent test -race ./...",

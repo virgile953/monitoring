@@ -2,6 +2,7 @@ import { existsSync, statSync } from 'node:fs'
 import path from 'node:path'
 import type { AppConfig } from '../../config.ts'
 import { isValidCredentialRef, isValidHost } from '../../modules/provisioning/validation.ts'
+import { assertExternalExecutionAllowed } from '../execution.ts'
 import { ProvisioningError } from './errors.ts'
 
 export interface ProvisioningTarget {
@@ -27,6 +28,7 @@ export function assertProvisioningEnabled(config: AppConfig): void {
       403,
     )
   }
+  assertExternalExecutionAllowed(config, 'provisioning')
 }
 
 export function isAllowedHost(config: AppConfig, host: string): boolean {

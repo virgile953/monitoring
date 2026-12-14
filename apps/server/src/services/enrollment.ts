@@ -13,6 +13,7 @@ import type { AppConfig } from '../config.ts'
 import { changesOf } from '../db-utils.ts'
 import type { EventBus } from '../events.ts'
 import type { Logger } from '../logger.ts'
+import { assertExternalExecutionAllowed } from './execution.ts'
 
 export interface EnrollmentInput {
   token: string
@@ -137,6 +138,23 @@ export class EnrollmentService {
   }
 
   enroll(input: EnrollmentInput): EnrollmentResult {
+    assertExternalExecutionAllowed(this.config, 'enrollment')
+    return this.enrollWithPolicy(input)
+  }
+
+  /**
+   * Seeds an explicitly simulated machine. Only the simulator script calls
+   * this; the public enrollment route never does. The resulting machine still
+   * has no real infrastructure behind it and is marked simulated by the caller.
+   */
+  enrollSimulated(input: EnrollmentInput): EnrollmentResult {
+    if (!this.config.simulatorEnabled) {
+      throw new EnrollmentError('simulation_disabled', 'The simulator is not enabled', 403)
+    }
+    return this.enrollWithPolicy(input)
+  }
+
+  private enrollWithPolicy(input: EnrollmentInput): EnrollmentResult {
     if (input.protocolVersion !== PROTOCOL_VERSION) {
       throw new EnrollmentError(
         'protocol_mismatch',

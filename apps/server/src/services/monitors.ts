@@ -7,8 +7,10 @@ import { monitorChecks, syntheticMonitors } from '@monitoring/database'
 import type { MonitorCheckDTO, SyntheticMonitorDTO } from '@monitoring/protocol'
 import { desc, eq, lt } from 'drizzle-orm'
 import { isPrivateAddress } from '../auth/security.ts'
+import type { AppConfig } from '../config.ts'
 import type { EventBus } from '../events.ts'
 import type { Logger } from '../logger.ts'
+import { assertExternalExecutionAllowed, externalExecutionAllowed } from './execution.ts'
 
 const BLOCKED_ADDRESSES = new Set([
   '169.254.169.254',
@@ -41,6 +43,7 @@ export class MonitorService {
     private readonly db: AppDatabase,
     private readonly bus: EventBus,
     private readonly logger: Logger,
+    private readonly config: Pick<AppConfig, 'demoMode'>,
   ) {
     void this.logger
   }
@@ -192,6 +195,7 @@ export class MonitorService {
   }
 
   private async tick(): Promise<void> {
+    if (!externalExecutionAllowed(this.config)) return
     const rows = this.db
       .select()
       .from(syntheticMonitors)
@@ -208,6 +212,7 @@ export class MonitorService {
   }
 
   private async runCheck(row: typeof syntheticMonitors.$inferSelect): Promise<void> {
+    assertExternalExecutionAllowed(this.config, 'synthetic-monitor')
     const startedAt = Date.now()
     let success = false
     let latencyMs: number | null = null

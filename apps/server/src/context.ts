@@ -68,7 +68,7 @@ export function createServices(input: {
   const machines = new MachineService(db, bus, logger)
   const enrollment = new EnrollmentService(db, config, bus, logger)
   const telemetry = new TelemetryService(db, machines, bus, logger)
-  const commands = new AgentCommandService(db, bus, logger)
+  const commands = new AgentCommandService(db, bus, logger, config)
   const notifications = new NotificationService(db, config, logger)
   const incidents = new IncidentService(db, notifications, bus, logger)
   const quotas = new QuotaService(db)
@@ -77,7 +77,7 @@ export function createServices(input: {
   const retention = new RetentionService(db, sqlite, config, aggregation, enrollment, audit, logger)
   const alerts = new AlertEngine(db, config, machines, incidents, quotas, logger)
   const backups = new BackupService(db, sqlite, config, incidents, logger)
-  const monitors = new MonitorService(db, bus, logger)
+  const monitors = new MonitorService(db, bus, logger, config)
   const analytics = new AnalyticsService(db, machines, incidents)
   const releases = new AgentReleaseService(
     db,

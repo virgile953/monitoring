@@ -42,6 +42,7 @@ import {
   tokensMatch,
 } from '../modules/speedtests/state.ts'
 import type { AgentCommandService } from './agent-commands.ts'
+import { assertExternalExecutionAllowed } from './execution.ts'
 import {
   buildHttpPayload,
   buildIperf3Payload,
@@ -141,6 +142,7 @@ export class SpeedtestService {
   }
 
   begin(input: { machineId: string; actor: string } & SpeedtestStartOptions): SpeedtestDTO {
+    assertExternalExecutionAllowed(this.config, 'speedtest')
     if (!this.config.speedtestEnabled) {
       throw new SpeedtestError('speedtest_disabled', 'Speedtests are disabled on this server', 503)
     }
@@ -403,6 +405,7 @@ export class SpeedtestService {
     machineId: string
     ports: number[]
   } {
+    assertExternalExecutionAllowed(this.config, 'connectivity-probe')
     const machine = this.requireMachine(input.machineId)
     if (machine.status !== 'online' && machine.status !== 'degraded') {
       throw new SpeedtestError(

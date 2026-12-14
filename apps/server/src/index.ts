@@ -96,6 +96,21 @@ const agentServer = Bun.serve<SocketData>({
   },
   fetch(request, server) {
     const url = new URL(request.url)
+    if (
+      config.demoMode &&
+      (url.pathname.startsWith('/speedtest/') || url.pathname === '/ws/agent')
+    ) {
+      return Response.json(
+        {
+          error: {
+            code: 'demo_mode',
+            message:
+              'This action is disabled in demonstration mode because it could contact real infrastructure.',
+          },
+        },
+        { status: 403 },
+      )
+    }
     if (url.pathname.startsWith('/speedtest/')) {
       return speedtestTransfer(request)
     }

@@ -7,6 +7,7 @@ import type { AppConfig } from '../config.ts'
 import type { EventBus } from '../events.ts'
 import type { Logger } from '../logger.ts'
 import type { AuditService } from './audit.ts'
+import { assertExternalExecutionAllowed } from './execution.ts'
 import type { ProvisioningService } from './provisioning.ts'
 import type { AgentReleaseService } from './releases.ts'
 
@@ -44,6 +45,7 @@ export class RolloutService {
     deferOffline?: boolean
     actor: string
   }): Promise<RolloutDTO> {
+    assertExternalExecutionAllowed(this.config, 'provisioning')
     if (!this.config.provisioningEnabled) {
       throw new RolloutError('provisioning_disabled', 'The provisioning worker is disabled', 403)
     }

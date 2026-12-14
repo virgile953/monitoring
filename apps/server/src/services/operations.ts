@@ -28,6 +28,7 @@ import type { EventBus } from '../events.ts'
 import type { Logger } from '../logger.ts'
 import type { AgentCommandService } from './agent-commands.ts'
 import type { AuditService } from './audit.ts'
+import { assertExternalExecutionAllowed } from './execution.ts'
 import { OperationsError } from './operations/errors.ts'
 import {
   ACTIVE_STATUSES,
@@ -140,6 +141,10 @@ export class OperationsService {
     rolloutId?: string | null
     confirm?: string | null
   }): ProvisioningJobDTO {
+    assertExternalExecutionAllowed(
+      this.config,
+      input.actionId === 'wol.wake' ? 'wake-on-lan' : 'machine-operation',
+    )
     const machine = this.requireMachine(input.machineId)
     const action = ACTION_MAP.get(input.actionId)
     if (!action) throw new OperationsError('unknown_action', 'Unknown action', 404)

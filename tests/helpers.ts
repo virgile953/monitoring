@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import type { AppConfig } from '../apps/server/src/config.ts'
 import { createConfig } from '../apps/server/src/config.ts'
 import { createServices, type ServiceContainer } from '../apps/server/src/context.ts'
 import type { DatabaseRuntime } from '../apps/server/src/database.ts'
@@ -14,7 +15,7 @@ export interface TestContext {
   close: () => void
 }
 
-export function createTestContext(): TestContext {
+export function createTestContext(overrides: Partial<AppConfig> = {}): TestContext {
   const dir = mkdtempSync(path.join(tmpdir(), 'monitoring-test-'))
   const config = createConfig({
     env: 'test',
@@ -28,6 +29,7 @@ export function createTestContext(): TestContext {
     machineTokenPepper: 'test-machine-token-pepper-value',
     encryptionKey: 'test-encryption-key-value-32-bytes!!',
     logLevel: 'error',
+    ...overrides,
   })
   const logger = createLogger('error')
   const runtime = initDatabase(config, logger)

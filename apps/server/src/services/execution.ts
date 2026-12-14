@@ -1,0 +1,45 @@
+import type { AppConfig } from '../config.ts'
+
+/**
+ * External execution boundaries.
+ *
+ * Demonstration installations must remain useful without ever reaching real
+ * infrastructure. HTTP path filtering is a convenience for the dashboard, but
+ * it is not sufficient on its own: new routes, background workers and
+ * WebSocket handlers can all trigger work without passing through the API
+ * middleware. Every boundary below is checked again immediately before the
+ * side effect, so a missed route cannot start a real operation.
+ */
+export type ExternalOperation =
+  | 'agent-command'
+  | 'connectivity-probe'
+  | 'enrollment'
+  | 'machine-operation'
+  | 'notification-delivery'
+  | 'provisioning'
+  | 'speedtest'
+  | 'synthetic-monitor'
+  | 'wake-on-lan'
+
+export class DemoModeError extends Error {
+  readonly code = 'demo_mode'
+  readonly status = 403
+
+  constructor(readonly operation: ExternalOperation) {
+    super(
+      'This action is disabled in demonstration mode because it could contact real infrastructure.',
+    )
+    this.name = 'DemoModeError'
+  }
+}
+
+export function externalExecutionAllowed(config: Pick<AppConfig, 'demoMode'>): boolean {
+  return !config.demoMode
+}
+
+export function assertExternalExecutionAllowed(
+  config: Pick<AppConfig, 'demoMode'>,
+  operation: ExternalOperation,
+): void {
+  if (!externalExecutionAllowed(config)) throw new DemoModeError(operation)
+}

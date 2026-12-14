@@ -21,6 +21,13 @@ if (!config.provisioningEnabled) {
   process.exit(1)
 }
 
+if (config.demoMode) {
+  logger.error('provisioner.demo_mode', {
+    message: 'The privileged provisioner cannot run in demonstration mode',
+  })
+  process.exit(1)
+}
+
 const runtime = initDatabase(config, logger)
 // Telemetry batches can hold the single SQLite writer briefly on slow disks.
 // Queue job updates instead of failing them with "database is locked".

@@ -12,9 +12,11 @@ import path from 'node:path'
 
 // SETUP_ROOT lets the installation smoke test run the script against an
 // isolated copy of the repository. Normal users do not need to set it.
-const root = path.resolve(process.env.SETUP_ROOT ?? path.resolve(import.meta.dir, '..'))
+// Commands and templates still come from the source checkout.
+const sourceRoot = path.resolve(import.meta.dir, '..')
+const root = path.resolve(process.env.SETUP_ROOT ?? sourceRoot)
 const envPath = path.join(root, '.env')
-const examplePath = path.join(root, '.env.example')
+const examplePath = path.join(sourceRoot, '.env.example')
 const args = new Set(process.argv.slice(2))
 
 if (args.has('--help') || args.has('-h')) {
@@ -127,22 +129,28 @@ if (!statSync(dataDir).isDirectory()) fail(`DATA_DIR is not a directory: ${dataD
 const childEnv: Record<string, string> = { ...process.env } as Record<string, string>
 for (const [key, value] of values) childEnv[key] = value
 
-const migrate = Bun.spawnSync(['bun', 'run', 'packages/database/src/migrate-cli.ts'], {
-  cwd: root,
-  env: childEnv,
-  stdout: 'inherit',
-  stderr: 'inherit',
-})
-if (migrate.exitCode !== 0) fail('database migrations failed; see the error above')
-
-if (args.has('--with-demo')) {
-  childEnv.SIMULATOR_ENABLED = 'true'
-  const seed = Bun.spawnSync(['bun', 'run', 'scripts/seed-simulator.ts'], {
+const migrate = Bun.spawnSync(
+  [process.execPath, path.join(sourceRoot, 'packages/database/src/migrate-cli.ts')],
+  {
     cwd: root,
     env: childEnv,
     stdout: 'inherit',
     stderr: 'inherit',
-  })
+  },
+)
+if (migrate.exitCode !== 0) fail('database migrations failed; see the error above')
+
+if (args.has('--with-demo')) {
+  childEnv.SIMULATOR_ENABLED = 'true'
+  const seed = Bun.spawnSync(
+    [process.execPath, path.join(sourceRoot, 'scripts/seed-simulator.ts')],
+    {
+      cwd: root,
+      env: childEnv,
+      stdout: 'inherit',
+      stderr: 'inherit',
+    },
+  )
   if (seed.exitCode !== 0) fail('simulated data seeding failed; see the error above')
 }
 

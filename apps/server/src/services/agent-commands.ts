@@ -9,8 +9,10 @@ import {
 import type { AgentCommandKind, ServerToAgentMessage } from '@monitoring/protocol'
 import { serverCommand } from '@monitoring/protocol'
 import { and, asc, eq, inArray, isNull, lt } from 'drizzle-orm'
+import type { AppConfig } from '../config.ts'
 import type { EventBus } from '../events.ts'
 import type { Logger } from '../logger.ts'
+import { assertExternalExecutionAllowed, externalExecutionAllowed } from './execution.ts'
 
 type Sender = (machineId: string, message: ServerToAgentMessage) => boolean
 export interface AgentCommandCompletion {
@@ -45,6 +47,7 @@ export class AgentCommandService {
     private readonly db: AppDatabase,
     private readonly bus: EventBus,
     private readonly logger: Logger,
+    private readonly config: Pick<AppConfig, 'demoMode'>,
   ) {}
 
   attach(sender: Sender): void {
@@ -77,6 +80,7 @@ export class AgentCommandService {
     jobId?: string | null
     expiresAt?: number
   }): string {
+    assertExternalExecutionAllowed(this.config, 'agent-command')
     const id = input.id ?? randomUUID()
     const now = Date.now()
     this.db
@@ -96,6 +100,7 @@ export class AgentCommandService {
   }
 
   async dispatch(): Promise<void> {
+    if (!externalExecutionAllowed(this.config)) return
     if (this.busy) return
     this.busy = true
     try {

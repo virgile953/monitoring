@@ -145,6 +145,22 @@ dashboard client. Chart x-axis labels use the browser's local timezone to match 
 charts use an explicit 0-100 domain instead of autoscaling microscopic changes, percent values are
 rounded to two decimals, and the y-axis gutter is reserved so labels do not clip.
 
+## Demonstration execution model
+
+Demonstration mode runs a real server against an isolated `.demo/` database and synthetic machines.
+Read-only dashboard behaviour is fully available, as are local-only mutations: authentication,
+preferences, incident and alert bookkeeping, local inventory metadata, quotas and local database
+backups. HTTP mutations are denied by default unless the path is on that explicit local-only list,
+so a newly added route cannot silently become available in a demonstration.
+
+HTTP filtering alone is not the security boundary. Every external side effect checks the
+demonstration flag immediately before executing: agent commands and dispatch, SSH provisioning and
+host scans, the privileged provisioning worker, machine operations, Wake-on-LAN, speedtests and
+connectivity probes, synthetic monitor checks, notification tests and delivery, enrollment, and
+rollouts. The agent ingress listener refuses agent WebSocket sessions and speedtest transfer paths.
+The simulator seeds machines through a dedicated simulated-enrollment path that is unavailable to
+the public enrollment route and only works while the simulator is enabled.
+
 ## Deliberate non-goals
 
 No PostgreSQL, Redis, Kubernetes, Next.js, Cloudflare-specific services, microservices, container

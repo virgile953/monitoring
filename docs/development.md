@@ -59,6 +59,15 @@ Demonstration mode is isolated from development data:
 - it disables remote operations, provisioning, notifications, rollouts, agent updates, latency
   refreshes and public speedtests server-side, and shows a banner in the UI.
 
+Demonstration isolation is enforced at execution boundaries, not only by HTTP path rules. Agent
+commands, SSH provisioning, machine operations, Wake-on-LAN, speedtest execution and probes,
+synthetic monitor checks, notification delivery, enrollment, rollouts and the privileged
+provisioning worker all check the demonstration flag immediately before doing work. The HTTP
+middleware uses a default-deny list for mutations: authentication, preferences, incident and alert
+bookkeeping, local inventory metadata, quotas and local backups remain available; an unclassified
+new mutation is blocked until it is deliberately reviewed. See
+[architecture.md](architecture.md#demonstration-execution-model).
+
 `bun run demo --reset` removes only `.demo/` and starts a fresh instance. `--build` rebuilds the web
 bundle first. `--prepare` creates the isolated environment and seeds data, then exits without
 starting servers; the installation smoke test uses it. Demonstration mode is development-only and

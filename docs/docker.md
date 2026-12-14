@@ -140,3 +140,33 @@ docker run --rm -p 3399:3000 -e NODE_ENV=production \
 
 Then check `http://127.0.0.1:3399/api/v1/health`. This is a local smoke test, not a publication
 step. Container publication and release automation belong to a later phase.
+
+## Automated runtime smoke test
+
+The repository also contains an isolated runtime test that builds the image, creates a temporary
+volume, starts the container on a loopback port with generated secrets, and verifies:
+
+- clean startup and migration/bootstrapping;
+- health and readiness endpoints;
+- dashboard delivery;
+- administrator sign-in;
+- a local persistence write;
+- provisioning remaining disabled;
+- graceful shutdown;
+- data surviving restart and container recreation with the same volume;
+- cleanup of the container, volume and smoke image.
+
+Run it from the repository root:
+
+```bash
+bun run test:docker
+```
+
+Reuse an already-built image, for example in CI:
+
+```bash
+bun run test:docker -- --skip-build --image=monitoring:ci
+```
+
+The test never publishes images and never contacts monitored machines. It requires a working local
+Docker daemon. CI runs it in the container job after the normal image build.

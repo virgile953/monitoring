@@ -72,6 +72,7 @@ export class ProvisioningService {
   }
 
   scanHost(host: string, port: number) {
+    this.assertEnabled()
     return this.hostKeys.scanHost(host, port)
   }
 
