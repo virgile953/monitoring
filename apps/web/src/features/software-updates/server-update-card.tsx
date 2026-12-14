@@ -36,7 +36,7 @@ export function UpgradeInstructions({
   server: ServerUpdateSummaryDTO
   release: SoftwareUpdateReleaseDTO | null
 }) {
-  const version = server.availableVersion ?? '<target-version>'
+  const version = server.availableVersion ?? 'a verified release'
   const method = server.installationMethod
   if (method === 'docker-compose') {
     return (
@@ -91,33 +91,31 @@ docker compose ps`}</CodeBlock>
     )
   }
   if (method === 'native-linux') {
-    const artifact =
-      release?.artifacts.find((item) => item.architecture === 'amd64') ?? release?.artifacts[0]
     return (
       <div className="space-y-2 text-xs">
         <p className="font-medium">Native Linux upgrade procedure</p>
-        {artifact ? (
-          <div className="rounded-md border p-2 text-[11px]">
-            <div>
-              Archive: <code className="font-mono">{artifact.artifactName}</code> ·{' '}
-              {formatBytes(artifact.sizeBytes)}
+        {release?.artifacts.length ? (
+          release.artifacts.map((artifact) => (
+            <div key={artifact.id} className="rounded-md border p-2 text-[11px] break-all">
+              <div>
+                {artifact.architecture} archive ·{' '}
+                <code className="font-mono">{artifact.artifactName}</code> ·{' '}
+                {formatBytes(artifact.sizeBytes)}
+              </div>
+              <div className="break-all font-mono text-[10px]">sha256 {artifact.checksum}</div>
             </div>
-            <div className="break-all font-mono text-[10px]">sha256 {artifact.checksum}</div>
-          </div>
+          ))
         ) : (
           <p className="text-muted-foreground">
             No verified native archive is attached to this release yet.
           </p>
         )}
-        <CodeBlock>{`# 1. Create a backup from the dashboard Backups page.
-# 2. Download the verified archive (or import a signed release offline).
-sha256sum -c checksums.txt
-tar -xzf monitoring-server-linux-amd64.tar.gz
-# 3. Stop the service, replace the application directory, keeping DATA_DIR,
-# DATABASE_PATH, BACKUP_DIR, ARTIFACT_CACHE_DIR and the read-only artifacts mount.
-sudo systemctl stop monitoring
-sudo systemctl start monitoring
-sudo systemctl status monitoring`}</CodeBlock>
+        <p>
+          For manual upgrades, verify a database backup and preserve the environment and keys.
+          Verify the signed catalog and the archive for this host architecture. Stage it separately.
+          Stop enabled workers and the installed server unit. Switch only application files, start
+          the server, check /api/v1/ready and the expected version, then start the matching workers.
+        </p>
         <p className="text-muted-foreground">
           Native archives are runtime-dependent and require Bun &gt;= 1.3 on the host; they are not
           standalone executables. Migrations run at startup. Restore the pre-upgrade backup before
@@ -160,10 +158,9 @@ export function ServerUpdateCard({
       <Card>
         <CardHeader className="flex-row items-start justify-between gap-2">
           <div>
-            <CardTitle className="text-sm">Monitoring server</CardTitle>
+            <CardTitle className="text-sm">Rackonte Server</CardTitle>
             <CardDescription>
-              Installed release, compatibility and installation-specific upgrade guidance. The
-              dashboard never replaces the server automatically.
+              Review the installed build, release compatibility and recovery requirements.
             </CardDescription>
           </div>
           <UpdateStatusBadge state={server.state} />

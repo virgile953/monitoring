@@ -365,7 +365,7 @@ export class SoftwareUpdatesService {
           ? [
               'Back up the SQLite database before upgrading.',
               'Review the target release notes, migration implications and rollback requirements.',
-              'Follow the installation-specific upgrade instructions; the dashboard never replaces the server automatically.',
+              'Use the approved coordinator or follow the manual instructions for this installation.',
             ]
           : [],
       rollbackNotes: serverRelease?.rollbackNotes ?? null,
