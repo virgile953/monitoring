@@ -9,6 +9,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { AgentUpdatesTable } from '@/features/software-updates/agent-updates-table'
 import { useSoftwareUpdateActions } from '@/features/software-updates/mutations'
 import { ReleaseInventory } from '@/features/software-updates/release-inventory'
+import { pendingKey, ServerControl } from '@/features/software-updates/server-control'
 import { ServerUpdateCard } from '@/features/software-updates/server-update-card'
 import { UpdateSettings } from '@/features/software-updates/update-settings'
 import { UpdatesOverview } from '@/features/software-updates/updates-overview'
@@ -27,7 +28,9 @@ function SoftwareUpdatesPage() {
   const session = useSessionQuery()
   const isAdmin = session.data?.user.role === 'admin'
   const actions = useSoftwareUpdateActions()
-  const [activeTab, setActiveTab] = useState('overview')
+  const [activeTab, setActiveTab] = useState(
+    sessionStorage.getItem(pendingKey) ? 'server' : 'overview',
+  )
   const overview = useQuery({
     queryKey: queryKeys.softwareUpdates.overview,
     queryFn: () => api.get<SoftwareUpdateOverviewDTO>('/software-updates/overview'),
@@ -42,8 +45,15 @@ function SoftwareUpdatesPage() {
     },
   })
 
+  if (!overview.data && sessionStorage.getItem(pendingKey))
+    return (
+      <p role="status">
+        Reconnecting to Rackonte. Check the coordinator journal if this continues.{' '}
+        <Button onClick={() => overview.refetch()}>Retry</Button>
+      </p>
+    )
   if (overview.isLoading) return <LoadingState />
-  if (overview.error) {
+  if (overview.error && !overview.data) {
     return <ErrorState error={overview.error} onRetry={() => overview.refetch()} />
   }
   const data = overview.data
@@ -94,6 +104,9 @@ function SoftwareUpdatesPage() {
           <UpdatesOverview data={data} onOpenTab={(tab) => setActiveTab(tab)} />
         </TabsContent>
         <TabsContent value="server" className="mt-3">
+          {isAdmin && data.serverUpdate.installationMethod === 'native-linux' ? (
+            <ServerControl server={data.serverUpdate} />
+          ) : null}
           <ServerUpdateCard server={data.serverUpdate} isAdmin={isAdmin} />
         </TabsContent>
         <TabsContent value="agents" className="mt-3">

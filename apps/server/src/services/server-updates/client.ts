@@ -34,7 +34,7 @@ export async function coordinator(config: AppConfig, order?: Order) {
       throw new SoftwareUpdateError(
         'coordinator_unavailable',
         'Check coordinator history before retrying.',
-        503,
+        502,
       )
     return { mode: 'unreachable', history: [] }
   }
