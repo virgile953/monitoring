@@ -1,12 +1,10 @@
 import { lookup } from 'node:dns/promises'
 import type { AppDatabase } from '@monitoring/database'
 import {
-  appSettings,
   machines,
   networkInterfaces,
   speedTests,
   speedtestMachineDefaults,
-  speedtestServers,
 } from '@monitoring/database'
 import type {
   SpeedtestLaunchOverrides,
@@ -17,12 +15,11 @@ import type {
   SpeedtestSettingsDTO,
 } from '@monitoring/protocol'
 import {
-  BUILTIN_SPEEDTEST_SERVERS,
   isSpeedtestActiveStatus,
   parsePortExpression,
   SPEEDTEST_PROVIDER_TYPES,
 } from '@monitoring/protocol'
-import { and, asc, desc, eq, gte, inArray, isNotNull } from 'drizzle-orm'
+import { and, desc, eq, gte, inArray, isNotNull } from 'drizzle-orm'
 import type { Logger } from '../logger.ts'
 import { getSettings, saveSettingsSection } from '../settings.ts'
 import {
@@ -35,15 +32,10 @@ import {
   serverCandidate,
   validateSettings,
 } from './speedtest/policy.ts'
-import {
-  mapServerRow,
-  normalizeServerInput,
-  sanitizeMachineOverrides,
-} from './speedtest/server-input.ts'
+import { sanitizeMachineOverrides } from './speedtest/server-input.ts'
+import { SpeedtestServerRegistry } from './speedtest/server-registry.ts'
 import { SpeedtestError } from './speedtest-errors.ts'
 import { checkTargetAddress, checkTargetHostSyntax } from './speedtest-validation.ts'
-
-const REGISTRY_SEED_KEY = 'speedtest.registry.seeded'
 
 export interface EffectiveSpeedtestConfig {
   settings: SpeedtestSettingsDTO
@@ -64,17 +56,23 @@ export interface SpeedtestTrafficEstimate {
 const PROVIDERS = new Set<string>(SPEEDTEST_PROVIDER_TYPES)
 
 export class SpeedtestSettingsService {
+  private readonly registry: SpeedtestServerRegistry
+
   constructor(
     private readonly db: AppDatabase,
     private readonly logger: Logger,
-  ) {}
+  ) {
+    this.registry = new SpeedtestServerRegistry(
+      db,
+      logger,
+      () => this.global(),
+      () => this.clearPreferredServer(),
+    )
+  }
 
   /** Idempotent factory seeding. A marker prevents recreating deleted entries. */
   seed(): void {
-    if (this.readSeedMarker()) return
-    const inserted = this.insertBuiltins()
-    this.writeSeedMarker()
-    this.logger.info('speedtest.registry.seeded', { servers: inserted })
+    this.registry.seed()
   }
 
   global(): SpeedtestSettingsDTO {
@@ -118,185 +116,43 @@ export class SpeedtestSettingsService {
   }
 
   listServers(): SpeedtestServerDTO[] {
-    return this.db
-      .select()
-      .from(speedtestServers)
-      .orderBy(asc(speedtestServers.priority), asc(speedtestServers.name))
-      .all()
-      .map(mapServerRow)
+    return this.registry.list()
   }
 
   server(id: string): SpeedtestServerDTO {
-    const row = this.db.select().from(speedtestServers).where(eq(speedtestServers.id, id)).get()
-    if (!row) throw new SpeedtestError('server_not_found', 'Speedtest server not found', 404)
-    return mapServerRow(row)
+    return this.registry.get(id)
   }
 
   createServer(input: SpeedtestServerInput): SpeedtestServerDTO {
-    const normalized = normalizeServerInput(input, this.global().maxExpandedPorts)
-    const existing = this.db
-      .select({ id: speedtestServers.id })
-      .from(speedtestServers)
-      .where(eq(speedtestServers.id, normalized.id))
-      .get()
-    if (existing) {
-      throw new SpeedtestError('server_exists', 'A server with this id already exists', 409)
-    }
-    const now = Date.now()
-    this.db
-      .insert(speedtestServers)
-      .values({ ...normalized, builtin: false, createdAt: now, updatedAt: now })
-      .run()
-    this.logger.info('speedtest.server.created', { serverId: normalized.id })
-    return this.server(normalized.id)
+    return this.registry.create(input)
   }
 
   updateServer(id: string, input: SpeedtestServerInput): SpeedtestServerDTO {
-    const existing = this.db
-      .select()
-      .from(speedtestServers)
-      .where(eq(speedtestServers.id, id))
-      .get()
-    if (!existing) throw new SpeedtestError('server_not_found', 'Speedtest server not found', 404)
-    const normalized = normalizeServerInput({ ...input, id }, this.global().maxExpandedPorts)
-    this.db
-      .update(speedtestServers)
-      .set({ ...normalized, updatedAt: Date.now() })
-      .where(eq(speedtestServers.id, id))
-      .run()
-    this.logger.info('speedtest.server.updated', { serverId: id })
-    return this.server(id)
+    return this.registry.update(id, input)
   }
 
   deleteServer(id: string): void {
-    const existing = this.db
-      .select({ id: speedtestServers.id })
-      .from(speedtestServers)
-      .where(eq(speedtestServers.id, id))
-      .get()
-    if (!existing) throw new SpeedtestError('server_not_found', 'Speedtest server not found', 404)
-    this.db.delete(speedtestServers).where(eq(speedtestServers.id, id)).run()
-    const settings = this.global()
-    if (settings.preferredServerId === id) {
-      saveSettingsSection(this.db, 'speedtest', { ...settings, preferredServerId: null }, null)
-    }
-    const machineRows = this.db.select().from(speedtestMachineDefaults).all()
-    for (const row of machineRows) {
-      const overrides = row.overrides as Partial<SpeedtestSettingsDTO>
-      if (overrides.preferredServerId !== id) continue
-      const next = { ...overrides }
-      delete next.preferredServerId
-      if (next.serverSelection === 'manual') next.serverSelection = 'automatic'
-      this.db
-        .update(speedtestMachineDefaults)
-        .set({ overrides: next, updatedAt: Date.now() })
-        .where(eq(speedtestMachineDefaults.machineId, row.machineId))
-        .run()
-    }
-    this.logger.info('speedtest.server.deleted', { serverId: id })
+    this.registry.delete(id)
   }
 
   duplicateServer(id: string): SpeedtestServerDTO {
-    const source = this.server(id)
-    let suffix = 1
-    let nextId = `${source.id}-copy`
-    while (
-      this.db
-        .select({ id: speedtestServers.id })
-        .from(speedtestServers)
-        .where(eq(speedtestServers.id, nextId))
-        .get()
-    ) {
-      suffix += 1
-      nextId = `${source.id}-copy-${suffix}`
-    }
-    const maxPriority = this.db
-      .select({ priority: speedtestServers.priority })
-      .from(speedtestServers)
-      .orderBy(desc(speedtestServers.priority))
-      .limit(1)
-      .get()
-    return this.createServer({
-      ...source,
-      id: nextId,
-      name: `${source.name} (copy)`,
-      priority: (maxPriority?.priority ?? source.priority) + 10,
-    })
+    return this.registry.duplicate(id)
   }
 
   setEnabled(id: string, enabled: boolean): SpeedtestServerDTO {
-    this.server(id)
-    this.db
-      .update(speedtestServers)
-      .set({ enabled, updatedAt: Date.now() })
-      .where(eq(speedtestServers.id, id))
-      .run()
-    this.logger.info('speedtest.server.enabled', { serverId: id, enabled })
-    return this.server(id)
+    return this.registry.setEnabled(id, enabled)
   }
 
   reorder(ids: string[]): SpeedtestServerDTO[] {
-    if (!Array.isArray(ids) || !ids.length) {
-      throw new SpeedtestError('invalid_configuration', 'A server order is required', 422)
-    }
-    if (new Set(ids).size !== ids.length) {
-      throw new SpeedtestError('invalid_configuration', 'Duplicate server id in order', 422)
-    }
-    const existing = this.listServers()
-    const known = new Set(existing.map((server) => server.id))
-    for (const id of ids) {
-      if (!known.has(id)) {
-        throw new SpeedtestError('invalid_configuration', `Unknown server ${id}`, 422)
-      }
-    }
-    const ordered = [
-      ...ids,
-      ...existing.map((server) => server.id).filter((id) => !ids.includes(id)),
-    ]
-    this.db.transaction((tx) => {
-      ordered.forEach((id, index) => {
-        tx.update(speedtestServers)
-          .set({ priority: (index + 1) * 10, updatedAt: Date.now() })
-          .where(eq(speedtestServers.id, id))
-          .run()
-      })
-    })
-    return this.listServers()
+    return this.registry.reorder(ids)
   }
 
   restoreBuiltins(): { inserted: number } {
-    const inserted = this.insertBuiltins()
-    this.logger.info('speedtest.registry.restored', { inserted })
-    return { inserted }
+    return this.registry.restoreBuiltins()
   }
 
   resetRegistry(): { servers: number } {
-    this.db.delete(speedtestServers).run()
-    this.insertBuiltins()
-    const settings = this.global()
-    if (
-      settings.preferredServerId &&
-      !BUILTIN_SPEEDTEST_SERVERS.some((server) => server.id === settings.preferredServerId)
-    ) {
-      saveSettingsSection(this.db, 'speedtest', { ...settings, preferredServerId: null }, null)
-    }
-    const builtinIds = new Set(BUILTIN_SPEEDTEST_SERVERS.map((server) => server.id))
-    const machineRows = this.db.select().from(speedtestMachineDefaults).all()
-    for (const row of machineRows) {
-      const overrides = row.overrides as Partial<SpeedtestSettingsDTO>
-      if (!overrides.preferredServerId || builtinIds.has(overrides.preferredServerId)) continue
-      const next = { ...overrides }
-      delete next.preferredServerId
-      if (next.serverSelection === 'manual') next.serverSelection = 'automatic'
-      this.db
-        .update(speedtestMachineDefaults)
-        .set({ overrides: next, updatedAt: Date.now() })
-        .where(eq(speedtestMachineDefaults.machineId, row.machineId))
-        .run()
-    }
-    this.writeSeedMarker()
-    this.logger.info('speedtest.registry.reset', { servers: BUILTIN_SPEEDTEST_SERVERS.length })
-    return { servers: BUILTIN_SPEEDTEST_SERVERS.length }
+    return this.registry.reset()
   }
 
   machineDefaults(machineId: string): SpeedtestMachineDefaultsDTO {
@@ -370,7 +226,7 @@ export class SpeedtestSettingsService {
         provider = 'internal-http'
       } else if (provider === 'custom') {
         provider = 'custom'
-      } else if (this.serverExists(provider as string)) {
+      } else if (this.registry.exists(provider as string)) {
         selectedServerId = provider as string
         provider = 'external-iperf3'
         legacyManual = true
@@ -704,13 +560,7 @@ export class SpeedtestSettingsService {
   }
 
   private serverExists(id: string): boolean {
-    return Boolean(
-      this.db
-        .select({ id: speedtestServers.id })
-        .from(speedtestServers)
-        .where(eq(speedtestServers.id, id))
-        .get(),
-    )
+    return this.registry.exists(id)
   }
 
   private machineInterfaceSpeed(machineId: string, interfaceName: string | null): number | null {
@@ -793,65 +643,9 @@ export class SpeedtestSettingsService {
     return stats
   }
 
-  private insertBuiltins(): number {
-    const now = Date.now()
-    let inserted = 0
-    this.db.transaction((tx) => {
-      for (const server of BUILTIN_SPEEDTEST_SERVERS) {
-        const existing = tx
-          .select({ id: speedtestServers.id })
-          .from(speedtestServers)
-          .where(eq(speedtestServers.id, server.id))
-          .get()
-        if (existing) continue
-        tx.insert(speedtestServers)
-          .values({
-            id: server.id,
-            name: server.name,
-            provider: server.provider,
-            host: server.host,
-            portExpression: server.portExpression,
-            transports: server.transports,
-            country: server.country,
-            city: server.city,
-            region: server.region,
-            capacityMbps: server.capacityMbps,
-            ipVersions: server.ipVersions,
-            directions: server.directions,
-            maxDurationSeconds: server.maxDurationSeconds,
-            maxStreams: server.maxStreams,
-            maxBitrateMbps: server.maxBitrateMbps,
-            priority: server.priority,
-            enabled: server.enabled,
-            classification: server.classification,
-            documentationUrl: server.documentationUrl,
-            notes: server.notes,
-            builtin: true,
-            createdAt: now,
-            updatedAt: now,
-          })
-          .run()
-        inserted += 1
-      }
-    })
-    return inserted
-  }
-
-  private readSeedMarker(): string | null {
-    const row = this.db
-      .select({ value: appSettings.value })
-      .from(appSettings)
-      .where(eq(appSettings.key, REGISTRY_SEED_KEY))
-      .get()
-    return row ? String(row.value) : null
-  }
-
-  private writeSeedMarker(): void {
-    this.db
-      .insert(appSettings)
-      .values({ key: REGISTRY_SEED_KEY, value: new Date().toISOString() })
-      .onConflictDoNothing()
-      .run()
+  private clearPreferredServer(): void {
+    const settings = this.global()
+    saveSettingsSection(this.db, 'speedtest', { ...settings, preferredServerId: null }, null)
   }
 
   private requireMachine(id: string) {
