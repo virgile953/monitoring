@@ -59,6 +59,17 @@ is the documented template. `bun run setup` generates local secrets and must
 preserve existing values. Production requires real secrets and HTTPS unless
 explicitly overridden for an isolated local test.
 
+`OPERATING_MODE` selects `monitoring` (default), `managed` or `provisioning`.
+New installations default to monitoring-only; management operations require
+`managed` or `provisioning`, and install/update/rollback provisioning jobs
+require `provisioning`. Legacy `PROVISIONING_ENABLED=true` maps to
+`provisioning` when `OPERATING_MODE` is unset. Central authorization and
+reason codes live in `apps/server/src/security/permissions.ts`; route policy is
+canonical in `tests/route-policy.ts`. Sensitive mutations require a fresh session
+(<24h), and `authentication.twoFactorRequiredForAdmins` can require enrolled
+TOTP for administrators. See `docs/security-architecture.md`,
+`docs/permissions.md`, `docs/secrets.md` and `docs/privacy.md`.
+
 The dashboard listener serves the API and `/ws/dashboard`; the agent ingress
 listener serves enrollment, `/ws/agent`, health, and ticket-gated speedtest
 transfer. Agents always connect outbound. The privileged provisioner is a
@@ -134,7 +145,13 @@ speedtests, use production credentials, or deploy/publish artifacts.
 
 Keep `docs/architecture.md`, `docs/agent-protocol.md`,
 `docs/agent-compatibility.md`, `docs/benchmarks.md`, and `docs/development.md`
-consistent with the code. Update protocol docs when wire behavior changes and
-record benchmark methodology and limitations rather than only headline numbers.
+consistent with the code. Also maintain the security and operations docs when
+behavior changes: `SECURITY.md`, `docs/security.md`,
+`docs/security-architecture.md`, `docs/permissions.md`, `docs/secrets.md`,
+`docs/privacy.md`, `docs/external-interactions.md`, `docs/machine-identity.md`,
+`docs/release-signing.md`, `docs/backups.md`, `docs/deployment.md`,
+`docs/limitations.md`, `docs/secrets.md` and `docs/dependencies.md`. Update
+protocol docs when wire behavior changes and record benchmark methodology and
+limitations rather than only headline numbers.
 Complexity reports support review; they are not a target to game by splitting
 files mechanically.

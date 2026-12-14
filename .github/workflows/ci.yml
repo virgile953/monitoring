@@ -32,8 +32,11 @@ jobs:
       - name: Set up Go for protocol fixtures
         uses: actions/setup-go@v5
         with:
-          go-version-file: apps/agent/go.mod
+          go-version: "1.27.5"
           cache-dependency-path: apps/agent/go.sum
+
+      - name: Production dependency audit
+        run: bun run audit
 
       - name: Verify formatting
         run: bun run format:check
@@ -67,8 +70,14 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: apps/agent/go.mod
+          go-version: "1.27.5"
           cache-dependency-path: apps/agent/go.sum
+
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+
+      - name: Go vulnerability check
+        run: govulncheck ./...
 
       - name: Verify formatting
         run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
@@ -111,3 +120,37 @@ jobs:
 
       - name: Runtime smoke test
         run: bun run test:docker -- --skip-build --image=monitoring:ci
+
+  dependency-review:
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Review dependency changes
+        uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: never
+
+  secret-scan:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Scan for committed secrets
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: false

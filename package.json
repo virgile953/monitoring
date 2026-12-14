@@ -31,6 +31,7 @@
     "test:docker": "bun run scripts/docker-smoke.ts",
     "test:onboarding": "bun run scripts/onboarding-smoke.ts",
     "test:api-compat": "bun run scripts/api-compat.ts",
+    "audit": "bun audit --production",
     "test:go": "go -C apps/agent test ./...",
     "test:go:race": "go -C apps/agent test -race ./...",
     "go:vet": "go -C apps/agent vet ./...",
