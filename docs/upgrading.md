@@ -20,13 +20,11 @@ backups and verified artifact cache, and keep operator artifacts mounted read-on
 
 ```bash
 # 1. Create and verify a backup in the dashboard (Backups page).
-export MONITORING_IMAGE="<registry-or-local-image>"
-export MONITORING_VERSION="<target-version>"
+# Save MONITORING_IMAGE and MONITORING_VERSION in the existing project .env file.
+# Preserve project name, file, volumes and existing profiles. Verify the digest.
 docker compose -f deploy/docker/compose.production.yaml pull
 docker compose -f deploy/docker/compose.production.yaml up -d
 docker compose -f deploy/docker/compose.production.yaml ps
-# Optional worker profiles:
-docker compose -f deploy/docker/compose.production.yaml --profile provisioning --profile backup up -d
 ```
 
 The dashboard listener and agent ingress stay separate listeners; the optional provisioning worker
