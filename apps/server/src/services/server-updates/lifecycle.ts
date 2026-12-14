@@ -94,6 +94,7 @@ export class Lifecycle {
         throw Error('Conflict')
       return
     }
+    if (this.busy) throw Error('Update in progress')
     const plan = this.adapter.inspect(order.actor)
     if (
       order.target !== plan.target ||

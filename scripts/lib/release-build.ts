@@ -277,7 +277,10 @@ async function stageServer(
   const stage = join(stageParent, stageName)
   await mkdir(stage, { recursive: true })
   await writeJson(join(stage, 'package.json'), serverPackageJson(options))
-  await copyFile(join(root, 'version.json'), join(stage, 'version.json'))
+  await writeJson(join(stage, 'version.json'), {
+    ...JSON.parse(await readFile(join(root, 'version.json'), 'utf8')),
+    server: options.version,
+  })
 
   const serverDist = join(root, 'apps/server/dist')
   for (const name of ['index.js', 'provisioner.js', 'backup-worker.js']) {
@@ -332,6 +335,8 @@ exec bun apps/server/dist/index.js "$@"
   // Keep the runtime-dependent launcher executable after normalizing the rest
   // of the archive tree to deterministic non-executable file permissions.
   chmodSync(join(stage, 'bin/monitoring-server'), 0o755)
+  await copyFile(join(stage, 'bin/monitoring-server'), join(stage, 'bin/rackonte'))
+  chmodSync(join(stage, 'bin/rackonte'), 0o755)
   return stage
 }
 

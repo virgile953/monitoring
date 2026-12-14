@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { Lifecycle, type Order } from '../apps/server/src/services/server-updates/lifecycle.ts'
 
 for (const outcome of ['completed', 'recovered', 'intervention', 'cancelled', 'failed']) {
-  test('durable native update ' + outcome, async () => {
+  test(`durable native update ${outcome}`, async () => {
     const dir = mkdtempSync(join(tmpdir(), 'rackonte-'))
     const path = join(dir, 'journal.db')
     const plan = { target: '0.1.2', from: '0.1.1', digest: 'a'.repeat(64), migration: '0011' }

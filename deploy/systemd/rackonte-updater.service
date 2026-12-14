@@ -1,0 +1,25 @@
+[Unit]
+Description=Rackonte native release coordinator
+After=local-fs.target
+
+[Service]
+User=rackonte-updater
+Group=rackonte-control
+Environment=RACKONTE_UPDATER=enabled
+WorkingDirectory=/var/lib/rackonte-updater
+ExecStart=/usr/bin/bun /usr/local/lib/rackonte-updater.js
+RuntimeDirectory=rackonte-updater
+RuntimeDirectoryMode=0750
+StateDirectory=rackonte-updater
+StateDirectoryMode=0700
+UMask=0077
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+ReadWritePaths=/opt/rackonte
+RestrictAddressFamilies=AF_UNIX AF_INET
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
