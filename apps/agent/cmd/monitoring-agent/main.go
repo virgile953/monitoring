@@ -24,7 +24,11 @@ func run(args []string) int {
 	for _, arg := range args {
 		switch arg {
 		case "--version", "-version":
-			fmt.Printf("monitoring-agent-go %s\n", buildinfo.Version)
+			if buildinfo.Commit != "" {
+				fmt.Printf("monitoring-agent-go %s (%s)\n", buildinfo.Version, buildinfo.Commit)
+			} else {
+				fmt.Printf("monitoring-agent-go %s\n", buildinfo.Version)
+			}
 			return 0
 		case "--help", "-help":
 			fmt.Println("Usage: monitoring-agent [--config PATH] [--version]")

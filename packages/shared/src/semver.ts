@@ -132,11 +132,12 @@ export function channelAccepts(
   installedChannel: ReleaseChannel,
   candidateChannel: ReleaseChannel,
 ): boolean {
-  if (candidateChannel === 'legacy') return installedChannel === 'legacy'
+  if (installedChannel === 'legacy') return candidateChannel === 'legacy'
+  if (candidateChannel === 'legacy') return false
   if (installedChannel === 'stable') return candidateChannel === 'stable'
   if (installedChannel === 'beta')
     return candidateChannel === 'stable' || candidateChannel === 'beta'
-  return candidateChannel === 'stable'
+  return false
 }
 
 export function isPrerelease(version: string): boolean {

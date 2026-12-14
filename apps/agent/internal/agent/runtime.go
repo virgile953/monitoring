@@ -156,6 +156,8 @@ func (runtime *Runtime) Start(parent context.Context) error {
 		"bootId":    runtime.bootID,
 		"sessionId": runtime.sessionID,
 		"version":   buildinfo.Version,
+		"commit":    buildinfo.Commit,
+		"builtAt":   buildinfo.BuildTimestamp,
 	})
 
 	var system protocol.SystemInventory

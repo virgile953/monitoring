@@ -7,3 +7,9 @@ package buildinfo
 //
 //	go build -ldflags "-X github.com/virgile953/monitoring/apps/agent/internal/buildinfo.Version=..."
 var Version = "0.6.3"
+
+// Commit and BuildTimestamp are optional metadata injected by release builds.
+var Commit = ""
+
+// BuildTimestamp is an RFC 3339 timestamp injected by release builds.
+var BuildTimestamp = ""

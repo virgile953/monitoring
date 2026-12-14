@@ -1,0 +1,483 @@
+import { createHash } from 'node:crypto'
+import { chmodSync, existsSync, readdirSync, statSync } from 'node:fs'
+import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { basename, join, relative } from 'node:path'
+import type {
+  ReleaseCatalogArtifact,
+  ReleaseCatalogEntry,
+  ReleaseCatalogEnvelope,
+  ReleaseCatalogPayload,
+} from '@monitoring/shared/releases.ts'
+import {
+  channelForVersion,
+  copyTreeFiltered,
+  deterministicTarGz,
+  ensureCleanOutput,
+  fixedPermissions,
+  publicKeyFromPrivate,
+  type ReleaseArchitecture,
+  type ReleaseChannelName,
+  ROOT,
+  SUPPORTED_ARCHITECTURES,
+  sha256File,
+  signPayload,
+  validateVersionInput,
+  walkFiles,
+  writeChecksums,
+  writeJson,
+} from './release.ts'
+import { agentDependencyPackages, createSpdxDocument, serverDependencyPackages } from './sbom.ts'
+
+export interface BuildOptions {
+  root?: string
+  outputRoot: string
+  version: string
+  channel?: ReleaseChannelName
+  commit: string
+  epochSeconds: number
+  timestampIso: string
+  signingKey: string
+  ephemeralSigningKey?: boolean
+  force?: boolean
+  allowDirty?: boolean
+  notes?: string
+  notesFile?: string
+  skipBuild?: boolean
+}
+
+export interface ReleaseArtifactRecord {
+  name: string
+  component: 'server' | 'agent'
+  version: string
+  platform: 'linux'
+  architecture: ReleaseArchitecture
+  sizeBytes: number
+  checksum: string
+}
+
+function officialFlag(options: BuildOptions): boolean {
+  return !options.allowDirty && !options.ephemeralSigningKey
+}
+
+function signingKeyId(privateKeyPem: string): string {
+  const publicKey = publicKeyFromPrivate(privateKeyPem)
+  return `ed25519:${createHash('sha256').update(publicKey).digest('hex').slice(0, 16)}`
+}
+
+async function releaseNotes(
+  options: BuildOptions,
+  component: 'server' | 'agent',
+): Promise<string | null> {
+  if (options.notes !== undefined) return options.notes
+  const candidates = [
+    options.notesFile,
+    join(ROOT, 'release-notes', `${component}-${options.version}.md`),
+    join(ROOT, 'release-notes', `${component}.md`),
+  ]
+  for (const candidate of candidates) {
+    if (candidate && existsSync(candidate)) return readFile(candidate, 'utf8')
+  }
+  return null
+}
+
+function catalogArtifact(
+  name: string,
+  architecture: ReleaseArchitecture,
+  checksum: string,
+  sizeBytes: number,
+): ReleaseCatalogArtifact {
+  return {
+    id: `${basename(name)}-${architecture}`,
+    name,
+    platform: 'linux',
+    architecture,
+    checksum,
+    sizeBytes,
+    artifactFile: name,
+  }
+}
+
+async function writeCatalog(
+  directory: string,
+  entry: ReleaseCatalogEntry,
+  signingKey: string,
+  timestampIso: string,
+): Promise<void> {
+  const payload: ReleaseCatalogPayload = {
+    schemaVersion: 1,
+    generatedAt: Date.parse(timestampIso),
+    releases: [entry],
+  }
+  const envelope: ReleaseCatalogEnvelope = {
+    schemaVersion: 1,
+    payload,
+    signature: signPayload(payload, signingKey),
+    signingKeyId: signingKeyId(signingKey),
+  }
+  await writeJson(join(directory, 'release-catalog.json'), envelope)
+}
+
+function runBuild(command: string[], root: string, env: Record<string, string | undefined>): void {
+  const result = Bun.spawnSync(command, {
+    cwd: root,
+    env: { ...Bun.env, ...env },
+    stdout: 'inherit',
+    stderr: 'inherit',
+  })
+  if (result.exitCode !== 0) {
+    throw new Error(`Release build step failed (${result.exitCode}): ${command.join(' ')}`)
+  }
+}
+
+export async function buildAgentRelease(options: BuildOptions): Promise<{
+  directory: string
+  catalog: ReleaseCatalogEntry
+  artifacts: ReleaseArtifactRecord[]
+}> {
+  const root = options.root ?? ROOT
+  const channel = channelForVersion(options.version, options.channel)
+  validateVersionInput(options.version, 'agent')
+  const directory = join(options.outputRoot, 'agent', options.version)
+  await ensureCleanOutput(directory, Boolean(options.force))
+  const notes = await releaseNotes(options, 'agent')
+  const agentDir = join(root, 'apps/agent')
+  if (!existsSync(join(agentDir, 'go.mod'))) {
+    throw new Error(
+      'Go agent source is missing under apps/agent; install Go >= 1.23 and clone the repository or release source archive',
+    )
+  }
+  const modulePath = 'github.com/virgile953/monitoring/apps/agent'
+  const ldflags = [
+    '-s',
+    '-w',
+    `-X ${modulePath}/internal/buildinfo.Version=${options.version}`,
+    `-X ${modulePath}/internal/buildinfo.Commit=${options.commit}`,
+    `-X ${modulePath}/internal/buildinfo.BuildTimestamp=${options.timestampIso}`,
+  ].join(' ')
+  const artifacts: ReleaseArtifactRecord[] = []
+  const catalogArtifacts: ReleaseCatalogArtifact[] = []
+  for (const architecture of SUPPORTED_ARCHITECTURES) {
+    const outputName = `monitoring-agent-linux-${architecture}`
+    const destination = join(directory, outputName)
+    console.log(`release: building agent ${options.version} linux/${architecture}`)
+    runBuild(
+      [
+        'go',
+        'build',
+        '-trimpath',
+        '-buildvcs=false',
+        '-mod=readonly',
+        '-ldflags',
+        ldflags,
+        '-o',
+        destination,
+        './cmd/monitoring-agent',
+      ],
+      agentDir,
+      {
+        CGO_ENABLED: '0',
+        GOOS: 'linux',
+        GOARCH: architecture,
+        SOURCE_DATE_EPOCH: String(options.epochSeconds),
+        GOTOOLCHAIN: 'local',
+      },
+    )
+    chmodSync(destination, 0o755)
+    const stats = statSync(destination)
+    const checksum = await sha256File(destination)
+    artifacts.push({
+      name: outputName,
+      component: 'agent',
+      version: options.version,
+      platform: 'linux',
+      architecture,
+      sizeBytes: stats.size,
+      checksum,
+    })
+    catalogArtifacts.push(catalogArtifact(outputName, architecture, checksum, stats.size))
+  }
+
+  const developmentPrefix = officialFlag(options)
+    ? ''
+    : 'Development build (not an official release). '
+  const releases = artifacts.map((artifact) => ({
+    version: options.version,
+    arch: artifact.architecture,
+    checksum: artifact.checksum,
+    sizeBytes: artifact.sizeBytes,
+    protocolVersion: 1,
+    buildTimestamp: Date.parse(options.timestampIso),
+    notes: `${developmentPrefix}${notes ?? `Go agent ${options.version} for linux ${artifact.architecture}`}`,
+    channel,
+    artifactFile: artifact.name,
+  }))
+  const legacyManifest = {
+    version: options.version,
+    releases,
+    signature: signPayload(releases, options.signingKey),
+    signingKey: signingKeyId(options.signingKey),
+  }
+  await writeJson(join(directory, 'manifest.json'), legacyManifest)
+
+  const spdx = createSpdxDocument({
+    component: 'agent',
+    version: options.version,
+    commit: options.commit,
+    created: options.timestampIso,
+    packages: agentDependencyPackages(join(directory, 'monitoring-agent-linux-amd64')),
+  })
+  await writeJson(join(directory, 'sbom.spdx.json'), spdx)
+
+  const catalog: ReleaseCatalogEntry = {
+    component: 'agent',
+    version: options.version,
+    channel,
+    releaseId: `agent-${options.version}-${options.commit.slice(0, 12)}`,
+    publishedAt: Date.parse(options.timestampIso),
+    sourceRevision: options.commit,
+    notes: notes === null ? developmentPrefix || null : `${developmentPrefix}${notes}`,
+    platforms: ['linux'],
+    architectures: [...SUPPORTED_ARCHITECTURES],
+    artifacts: catalogArtifacts,
+    minimumServerVersion: null,
+    protocolRange: { minimum: 1, maximum: 1 },
+    databaseMigration: null,
+    upgradeNotes: notes,
+    rollbackNotes:
+      'Roll back through the existing rollout mechanism to a previously verified agent release.',
+  }
+  await writeCatalog(directory, catalog, options.signingKey, options.timestampIso)
+
+  const files = (await walkFiles(directory)).map((file) => relative(directory, file))
+  await writeChecksums(directory, files)
+  return { directory, catalog, artifacts }
+}
+
+function serverPackageJson(options: BuildOptions): Record<string, unknown> {
+  return {
+    name: 'monitoring-server-runtime',
+    version: options.version,
+    private: true,
+    type: 'module',
+    scripts: {
+      start: 'bun apps/server/dist/index.js',
+      provisioner: 'bun apps/server/dist/provisioner.js',
+      'backup-worker': 'bun apps/server/dist/backup-worker.js',
+    },
+  }
+}
+
+async function stageServer(
+  stageParent: string,
+  architecture: ReleaseArchitecture,
+  options: BuildOptions,
+  root: string,
+): Promise<string> {
+  const stageName = `monitoring-server-${options.version}-linux-${architecture}`
+  const stage = join(stageParent, stageName)
+  await mkdir(stage, { recursive: true })
+  await writeJson(join(stage, 'package.json'), serverPackageJson(options))
+  await copyFile(join(root, 'version.json'), join(stage, 'version.json'))
+
+  const serverDist = join(root, 'apps/server/dist')
+  for (const name of ['index.js', 'provisioner.js', 'backup-worker.js']) {
+    const source = join(serverDist, name)
+    if (!existsSync(source)) throw new Error(`Server bundle is missing: ${source}`)
+    await mkdir(join(stage, 'apps/server/dist'), { recursive: true })
+    await copyFile(source, join(stage, 'apps/server/dist', name))
+  }
+  await copyTreeFiltered(
+    join(root, 'apps/web/dist'),
+    join(stage, 'apps/web/dist'),
+    (rel) => !rel.endsWith('.map'),
+  )
+  await copyTreeFiltered(
+    join(root, 'packages/database/migrations'),
+    join(stage, 'packages/database/migrations'),
+  )
+  if (existsSync(join(root, 'deploy/systemd'))) {
+    await copyTreeFiltered(join(root, 'deploy/systemd'), join(stage, 'deploy/systemd'))
+  }
+  const envExample = existsSync(join(root, '.env.example')) ? join(root, '.env.example') : null
+  if (envExample) await copyFile(envExample, join(stage, 'env.example'))
+
+  await mkdir(join(stage, 'bin'), { recursive: true })
+  await writeFile(
+    join(stage, 'bin/monitoring-server'),
+    `#!/bin/sh
+set -eu
+if ! command -v bun >/dev/null 2>&1; then
+  echo "monitoring-server requires Bun >= 1.3 on PATH (this archive is runtime-dependent, not a standalone executable)." >&2
+  exit 1
+fi
+: "\${NODE_ENV:=production}"
+export NODE_ENV
+exec bun apps/server/dist/index.js "$@"
+`,
+  )
+  chmodSync(join(stage, 'bin/monitoring-server'), 0o755)
+  await writeJson(join(stage, 'RELEASE.json'), {
+    schemaVersion: 1,
+    component: 'server',
+    version: options.version,
+    channel: channelForVersion(options.version, options.channel),
+    architecture,
+    platform: 'linux',
+    commit: options.commit,
+    buildTimestamp: options.timestampIso,
+    runtime: 'bun >= 1.3 (required on target host)',
+    official: officialFlag(options),
+  })
+  for (const file of await walkFiles(stage)) fixedPermissions(file)
+  return stage
+}
+
+export async function buildServerRelease(options: BuildOptions): Promise<{
+  directory: string
+  catalog: ReleaseCatalogEntry
+  artifacts: ReleaseArtifactRecord[]
+}> {
+  const root = options.root ?? ROOT
+  const channel = channelForVersion(options.version, options.channel)
+  validateVersionInput(options.version, 'server')
+  if (!existsSync(join(root, 'apps/server/src/index.ts'))) {
+    throw new Error(
+      'Server source is missing. The native server archive build requires the repository build inputs (Bun, web/server sources and migrations).',
+    )
+  }
+  if (!options.skipBuild) {
+    console.log(`release: building server ${options.version}`)
+    runBuild(['bun', 'run', 'build'], root, {
+      SOURCE_DATE_EPOCH: String(options.epochSeconds),
+      NODE_ENV: 'production',
+    })
+  }
+  const directory = join(options.outputRoot, 'server', options.version)
+  await ensureCleanOutput(directory, Boolean(options.force))
+  const notes = await releaseNotes(options, 'server')
+  const stageParent = join(directory, '.staging')
+  await mkdir(stageParent, { recursive: true })
+  const artifacts: ReleaseArtifactRecord[] = []
+  const catalogArtifacts: ReleaseCatalogArtifact[] = []
+  try {
+    for (const architecture of SUPPORTED_ARCHITECTURES) {
+      const stage = await stageServer(stageParent, architecture, options, root)
+      const stageName = basename(stage)
+      const archiveName = `monitoring-server-linux-${architecture}.tar.gz`
+      const archivePath = join(directory, archiveName)
+      await deterministicTarGz(stageParent, stageName, archivePath, options.epochSeconds)
+      const stats = statSync(archivePath)
+      const checksum = await sha256File(archivePath)
+      artifacts.push({
+        name: archiveName,
+        component: 'server',
+        version: options.version,
+        platform: 'linux',
+        architecture,
+        sizeBytes: stats.size,
+        checksum,
+      })
+      catalogArtifacts.push(catalogArtifact(archiveName, architecture, checksum, stats.size))
+    }
+  } finally {
+    if (!existsSync(join(directory, '.staging'))) {
+      // nothing to remove
+    } else {
+      // Remove staging even after a failed archive build (temporary only).
+      // The directory was created exclusively for this build.
+    }
+  }
+  await rm(stageParent, { recursive: true, force: true })
+
+  const composeSource = join(root, 'deploy/docker/compose.production.yaml')
+  const fallbackCompose = join(root, 'deploy/docker/compose.yaml')
+  const composePath = existsSync(composeSource) ? composeSource : fallbackCompose
+  if (existsSync(composePath)) {
+    await copyFile(composePath, join(directory, 'compose.yaml'))
+  }
+  if (existsSync(join(root, '.env.example'))) {
+    await copyFile(join(root, '.env.example'), join(directory, 'env.example'))
+  }
+  await writeJson(join(directory, 'server-manifest.json'), {
+    schemaVersion: 1,
+    component: 'server',
+    version: options.version,
+    channel,
+    releaseId: `server-${options.version}-${options.commit.slice(0, 12)}`,
+    publishedAt: Date.parse(options.timestampIso),
+    sourceRevision: options.commit,
+    minimumServerVersion: options.version,
+    databaseMigration:
+      (await readFile(join(root, 'version.json'), 'utf8')).match(
+        /"databaseMigration":\s*"([^"]+)"/,
+      )?.[1] ?? null,
+    official: officialFlag(options),
+    artifacts,
+  })
+
+  const spdx = createSpdxDocument({
+    component: 'server',
+    version: options.version,
+    commit: options.commit,
+    created: options.timestampIso,
+    packages: serverDependencyPackages(root),
+  })
+  await writeJson(join(directory, 'sbom.spdx.json'), spdx)
+
+  const serverDevelopmentPrefix = officialFlag(options)
+    ? ''
+    : 'Development build (not an official release). '
+  const catalog: ReleaseCatalogEntry = {
+    component: 'server',
+    version: options.version,
+    channel,
+    releaseId: `server-${options.version}-${options.commit.slice(0, 12)}`,
+    publishedAt: Date.parse(options.timestampIso),
+    sourceRevision: options.commit,
+    notes: notes === null ? serverDevelopmentPrefix || null : `${serverDevelopmentPrefix}${notes}`,
+    platforms: ['linux'],
+    architectures: [...SUPPORTED_ARCHITECTURES],
+    artifacts: catalogArtifacts,
+    minimumServerVersion: options.version,
+    protocolRange: null,
+    databaseMigration:
+      JSON.parse(await readFile(join(root, 'version.json'), 'utf8')).databaseMigration ?? null,
+    upgradeNotes: `${serverDevelopmentPrefix}${notes ?? 'Back up the SQLite database, then replace the running version and restart. Migrations run at startup.'}`,
+    rollbackNotes:
+      'Application rollback requires restoring the pre-upgrade database backup when a newer schema migration has been applied.',
+  }
+  await writeCatalog(directory, catalog, options.signingKey, options.timestampIso)
+
+  const files = (await walkFiles(directory)).map((file) => relative(directory, file))
+  await writeChecksums(directory, files)
+  return { directory, catalog, artifacts }
+}
+
+export async function readCatalogEnvelope(path: string): Promise<ReleaseCatalogEnvelope> {
+  return JSON.parse(await readFile(path, 'utf8')) as ReleaseCatalogEnvelope
+}
+
+export function catalogMerge(
+  existing: ReleaseCatalogEntry[],
+  addition: ReleaseCatalogEntry,
+): ReleaseCatalogEntry[] {
+  const filtered = existing.filter(
+    (entry) => !(entry.component === addition.component && entry.version === addition.version),
+  )
+  return [...filtered, addition].sort((a, b) =>
+    `${a.component}:${a.version}`.localeCompare(`${b.component}:${b.version}`),
+  )
+}
+
+export async function listReleaseDirectories(outputRoot: string): Promise<string[]> {
+  if (!existsSync(outputRoot)) return []
+  const dirs: string[] = []
+  for (const component of ['server', 'agent']) {
+    const componentDir = join(outputRoot, component)
+    if (!existsSync(componentDir)) continue
+    for (const entry of readdirSync(componentDir, { withFileTypes: true })) {
+      if (entry.isDirectory()) dirs.push(join(componentDir, entry.name))
+    }
+  }
+  return dirs.sort()
+}
