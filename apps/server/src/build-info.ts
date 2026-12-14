@@ -19,7 +19,7 @@ const FALLBACK_VERSION: VersionManifest = {
   agent: '0.6.3',
   api: 'v1',
   agentProtocol: 1,
-  databaseMigration: '0010_agent_configuration',
+  databaseMigration: '0011_software_updates',
   releaseCatalogSchema: 1,
   releaseManifestSchema: 1,
 }
