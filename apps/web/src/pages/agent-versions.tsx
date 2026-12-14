@@ -33,7 +33,8 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { api, queryKeys } from '@/lib/api'
-import { rootRoute, useSessionQuery } from '@/routes/root'
+import { useSessionQuery } from '@/lib/session'
+import { rootRoute } from '@/routes/root'
 
 export const agentVersionsRoute = createRoute({
   getParentRoute: () => rootRoute,

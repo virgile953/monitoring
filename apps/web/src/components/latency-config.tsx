@@ -19,7 +19,7 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { api, type MachineListResponse, queryKeys } from '@/lib/api'
-import { useSessionQuery } from '@/routes/root'
+import { useSessionQuery } from '@/lib/session'
 
 export function LatencyPanel({ matrix }: { matrix: LatencyMatrixDTO }) {
   const queryClient = useQueryClient()

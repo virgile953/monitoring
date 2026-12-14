@@ -37,8 +37,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useLive } from '@/hooks/use-live'
 import { useTheme } from '@/hooks/use-theme'
 import { api, queryKeys } from '@/lib/api'
+import { useCurrentPath, useSessionQuery } from '@/lib/session'
 import { cn } from '@/lib/utils'
-import { useCurrentPath, useSessionQuery } from '@/routes/root'
 
 const groups = [
   {

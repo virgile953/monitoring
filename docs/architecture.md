@@ -1,20 +1,53 @@
 # Architecture
 
+## Server composition
+
+`apps/server/src/index.ts` owns the process lifecycle: it starts the two Bun listeners, the
+in-process workers and the shutdown sequence. `apps/server/src/app.ts` composes Hono middleware and
+domain route modules; routes validate and authorize a request, then call an owning service.
+
+```text
+dashboard listener :3000          agent ingress :3001
+  /api/v1/*  /ws/dashboard          /ws/agent  /speedtest/*  /api/v1/agents/enroll
+        │                                  │
+        └──────────────┬───────────────────┘
+                       ▼
+             Hono app + auth middleware
+                       ▼
+        modules/<domain>/routes.ts  (HTTP shape, policy)
+                       ▼
+        services/<domain>.ts + services/<domain>/
+             (decisions, persistence, lifecycle)
+                       ▼
+     packages/database (Drizzle schema) ── SQLite WAL
+```
+
+Domain modules are deliberately thin. Cross-domain reads that need a stable shape live in a named
+view service (`services/monitoring-views.ts`, `telemetry/history-reads.ts`) rather than inside a
+route. The allowed dependency direction is `modules → services → packages/database`; packages never
+import application code, and the web app never imports server or database modules. `bun run
+quality:check` enforces the boundary and circular-import rules.
+
+`apps/server/src/context.ts` composes the service graph once. Services receive the database, logger
+and configuration explicitly; they are not global singletons. Shared helpers stay small and
+domain-neutral in `packages/shared` and `packages/protocol`.
+
 ## Process model
 
 Two listeners run from one Bun process:
 
-| Listener           |          Default | Purpose                                                                                 |
-| ------------------ | ---------------: | --------------------------------------------------------------------------------------- |
-| Application        | `127.0.0.1:3000` | React frontend, `/api/v1`, Better Auth, `/ws/dashboard`                                 |
-| Agent ingress      | `127.0.0.1:3001` | authenticated enrollment proxy, `/ws/agent`, legacy one-time `/speedtest/*` transfers   |
-| Speedtest registry |           SQLite | persistent external iperf3 servers, global settings, per-machine defaults and snapshots |
+| Listener      |          Default | Purpose                                                                               |
+| ------------- | ---------------: | ------------------------------------------------------------------------------------- |
+| Application   | `127.0.0.1:3000` | React frontend, `/api/v1`, Better Auth, `/ws/dashboard`                               |
+| Agent ingress | `127.0.0.1:3001` | authenticated enrollment proxy, `/ws/agent`, legacy one-time `/speedtest/*` transfers |
+| Provisioner   |      no listener | optional privileged worker for SSH provisioning and agent installation                |
 
 The dashboard listener never accepts agent sockets and the agent listener serves no dashboard
 assets. A reverse proxy maps them to separate hostnames; Tailscale ACLs can restrict agent ingress
 to machines tagged as monitored. `apps/server/src/provisioner.ts` is a second, optional process
 that shares SQLite and the enrollment service but has no HTTP listener. It is the only component
-that opens SSH connections.
+that opens SSH connections. Speedtest servers, global settings, per-machine defaults and snapshots
+are persisted in SQLite and owned by the speedtest domain, not by a separate service.
 
 The monitoring host runs the same agent as every other machine; there is no special local-only
 telemetry path.
@@ -31,6 +64,12 @@ Collectors run in independent goroutines with hard deadlines, and filesystem col
 `/proc/self/mounts` before statfs, skipping NFS/CIFS/SMB/FUSE-remote mounts. This keeps heartbeat and
 WebSocket handling alive when a NAS mount is unavailable; see
 [`apps/agent/README.md`](../apps/agent/README.md) for parity and remaining differences.
+
+The agent accepts `config` messages and applies a semantic diff: unchanged values do not restart
+collectors, non-positive intervals are ignored individually, an invalid mixed update leaves the last
+valid configuration in place, and explicit empty lists differ from absent lists. The current server
+sends an empty initial configuration in `hello_ok` and does not yet publish live configuration
+updates; local `agent.json` changes still require a restart.
 
 `deploy/systemd/monitoring-agent.service` starts whichever signed binary is installed at
 `/usr/local/bin/monitoring-agent`, so hosts that previously ran the TypeScript agent keep the same
@@ -61,22 +100,70 @@ Linux /proc /sys / sysfs ──► collectors ──► agent buffers ──► 
   snapshot, the durable JSON snapshot is throttled, and one-minute history keeps the busiest and
   largest processes. PID reuse is disambiguated by process start time.
 
+### WebSocket lifecycle
+
+Agent and dashboard sockets have separate owners in
+[`apps/server/src/realtime.ts`](../apps/server/src/realtime.ts) and its `realtime/` modules. Each
+socket is registered by identity, replaced sessions end the previous socket, and cleanup is guarded
+so an old connection cannot remove a newer session. Sends are bounded: a slow client that accumulates
+more than 1.5 MB is closed with a retryable code instead of growing an unbounded queue. Agent frames
+are rate-limited and JSON-validated before dispatch. Dashboard subscriptions are removed on close,
+and shutdown closes every socket and waits for the service lifecycle.
+
+The browser owns one dashboard connection in `hooks/use-live.tsx`, independent of component renders.
+Components subscribe to the data they render; navigation does not open per-page sockets. Live samples
+are bounded per machine, duplicate timestamps replace the previous point, and late messages for a
+different machine are ignored.
+
 ## Shared protocol
 
 `packages/protocol` contains versioned Zod schemas for agent→server, server→agent, dashboard
 messages and DTOs. `PROTOCOL_VERSION` is 1. Incompatible agents receive a fatal
 `protocol_mismatch` error; they do not get silently degraded.
 
-Cross-language behaviour is pinned by checked-in server fixtures plus agent messages serialized
-from the real Go structs; `bun run test:protocol` validates both directions. Message semantics,
-units and evolution rules are in [agent-protocol.md](agent-protocol.md); the supported-version
-policy is in [agent-compatibility.md](agent-compatibility.md).
+Cross-language behaviour is tested at runtime in both directions. Server messages are built with the
+production constructors in `packages/protocol/src/server-messages.ts` and serialized through
+`encodeServerMessage`, which validates the payload with Zod before `JSON.stringify`; deterministic
+output is decoded by the real Go `ParseServerMessage`. Agent messages serialized from the real Go
+structs are validated by the TypeScript schemas. `bun run test:protocol` runs both directions, and
+checked-in fixtures remain as regression anchors. Message semantics, units and evolution rules are
+in [agent-protocol.md](agent-protocol.md); the supported-version policy is in
+[agent-compatibility.md](agent-compatibility.md).
 
 Agent announcement carries the persistent machine ID, hostname, versions, boot/session IDs, OS,
 architecture, collectors, interfaces, optional Tailscale information and a capability list
 (`commands`, `latency`, `speedtest`, `speedtest-fallback`, `wol-relay`). Capabilities describe
 optional support and never replace server-side authorization. The server rejects an announcement
 whose machine ID does not match the authenticated credential.
+
+## Compatibility verification
+
+Compatibility is checked at three levels:
+
+- `tests/route-policy.ts` classifies every HTTP endpoint and `tests/route-inventory.test.ts` (part of
+  `bun run test`) fails when a new route has no policy. `bun run test:api-compat --baseline <tree>`
+  compares representative HTTP responses between an isolated historical worktree and the current
+  application.
+- `bun run test:protocol` exercises the runtime TypeScript serializer against the Go decoder and
+  the Go emitter against the Zod schemas.
+- `bun run test:compatibility` builds the pre-refactoring Go agent from `6c6c90c/apps/agent-go` and
+  the current agent, then runs all four previous/current agent/server combinations against temporary
+  databases and loopback ports. It verifies enrollment, credential authentication, telemetry,
+  reconnection with the same machine identity, empty initial configuration and graceful shutdown.
+
+Database migrations are append-only. `packages/database/migrations` is the durable history; services
+read and write their own tables through Drizzle and never edit applied migrations. Historical
+compatibility is limited to the protocol v1 surface documented in
+[agent-compatibility.md](agent-compatibility.md); unknown capabilities grant no permissions.
+
+## Configuration ownership
+
+Runtime environment configuration is parsed once in `apps/server/src/config.ts` and the documented
+template is `.env.example`. Dashboard preferences and application settings live in `app_settings` and
+are owned by the settings service. Speedtest configuration is owned by the speedtest domain
+(`speedtest-settings.ts` and `services/speedtest/`), including server registry, defaults, ports and
+machine overrides. Agent-local configuration lives in `/etc/monitoring-agent/agent.json`; the server
+does not rewrite it remotely.
 
 ## Machine identity
 
@@ -122,19 +209,36 @@ default.
 
 ## Background jobs
 
-- Availability tick (5 s): receipt-time thresholds and maintenance windows.
-- Alert evaluation (15 s), notification delivery (5 s), synthetic monitors (5 s).
-- Aggregation (60 s): 1m from raw, then 15m, 1h, 1d; restart-safe watermarks.
-- Retention (hourly): rollup-gated deletion, checkpoint and incremental vacuum.
-- Backups: scheduled verified `VACUUM INTO` snapshots.
-- Provisioning worker: leases one persistent job at a time, renews a lease, recovers stale running
-  jobs and is cancellable between steps.
+In-process loops start in `index.ts` and stop during shutdown; the provisioner is the only privileged
+separate process.
+
+| Work                        | Cadence   | Owner                                               |
+| --------------------------- | --------- | --------------------------------------------------- |
+| Availability thresholds     | 5 s       | `services/availability.ts`                          |
+| Alert evaluation            | 15 s      | `services/alerts.ts`                                |
+| Notification delivery       | 5 s       | `services/notifications.ts`                         |
+| Synthetic monitors          | 5 s       | `services/monitors.ts`                              |
+| Aggregation                 | 60 s      | `services/aggregation.ts`                           |
+| Retention and vacuum        | hourly    | `services/retention.ts`                             |
+| Agent command dispatch      | event     | `services/agent-commands.ts`                        |
+| Latency plan refresh        | scheduled | `services/latency.ts`                               |
+| Speedtest progress/timeouts | scheduled | `services/speedtest.ts`                             |
+| Backups                     | scheduled | `services/backups.ts`                               |
+| SSH provisioning jobs       | leased    | `services/provisioning/worker/` in `provisioner.ts` |
+
+Aggregation is 1m from raw, then 15m, 1h, 1d with restart-safe watermarks. Retention is
+rollup-gated deletion, checkpoint and incremental vacuum. Backups are verified `VACUUM INTO`
+snapshots. Provisioning leases one persistent job at a time, renews its lease, recovers stale running
+jobs and is cancellable between steps. Demonstration mode disables every external worker at its
+execution boundary.
 
 ## Frontend
 
-React 19 with TanStack Router, Query, Table and Charts, plus official shadcn/ui components. The
-dashboard receives an authoritative snapshot after each WebSocket reconnect, then applies incremental
-events. Historical queries use a resolution chosen from the requested range. Live samples are kept in
+React 19 with TanStack Router, Query, Table and Charts, plus official shadcn/ui components. Query keys
+and invalidation factories live in `apps/web/src/lib/api.ts`; pages and feature panels use those
+factories rather than raw arrays, and mutations invalidate only the affected domain. The dashboard
+receives an authoritative snapshot after each WebSocket reconnect, then applies incremental events.
+Historical queries use a resolution chosen from the requested range. Live samples are kept in
 bounded per-machine rings and rendered only by subscribed components. History responses bucket every
 series onto one shared timeline and insert null points for missing runs of three or more buckets, so
 charts show a line break for an unavailable period instead of joining across it. Missing samples are

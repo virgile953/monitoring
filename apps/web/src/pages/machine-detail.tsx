@@ -31,10 +31,11 @@ import { useMachineTab, useTimeRangePreference } from '@/hooks/use-machine-prefe
 import { api, type HistoryResponse, type LatestTelemetryResponse, queryKeys } from '@/lib/api'
 import { detailSmoothingEnabled } from '@/lib/chart-preferences'
 import { isMachineTab } from '@/lib/machine-preferences'
+import { useSessionQuery } from '@/lib/session'
 import { AgentManagementPanel } from '@/pages/machine-management'
 import { OperationsPanel } from '@/pages/machine-operations'
 import { MachineProcesses } from '@/pages/machine-processes'
-import { rootRoute, useSessionQuery } from '@/routes/root'
+import { rootRoute } from '@/routes/root'
 
 export const machineDetailRoute = createRoute({
   getParentRoute: () => rootRoute,

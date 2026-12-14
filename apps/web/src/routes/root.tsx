@@ -1,19 +1,12 @@
 import type { QueryClient } from '@tanstack/react-query'
-import { useQuery } from '@tanstack/react-query'
-import {
-  createRootRouteWithContext,
-  Link,
-  Outlet,
-  useNavigate,
-  useRouterState,
-} from '@tanstack/react-router'
+import { createRootRouteWithContext, Link, Outlet, useNavigate } from '@tanstack/react-router'
 import { AlertTriangleIcon, HomeIcon, Loader2Icon } from 'lucide-react'
 import { useEffect } from 'react'
 import { AppShell } from '@/components/layout/app-shell'
 import { Button } from '@/components/ui/button'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { LiveProvider } from '@/hooks/use-live'
-import { queryKeys } from '@/lib/api'
+import { useCurrentPath, useSessionQuery } from '@/lib/session'
 
 export interface RouterContext {
   queryClient: QueryClient
@@ -87,23 +80,4 @@ function RootComponent() {
       </LiveProvider>
     </TooltipProvider>
   )
-}
-
-// Keeps the query client available for shell-level session data without prop drilling.
-export function useSessionQuery() {
-  return useQuery({
-    queryKey: queryKeys.session,
-    queryFn: async () => {
-      const response = await fetch('/api/v1/auth/me', { credentials: 'same-origin' })
-      if (!response.ok) return null
-      return (await response.json()) as {
-        user: { id: string; name: string; email: string; role: string }
-      }
-    },
-    staleTime: 30_000,
-  })
-}
-
-export function useCurrentPath(): string {
-  return useRouterState({ select: (state) => state.location.pathname })
 }
