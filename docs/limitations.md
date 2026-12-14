@@ -15,11 +15,13 @@ enabled or presented as complete.
   proxy is not bundled.
 - **SMART health is reported as unavailable.** Implementing it requires a separate restricted helper
   and capability design; the agent does not run as root.
-- **Agent configuration supports live collector and interval updates for the Go agent.** CPU, memory,
-  network, heartbeat and other collector intervals, enabled collectors, monitored services and
-  accounting interfaces are applied on the next configuration message without restarting. Invalid
-  values are ignored and the last valid configuration remains active. Agents older than 0.6.0 may not
-  support every field; check the reported capabilities.
+- **The Go agent can apply configuration messages, but the server does not publish live updates
+  yet.** Agents parse and validate configuration messages (intervals, enabled collectors, monitored
+  services, accounting interfaces) and ignore invalid values while keeping the last valid
+  configuration. However, the current monitoring server sends only an empty initial configuration
+  and has no live server-to-agent configuration publisher; configuring those fields currently
+  requires editing agent configuration and restarting the agent. Live updates are planned for
+  Phase 7.5. Agents older than 0.6.0 may not support every field; check the reported capabilities.
 - **Package update collection supports apt-based Ubuntu/Debian only.** Other distributions report
   unavailable rather than zero. Security-update counts rely on repository naming and are advisory.
 - **Local network counters are not provider billing.** Quotas are estimates from OS counters; gaps,

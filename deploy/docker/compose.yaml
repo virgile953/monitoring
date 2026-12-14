@@ -20,7 +20,7 @@ services:
       BACKUP_DIR: /var/lib/monitoring/backups
       AGENT_ARTIFACTS_DIR: /opt/monitoring/artifacts/agent
       STATIC_DIR: /app/apps/web/dist
-      PROVISIONING_ENABLED: "false"
+      # Operating mode comes from ../../.env (OPERATING_MODE, default monitoring).
       # Set true only for a direct HTTP evaluation install. Production installs
       # should use an HTTPS APP_URL behind a TLS-terminating proxy.
       ALLOW_INSECURE_HTTP: "${ALLOW_INSECURE_HTTP:-false}"
@@ -67,7 +67,8 @@ services:
       NODE_ENV: production
       DATA_DIR: /var/lib/monitoring
       DATABASE_PATH: /var/lib/monitoring/monitoring.sqlite
-      PROVISIONING_ENABLED: "true"
+      # Shares ../../.env operating mode with the app: managed for SSH operations,
+      # provisioning for install/update/rollback jobs. Never force a higher mode here.
       PROVISIONING_ARTIFACTS_DIR: /opt/monitoring/artifacts/agent
       PROVISIONING_KEY_DIR: /run/ssh-keys
     command: ["bun", "apps/server/dist/provisioner.js"]

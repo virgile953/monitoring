@@ -91,7 +91,10 @@ written under the mounted volume and therefore survives container replacement.
 
 ## Optional SSH provisioning worker
 
-Provisioning is a separate process and account. It is disabled unless explicitly enabled:
+The worker is a separate process and container. Management and provisioning are disabled by default
+in `OPERATING_MODE=monitoring`. The worker shares the same `../../.env` operating mode as the app:
+set `OPERATING_MODE=managed` for allowlisted SSH operations, or `OPERATING_MODE=provisioning` to also
+enable agent installs, updates and rollbacks. The Compose profile name is retained for compatibility.
 
 ```bash
 export PROVISIONING_KEY_DIR=/etc/monitoring/ssh-keys
@@ -103,13 +106,14 @@ drops all capabilities. `/etc/monitoring/ssh-keys` must contain deployment-only 
 user that can read them; never mount a personal SSH key. Also set in `.env`:
 
 ```dotenv
-PROVISIONING_ENABLED=true
+OPERATING_MODE=provisioning
 PROVISIONING_ALLOWED_HOSTS=server1.example.com,*.internal.example.com
 PROVISIONING_ARTIFACTS_DIR=/opt/monitoring/artifacts/agent
 ```
 
-Approve the observed SSH host key in the UI before starting a job. An ordinary monitoring install
-should leave provisioning disabled and skip this profile.
+Legacy `PROVISIONING_ENABLED=true` without `OPERATING_MODE` maps to `provisioning` in both
+containers. Approve the observed SSH host key in the UI before starting a job. An ordinary
+monitoring install should stay in `monitoring` mode and skip this profile.
 
 ## Upgrades
 

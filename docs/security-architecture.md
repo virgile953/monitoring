@@ -179,7 +179,7 @@ job bounds.
   deployments should terminate TLS at a reverse proxy and keep the application
   listener private or loopback-bound.
 - Backups are not encrypted by the application; see [`backups.md`](./backups.md).
-- Secret ownership and rotation are inventoried in [`secrets.md`](./secrets.md); collected monitoring data and retention are described in [`privacy.md`](./privacy.md).
+- Secret ownership and rotation are inventoried in [`secrets.md`](./secrets.md); collected monitoring data and retention are described in [`privacy.md`](./privacy.md); outbound interactions are listed in [`external-interactions.md`](./external-interactions.md).
 
 ## Release artifacts
 

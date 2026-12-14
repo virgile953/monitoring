@@ -157,7 +157,10 @@ manifests and never needs it. Unsigned manifests are accepted only outside produ
 Provisioning is a separate systemd service with its own account and SSH keys. It is disabled by
 default. Follow [deployment.md](deployment.md#3-restricted-ssh-provisioning-worker-optional) for
 accounts, key permissions, host-key approval, the database-sharing drop-in and the unit
-installation. Do not start it unless `PROVISIONING_ENABLED=true` and the allowlist is configured.
+installation. Set `OPERATING_MODE=managed` (SSH operations) or `OPERATING_MODE=provisioning`
+(installs, agent updates and rollbacks) in `monitoring.env`/`provisioner.env`, with
+`PROVISIONING_ALLOWED_HOSTS` configured; legacy `PROVISIONING_ENABLED=true` maps to `provisioning`.
+Do not start the worker in `monitoring` mode.
 
 ## 9. Upgrade and rollback
 
