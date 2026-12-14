@@ -4,8 +4,6 @@ import { existsSync } from 'node:fs'
 import { copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-type AgentRuntime = 'go' | 'bun'
-
 interface ReleaseEntry {
   version: string
   arch: 'amd64' | 'arm64'
@@ -26,18 +24,23 @@ interface ReleaseManifest {
 }
 
 const root = join(import.meta.dir, '..')
+const agentDir = join(root, 'apps/agent')
 const artifactsDir = join(root, 'artifacts/agent')
 const manifestPath = join(artifactsDir, 'manifest.json')
 
-function runtimeArgument(): AgentRuntime {
+/**
+ * The legacy TypeScript agent has been retired. The flag is still recognised so
+ * existing automation fails with a migration pointer instead of silently
+ * building something else.
+ */
+function rejectLegacyRuntime(): void {
   const explicit = process.argv.find((argument) => argument.startsWith('--runtime='))
-  if (explicit) {
-    const value = explicit.slice('--runtime='.length)
-    if (value === 'go' || value === 'bun') return value
-    throw new Error(`Unknown agent runtime: ${value} (expected "go" or "bun")`)
+  const runtime = explicit?.slice('--runtime='.length)
+  if (process.argv.includes('--legacy-bun') || (runtime && runtime !== 'go')) {
+    throw new Error(
+      'The legacy TypeScript agent is no longer supported. Run `bun run agent:build` to build the Go agent.',
+    )
   }
-  if (process.argv.includes('--legacy-bun')) return 'bun'
-  return 'go'
 }
 
 async function readManifest(): Promise<ReleaseManifest | null> {
@@ -50,19 +53,19 @@ async function readManifest(): Promise<ReleaseManifest | null> {
   }
 }
 
-async function goVersion(): Promise<string> {
-  const source = await readFile(join(root, 'apps/agent-go/internal/buildinfo/version.go'), 'utf8')
+async function agentVersion(): Promise<string> {
+  const source = await readFile(join(agentDir, 'internal/buildinfo/version.go'), 'utf8')
   const match = source.match(/^var Version = "([^"]+)"/m)
   if (!match?.[1]) throw new Error('Could not read the Go agent version')
   return match[1]
 }
 
-async function buildGoReleases(version: string): Promise<ReleaseEntry[]> {
-  const outDir = join(root, 'apps/agent-go/dist')
+async function buildReleases(version: string): Promise<ReleaseEntry[]> {
+  const outDir = join(agentDir, 'dist')
   await rm(outDir, { recursive: true, force: true })
   console.log(`building Go agent ${version} (linux amd64 + arm64)`)
   const build = Bun.spawnSync(['./scripts/build.sh'], {
-    cwd: join(root, 'apps/agent-go'),
+    cwd: agentDir,
     env: { ...Bun.env, VERSION: version, OUT_DIR: outDir },
     stdout: 'inherit',
     stderr: 'inherit',
@@ -96,59 +99,14 @@ async function buildGoReleases(version: string): Promise<ReleaseEntry[]> {
   return releases
 }
 
-async function buildBunReleases(version: string): Promise<ReleaseEntry[]> {
-  const targets = [
-    { bunTarget: 'bun-linux-x64', arch: 'amd64', suffix: 'linux-x64' },
-    { bunTarget: 'bun-linux-arm64', arch: 'arm64', suffix: 'linux-arm64' },
-  ] as const
-  console.log(`building legacy TypeScript agent ${version} (history only)`)
-  const releases: ReleaseEntry[] = []
-  for (const target of targets) {
-    const artifactFile = `monitoring-agent-${version}-${target.suffix}`
-    const outfile = join(artifactsDir, artifactFile)
-    await rm(outfile, { force: true })
-    const build = Bun.spawnSync(
-      [
-        'bun',
-        'build',
-        '--compile',
-        `--target=${target.bunTarget}`,
-        '--minify',
-        `--outfile=${outfile}`,
-        'apps/agent/src/index.ts',
-      ],
-      { cwd: root, stdout: 'inherit', stderr: 'inherit' },
-    )
-    if (build.exitCode !== 0) throw new Error(`Agent build failed for ${target.bunTarget}`)
-    const data = await readFile(outfile)
-    releases.push({
-      version,
-      arch: target.arch,
-      checksum: createHash('sha256').update(data).digest('hex'),
-      sizeBytes: (await stat(outfile)).size,
-      protocolVersion: 1,
-      buildTimestamp: Date.now(),
-      notes: `Legacy TypeScript agent ${version} for linux ${target.arch} (history only)`,
-      channel: 'legacy',
-      artifactFile,
-    })
-  }
-  return releases
-}
-
-const runtime = runtimeArgument()
+rejectLegacyRuntime()
 const existing = await readManifest()
-const version =
-  runtime === 'go'
-    ? await goVersion()
-    : (
-        JSON.parse(await readFile(join(root, 'apps/agent/package.json'), 'utf8')) as {
-          version: string
-        }
-      ).version
+const version = await agentVersion()
 await mkdir(artifactsDir, { recursive: true })
 
-const built = runtime === 'go' ? await buildGoReleases(version) : await buildBunReleases(version)
+const built = await buildReleases(version)
+// Historical releases (including legacy Bun artifacts) stay in the manifest so
+// existing installations can still identify and verify what they run.
 const releases = existing ? [...existing.releases] : []
 for (const release of built) {
   const index = releases.findIndex(
@@ -158,10 +116,7 @@ for (const release of built) {
   else releases.push(release)
 }
 
-const manifest: ReleaseManifest = {
-  version: runtime === 'go' ? version : (existing?.version ?? version),
-  releases,
-}
+const manifest: ReleaseManifest = { version, releases }
 const privateKeyPath = Bun.env.AGENT_SIGNING_PRIVATE_KEY
 if (privateKeyPath && existsSync(privateKeyPath)) {
   const privateKey = await readFile(privateKeyPath, 'utf8')

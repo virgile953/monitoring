@@ -2,15 +2,15 @@
 
 ## Current release status (2026-12-13)
 
-- The supported/default agent runtime is the Go implementation in `apps/agent-go`, version
+- The supported/default agent runtime is the Go implementation in `apps/agent`, version
   `0.6.0`, published in the signed manifest as `stable` for `amd64` and `arm64`.
 - The `0.6.0` release adds centralized speedtest settings, the external server registry, and
   automatic port/server fallback (`speedtest-fallback`).
 - The signed `latestCompatible` release is the Go agent. Historical Bun releases `0.1.0` through
   `0.3.0` remain available in the production release history; `0.3.0` is also retained in the signed
   manifest.
-- The TypeScript agent in `apps/agent` is legacy and frozen at `0.3.0`; it is not updated or built by
-  the default `bun run agent:build` workflow.
+- The TypeScript agent source was retired after the open-source preparation refactor. Historical Bun
+  releases `0.1.0`–`0.3.0` remain in the signed manifest only for verifiability.
 - Sensitive dashboard operations require a session younger than 24 hours (previously 15 minutes).
 
 Verification for the `0.6.0` release (2026-12-13): Biome lint (229 files), all eight workspace
@@ -85,8 +85,7 @@ Verified state at the original hand-off:
   rejection, credential rotation/recovery and revocation.
 - Agent daemon: boot/session IDs, outbound WSS, heartbeats, sequence dedupe, bounded buffering,
   exponential backoff with jitter, graceful shutdown, collector isolation, configurable intervals and
-  optional Docker/systemd/update/GPU/Tailscale collectors. The Go agent is the supported runtime; the
-  legacy TypeScript agent remains available at 0.3.0.
+  optional Docker/systemd/update/GPU/Tailscale collectors. The Go agent is the only supported runtime.
 - CPU, memory, filesystem, disk I/O, per-interface network, temperature, hardware, OS and update
   collection from `/proc`, `/sys` and native interfaces, with shell fallbacks only where needed.
 - Presence/lifecycle states, expected-offline policies, maintenance mode, availability events and

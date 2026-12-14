@@ -107,7 +107,7 @@ you prefer, but keep the remaining secrets.
 
 ### Agent artifacts and signing
 
-The supported agent is the Go implementation in `apps/agent-go`. Build both architectures on a Linux
+The supported agent is the Go implementation in `apps/agent`. Build both architectures on a Linux
 host with Go 1.23+:
 
 ```bash
@@ -118,9 +118,8 @@ AGENT_SIGNING_PRIVATE_KEY=/etc/monitoring/agent-signing-private.pem bun run agen
 
 `bun run agent:build` compiles the Go agent for `amd64` and `arm64`, updates
 `artifacts/agent/manifest.json` as `stable`, preserves historical releases already in that manifest
-(including the Bun `0.1.0`–`0.3.0` history), and signs the manifest. The legacy TypeScript agent is
-available only through `bun run agent:build:legacy`; it is frozen at 0.3.0 and is not the release
-default.
+(including the Bun `0.1.0`–`0.3.0` history), and signs the manifest. The legacy TypeScript agent
+source has been retired; see [`agent-migration.md`](agent-migration.md).
 
 Copy `artifacts/agent/` to `AGENT_ARTIFACTS_DIR` and set `AGENT_SIGNING_PUBLIC_KEY` to the public
 PEM and `AGENT_LATEST_VERSION=0.6.0`. Production release sync rejects unsigned or invalid

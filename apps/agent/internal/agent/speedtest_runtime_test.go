@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/virgile953/monitoring/apps/agent-go/internal/config"
-	"github.com/virgile953/monitoring/apps/agent-go/internal/logging"
-	"github.com/virgile953/monitoring/apps/agent-go/internal/protocol"
-	"github.com/virgile953/monitoring/apps/agent-go/internal/speedtest"
+	"github.com/virgile953/monitoring/apps/agent/internal/config"
+	"github.com/virgile953/monitoring/apps/agent/internal/logging"
+	"github.com/virgile953/monitoring/apps/agent/internal/protocol"
+	"github.com/virgile953/monitoring/apps/agent/internal/speedtest"
 )
 
 func validSpeedtestPayload() map[string]any {

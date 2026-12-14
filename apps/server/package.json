@@ -8,7 +8,6 @@
     "start": "NODE_ENV=production bun dist/index.js"
   },
   "dependencies": {
-    "@monitoring/collectors": "workspace:*",
     "@monitoring/database": "workspace:*",
     "@monitoring/protocol": "workspace:*",
     "@monitoring/provisioning": "workspace:*",

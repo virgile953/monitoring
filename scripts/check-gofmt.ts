@@ -5,7 +5,7 @@
  */
 import { join } from 'node:path'
 
-const moduleDir = process.argv[2] ?? 'apps/agent-go'
+const moduleDir = process.argv[2] ?? 'apps/agent'
 const glob = new Bun.Glob('**/*.go')
 const files = Array.from(glob.scanSync({ cwd: join(process.cwd(), moduleDir) }))
   .filter((file) => !file.startsWith('dist/'))

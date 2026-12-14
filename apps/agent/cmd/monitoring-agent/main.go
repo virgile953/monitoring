@@ -9,11 +9,11 @@ import (
 	"sync/atomic"
 	"syscall"
 
-	"github.com/virgile953/monitoring/apps/agent-go/internal/agent"
-	"github.com/virgile953/monitoring/apps/agent-go/internal/buildinfo"
-	"github.com/virgile953/monitoring/apps/agent-go/internal/config"
-	"github.com/virgile953/monitoring/apps/agent-go/internal/enrollment"
-	"github.com/virgile953/monitoring/apps/agent-go/internal/logging"
+	"github.com/virgile953/monitoring/apps/agent/internal/agent"
+	"github.com/virgile953/monitoring/apps/agent/internal/buildinfo"
+	"github.com/virgile953/monitoring/apps/agent/internal/config"
+	"github.com/virgile953/monitoring/apps/agent/internal/enrollment"
+	"github.com/virgile953/monitoring/apps/agent/internal/logging"
 )
 
 func main() {

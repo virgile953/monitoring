@@ -6,8 +6,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/virgile953/monitoring/apps/agent-go/internal/collectors"
-	"github.com/virgile953/monitoring/apps/agent-go/internal/protocol"
+	"github.com/virgile953/monitoring/apps/agent/internal/collectors"
+	"github.com/virgile953/monitoring/apps/agent/internal/protocol"
 )
 
 const (

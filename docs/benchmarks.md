@@ -51,8 +51,8 @@ A compiled agent monitored the development machine against a real server and SQL
 
 The 5-second collectors and 10-second heartbeat were active. These figures were measured with the
 legacy Bun 0.3.0 agent, which is a self-contained Bun executable and therefore has higher resident
-memory than the current static Go agent; they remain useful as a conservative upper bound for the
-1 GB VPS. Production figures should be re-measured with your retention and collector set.
+memory than the current static Go agent. They are retained as a conservative historical upper bound
+for the 1 GB VPS; re-measure with your retention and collector set.
 
 ## Frontend
 

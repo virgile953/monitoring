@@ -1,4 +1,4 @@
-module github.com/virgile953/monitoring/apps/agent-go
+module github.com/virgile953/monitoring/apps/agent
 
 go 1.23.0
 

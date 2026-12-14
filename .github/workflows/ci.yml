@@ -50,7 +50,7 @@ jobs:
     timeout-minutes: 20
     defaults:
       run:
-        working-directory: apps/agent-go
+        working-directory: apps/agent
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -58,8 +58,8 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: apps/agent-go/go.mod
-          cache-dependency-path: apps/agent-go/go.sum
+          go-version-file: apps/agent/go.mod
+          cache-dependency-path: apps/agent/go.sum
 
       - name: Verify formatting
         run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)

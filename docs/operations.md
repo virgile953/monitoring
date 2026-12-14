@@ -128,8 +128,8 @@ unconfigured pairs are rendered distinctly. Latency and packet-loss alert rules 
 3. Build web/server and the signed Go agent release in a staging/CI environment:
    `AGENT_SIGNING_PRIVATE_KEY=/path/to/agent-private.pem bun run agent:build`. This preserves
    historical releases in `artifacts/agent/manifest.json`, marks the Go binaries `stable` and signs
-   the manifest. The legacy TypeScript agent is built only with `bun run agent:build:legacy` and is
-   not part of the normal release flow.
+   the manifest. The legacy TypeScript agent source is retired; see
+   [`agent-migration.md`](agent-migration.md).
 4. Install the new server, run migrations at startup, verify `/api/v1/ready`.
 5. Roll out agents one at a time; verify reconnection and telemetry.
 6. Keep the previous agent release available for rollback.

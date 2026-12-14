@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/virgile953/monitoring/apps/agent-go/internal/protocol"
+	"github.com/virgile953/monitoring/apps/agent/internal/protocol"
 )
 
 var (

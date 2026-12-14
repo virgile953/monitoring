@@ -3,10 +3,8 @@ const projects = [
   'packages/shared',
   'packages/protocol',
   'packages/database',
-  'packages/collectors',
   'packages/provisioning',
   'apps/server',
-  'apps/agent',
   'apps/web',
 ]
 let failed = false

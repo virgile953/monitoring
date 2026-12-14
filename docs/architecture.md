@@ -21,7 +21,7 @@ telemetry path.
 
 ### Agent runtime
 
-`apps/agent-go` is the supported agent runtime. It is a protocol-compatible Go implementation of the
+`apps/agent` is the supported agent runtime. It is a protocol-compatible Go implementation of the
 original TypeScript agent, is built as a static Linux binary for `amd64` and `arm64`, speaks protocol
 v1, and reads the same `agent.json` format. The signed release manifest marks the Go agent
 (`0.6.0`) `stable`; `0.6.0` adds the `speedtest-fallback` capability for automatic port/server
@@ -30,13 +30,11 @@ fallback.
 Collectors run in independent goroutines with hard deadlines, and filesystem collection filters
 `/proc/self/mounts` before statfs, skipping NFS/CIFS/SMB/FUSE-remote mounts. This keeps heartbeat and
 WebSocket handling alive when a NAS mount is unavailable; see
-[`apps/agent-go/README.md`](../apps/agent-go/README.md) for parity and remaining differences.
+[`apps/agent/README.md`](../apps/agent/README.md) for parity and remaining differences.
 
-`apps/agent` is the legacy TypeScript implementation. It remains at 0.3.0 for historical reference
-and as the source of already-published Bun releases, but it is not updated or built by the default
-release workflow. `deploy/systemd/monitoring-agent.service` starts whichever signed binary is
-installed at `/usr/local/bin/monitoring-agent`, so existing hosts run the Go binary without a unit
-change.
+`deploy/systemd/monitoring-agent.service` starts whichever signed binary is installed at
+`/usr/local/bin/monitoring-agent`, so hosts that previously ran the TypeScript agent keep the same
+unit and configuration file after migrating.
 
 ## Data flow
 

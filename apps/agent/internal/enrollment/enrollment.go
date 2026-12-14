@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/virgile953/monitoring/apps/agent-go/internal/buildinfo"
-	"github.com/virgile953/monitoring/apps/agent-go/internal/collectors"
-	"github.com/virgile953/monitoring/apps/agent-go/internal/config"
-	"github.com/virgile953/monitoring/apps/agent-go/internal/protocol"
+	"github.com/virgile953/monitoring/apps/agent/internal/buildinfo"
+	"github.com/virgile953/monitoring/apps/agent/internal/collectors"
+	"github.com/virgile953/monitoring/apps/agent/internal/config"
+	"github.com/virgile953/monitoring/apps/agent/internal/protocol"
 )
 
 // HTTPBaseFromServerURL maps a WebSocket server URL to its HTTP origin,

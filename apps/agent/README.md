@@ -1,10 +1,9 @@
 # Go monitoring agent
 
-`apps/agent-go` is the supported monitoring agent. It is a protocol-compatible Go implementation of
-the original TypeScript agent: it speaks the same protocol v1 and uses the same `agent.json` format,
-so it works with the existing server and fleet tooling. The TypeScript implementation in
-`apps/agent` is legacy, frozen at `0.3.0`, and is no longer updated or built by the default release
-workflow.
+`apps/agent` is the supported monitoring agent. It is a static Go implementation that speaks the
+same protocol v1 and reads the same `agent.json` format as the retired TypeScript agent, so it works
+with existing servers, service units and fleet tooling. The optional `//go:build linux` collectors
+read `/proc`, `/sys`, systemd and Docker sockets directly.
 
 Current Go-agent version: **0.6.0**, published in the signed manifest as `stable` for
 `linux/amd64` and `linux/arm64`. 0.6.0 adds the `speedtest-fallback` capability and the
@@ -36,7 +35,7 @@ scripts/build.sh         static cross-builds and checksums
 Local development binaries:
 
 ```bash
-cd apps/agent-go
+cd apps/agent
 make build
 # or
 VERSION=0.6.0 ./scripts/build.sh
@@ -60,14 +59,13 @@ That workflow compiles both Go architectures through `scripts/build.sh`, copies 
 `artifacts/agent/` using the manifest naming convention, updates the Go entries to channel `stable`,
 preserves historical releases already in `artifacts/agent/manifest.json`, and signs the full release
 list with Ed25519. Publishing is then a matter of copying `artifacts/agent/` to the production
-`AGENT_ARTIFACTS_DIR` and restarting the server so it syncs the manifest. The legacy TypeScript agent
-can still be rebuilt explicitly with `bun run agent:build:legacy`, but it is not part of the supported
-release flow.
+`AGENT_ARTIFACTS_DIR` and restarting the server so it syncs the manifest. Historical entries remain
+in the manifest for verifiability; no retired TypeScript agent can be rebuilt from this tree.
 
 ## Test and static checks
 
 ```bash
-cd apps/agent-go
+cd apps/agent
 go test ./...
 go test -race ./...
 go vet ./...
@@ -284,7 +282,7 @@ Unsupported tools/methods produce an explicit error with null RTT where no measu
 
 - **Release identity:** the Go agent reports `0.6.0`, advertises `speedtest-fallback` and is
   published in the signed manifest as `stable`; `latestCompatible` selects it over the historical
-  Bun `0.3.0` release. The legacy TypeScript source remains at 0.3.0 for history and is not updated.
+  Bun `0.3.0` release, which remains in the manifest for verifiability.
 - **Disk field mapping correction:** the legacy Bun collector reads `reads completed` as sectors
   and `writes completed` as sectors; the Go collector uses the correct Linux diskstats fields
   (sectors read/written, completed operations, I/O time). Counter/rate semantics are intentionally
@@ -313,8 +311,8 @@ Unsupported tools/methods produce an explicit error with null RTT where no measu
 
 ## Security notes
 
-The Go agent is designed for the same `monitoring-agent` service account and hardening as the legacy
-TypeScript agent: no inbound listener, no privileged capabilities, config `0600`/directory `0700`,
+The agent is designed for the `monitoring-agent` service account and hardening used by earlier
+releases: no inbound listener, no privileged capabilities, config `0600`/directory `0700`,
 outbound WebSocket/HTTP only. Optional collectors can be disabled with `enabledCollectors`,
 `dockerEnabled` or `updatesEnabled`. Docker socket access should use an endpoint-restricted proxy. The
 agent never stores or logs credentials/tokens; `allowInsecureTls` is an explicit opt-in.

@@ -6,8 +6,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/virgile953/monitoring/apps/agent-go/internal/protocol"
-	"github.com/virgile953/monitoring/apps/agent-go/internal/shared"
+	"github.com/virgile953/monitoring/apps/agent/internal/protocol"
+	"github.com/virgile953/monitoring/apps/agent/internal/shared"
 )
 
 type latencyState struct {

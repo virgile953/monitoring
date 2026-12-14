@@ -5,10 +5,10 @@ enabled or presented as complete.
 
 ## Known limitations
 
-- **The legacy TypeScript agent is frozen.** `apps/agent` remains at 0.3.0 for historical reference
-  and for the Bun releases already in the manifest. It is not updated or built by the default release
-  workflow; the Go agent in `apps/agent-go` (`0.6.0`) is the supported runtime for both
-  architectures.
+- **The TypeScript agent is retired.** Historical Bun releases remain in the signed manifest so
+  existing installations stay verifiable, but the source is no longer maintained. The Go agent in
+  `apps/agent` (`0.6.0`) is the only supported runtime; see
+  [`agent-migration.md`](agent-migration.md).
 - **Docker monitoring is optional and not provisioned by default.** The agent can read the Docker
   API over a Unix socket, but a read-only socket mount is not truly read-only. The shipped systemd
   unit does not grant Docker access. Use a narrowly scoped socket proxy if needed; a production-ready

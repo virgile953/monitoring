@@ -35,9 +35,8 @@ logs. Use a unique passphrase rather than reusing a password from another servic
 
 ## Agent hardening
 
-The supported agent is the Go implementation in `apps/agent-go`; the TypeScript agent in
-`apps/agent` is legacy and frozen. Both use the same `monitoring-agent` service account and
-hardening. Agent release manifests are Ed25519-signed and the server only syncs releases whose
+The supported agent is the Go implementation in `apps/agent`. It uses the same `monitoring-agent`
+service account, service unit and hardening as the retired TypeScript agent. Agent release manifests are Ed25519-signed and the server only syncs releases whose
 checksums match the signed manifest; the signed Go release is the default download.
 
 The agent configuration and its parent directory are owned by the `monitoring-agent` user with

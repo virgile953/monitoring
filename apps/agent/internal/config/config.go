@@ -13,7 +13,7 @@ import (
 const DefaultPath = "/etc/monitoring-agent/agent.json"
 
 // Config is the persisted agent configuration. Field names and JSON keys match
-// apps/agent/src/config.ts.
+// the retired TypeScript agent, so existing agent.json files keep working.
 type Config struct {
 	ServerURL            string         `json:"serverUrl"`
 	MachineID            string         `json:"machineId,omitempty"`
