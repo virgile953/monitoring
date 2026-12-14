@@ -1,10 +1,7 @@
-import { alertRules } from '@monitoring/database'
-import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import { z } from 'zod'
 import { requireAdmin } from '../../auth/middleware.ts'
 import type { AppEnv } from '../../auth/types.ts'
-import { changesOf } from '../../db-utils.ts'
 import { ApiError } from '../../http/errors.ts'
 import { actorOf } from '../../http/identity.ts'
 import type { AppDependencies } from '../../http/types.ts'
@@ -70,13 +67,8 @@ export function registerIncidentRoutes(app: Hono<AppEnv>, deps: AppDependencies)
 
   app.patch('/api/v1/alert-rules/:id', requireAdmin(), async (c) => {
     const patch = parseBody(rulePatchSchema, await c.req.json())
-    const now = Date.now()
-    const result = services.db
-      .update(alertRules)
-      .set({ ...patch, updatedAt: now })
-      .where(eq(alertRules.id, c.req.param('id')))
-      .run()
-    if (changesOf(result) === 0) throw new ApiError(404, 'not_found', 'Alert rule not found')
+    const rule = services.alerts.updateRule(c.req.param('id'), patch)
+    if (!rule) throw new ApiError(404, 'not_found', 'Alert rule not found')
     services.audit.log(
       { type: 'user', id: actorOf(c), ip: c.get('clientIp') },
       'alert_rule.updated',
@@ -84,12 +76,6 @@ export function registerIncidentRoutes(app: Hono<AppEnv>, deps: AppDependencies)
       { fields: Object.keys(patch) },
     )
     void services.alerts.evaluate()
-    const rule = services.db
-      .select()
-      .from(alertRules)
-      .where(eq(alertRules.id, c.req.param('id')))
-      .get()
-    if (!rule) throw new ApiError(404, 'not_found', 'Alert rule not found')
-    return c.json(services.alerts.ruleDto(rule))
+    return c.json(rule)
   })
 }

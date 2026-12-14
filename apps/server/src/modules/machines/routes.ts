@@ -1,19 +1,15 @@
-import {
-  diskIoSamples,
-  filesystemSamples,
-  networkInterfaceSamples,
-  processSamples,
-  processStates,
-  telemetrySnapshots,
-} from '@monitoring/database'
 import { resolutionForRange } from '@monitoring/shared'
-import { and, asc, desc, eq, gte, lte } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import { requireAdmin } from '../../auth/middleware.ts'
 import type { AppEnv } from '../../auth/types.ts'
 import { ApiError } from '../../http/errors.ts'
 import { actorOf, normalizedArch } from '../../http/identity.ts'
 import type { AppDependencies } from '../../http/types.ts'
+import {
+  latestProcessState,
+  latestSnapshotBundle,
+  readProcessHistory,
+} from '../../services/telemetry/history-reads.ts'
 
 export function registerMachineRoutes(app: Hono<AppEnv>, deps: AppDependencies): void {
   const { services } = deps
@@ -67,26 +63,9 @@ export function registerMachineRoutes(app: Hono<AppEnv>, deps: AppDependencies):
   app.get('/api/v1/machines/:id/latest', (c) => {
     const machineId = c.req.param('id')
     services.machines.requireRow(machineId)
-    const snapshot = services.db
-      .select()
-      .from(telemetrySnapshots)
-      .where(eq(telemetrySnapshots.machineId, machineId))
-      .orderBy(desc(telemetrySnapshots.observedAt))
-      .limit(1)
-      .get()
-    if (!snapshot) return c.json({ snapshot: null, filesystems: [], disks: [], network: [] })
-    const scope = and(
-      eq(filesystemSamples.machineId, machineId),
-      eq(filesystemSamples.snapshotSequence, snapshot.sequence),
-    )
-    const diskScope = and(
-      eq(diskIoSamples.machineId, machineId),
-      eq(diskIoSamples.snapshotSequence, snapshot.sequence),
-    )
-    const networkScope = and(
-      eq(networkInterfaceSamples.machineId, machineId),
-      eq(networkInterfaceSamples.snapshotSequence, snapshot.sequence),
-    )
+    const bundle = latestSnapshotBundle(services.db, machineId)
+    if (!bundle) return c.json({ snapshot: null, filesystems: [], disks: [], network: [] })
+    const { snapshot } = bundle
     return c.json({
       snapshot: {
         observedAt: snapshot.observedAt,
@@ -117,9 +96,9 @@ export function registerMachineRoutes(app: Hono<AppEnv>, deps: AppDependencies):
         diskReadBps: snapshot.diskReadBps,
         diskWriteBps: snapshot.diskWriteBps,
       },
-      filesystems: services.db.select().from(filesystemSamples).where(scope).all(),
-      disks: services.db.select().from(diskIoSamples).where(diskScope).all(),
-      network: services.db.select().from(networkInterfaceSamples).where(networkScope).all(),
+      filesystems: bundle.filesystems,
+      disks: bundle.disks,
+      network: bundle.network,
     })
   })
 
@@ -147,11 +126,7 @@ export function registerMachineRoutes(app: Hono<AppEnv>, deps: AppDependencies):
     services.machines.requireRow(machineId)
     const cached = services.telemetry.latestProcesses(machineId)
     if (cached) return c.json({ snapshot: cached })
-    const row = services.db
-      .select()
-      .from(processStates)
-      .where(eq(processStates.machineId, machineId))
-      .get()
+    const row = latestProcessState(services.db, machineId)
     if (!row) return c.json({ snapshot: null })
     return c.json({
       snapshot: {
@@ -180,21 +155,13 @@ export function registerMachineRoutes(app: Hono<AppEnv>, deps: AppDependencies):
     if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) {
       throw new ApiError(400, 'invalid_range', 'from and to are required epoch milliseconds')
     }
-    const rows = services.db
-      .select()
-      .from(processSamples)
-      .where(
-        and(
-          eq(processSamples.machineId, machineId),
-          eq(processSamples.pid, pid),
-          eq(processSamples.startedAt, startedAt),
-          gte(processSamples.observedAt, from),
-          lte(processSamples.observedAt, to),
-        ),
-      )
-      .orderBy(asc(processSamples.observedAt))
-      .limit(2000)
-      .all()
+    const rows = readProcessHistory(services.db, {
+      machineId,
+      pid,
+      startedAt,
+      from,
+      to,
+    })
     return c.json({
       machineId,
       pid,

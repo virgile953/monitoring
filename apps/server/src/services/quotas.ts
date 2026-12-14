@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { AppDatabase } from '@monitoring/database'
 import {
   machines,
@@ -9,8 +10,88 @@ import type { QuotaGroupDTO } from '@monitoring/protocol'
 import { DAY } from '@monitoring/shared'
 import { and, eq, gte, inArray, sum } from 'drizzle-orm'
 
+export type QuotaGroupInput = {
+  name?: string
+  provider?: string
+  monthlyOutboundLimitBytes?: number | null
+  monthlyInboundLimitBytes?: number | null
+  resetDay?: number
+  softThresholdPct?: number
+  notes?: string | null
+  machineIds?: string[]
+}
+
 export class QuotaService {
   constructor(private readonly db: AppDatabase) {}
+
+  createGroup(input: {
+    name: string
+    provider: string
+    monthlyOutboundLimitBytes?: number | null
+    monthlyInboundLimitBytes?: number | null
+    resetDay?: number
+    softThresholdPct?: number
+    notes?: string | null
+    machineIds?: string[]
+  }): QuotaGroupDTO | null {
+    const id = randomUUID()
+    const now = Date.now()
+    this.db.transaction((tx) => {
+      tx.insert(providerQuotaGroups)
+        .values({
+          id,
+          name: input.name,
+          provider: input.provider,
+          monthlyOutboundLimitBytes: input.monthlyOutboundLimitBytes ?? null,
+          monthlyInboundLimitBytes: input.monthlyInboundLimitBytes ?? null,
+          resetDay: input.resetDay ?? 1,
+          softThresholdPct: input.softThresholdPct ?? 80,
+          notes: input.notes ?? null,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run()
+      for (const machineId of input.machineIds ?? []) {
+        tx.insert(providerQuotaMembers)
+          .values({ groupId: id, machineId })
+          .onConflictDoNothing()
+          .run()
+      }
+    })
+    return this.list().find((group) => group.id === id) ?? null
+  }
+
+  updateGroup(id: string, input: QuotaGroupInput): QuotaGroupDTO | null {
+    const values: Record<string, unknown> = { updatedAt: Date.now() }
+    for (const field of [
+      'name',
+      'provider',
+      'monthlyOutboundLimitBytes',
+      'monthlyInboundLimitBytes',
+      'resetDay',
+      'softThresholdPct',
+      'notes',
+    ] as const) {
+      if (input[field] !== undefined) values[field] = input[field]
+    }
+    this.db.transaction((tx) => {
+      tx.update(providerQuotaGroups).set(values).where(eq(providerQuotaGroups.id, id)).run()
+      if (input.machineIds) {
+        tx.delete(providerQuotaMembers).where(eq(providerQuotaMembers.groupId, id)).run()
+        for (const machineId of input.machineIds) {
+          tx.insert(providerQuotaMembers)
+            .values({ groupId: id, machineId })
+            .onConflictDoNothing()
+            .run()
+        }
+      }
+    })
+    return this.list().find((item) => item.id === id) ?? null
+  }
+
+  removeGroup(id: string): void {
+    this.db.delete(providerQuotaGroups).where(eq(providerQuotaGroups.id, id)).run()
+  }
 
   cycleStart(now: number, resetDay: number): number {
     const date = new Date(now)

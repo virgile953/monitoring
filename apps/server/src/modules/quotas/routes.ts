@@ -1,6 +1,3 @@
-import { randomUUID } from 'node:crypto'
-import { providerQuotaGroups, providerQuotaMembers } from '@monitoring/database'
-import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import { z } from 'zod'
 import { requireAdmin } from '../../auth/middleware.ts'
@@ -27,70 +24,18 @@ export function registerQuotaRoutes(app: Hono<AppEnv>, deps: AppDependencies): v
 
   app.post('/api/v1/quotas', requireAdmin(), async (c) => {
     const body = parseBody(quotaSchema, await c.req.json())
-    const id = randomUUID()
-    const now = Date.now()
-    services.db.transaction((tx) => {
-      tx.insert(providerQuotaGroups)
-        .values({
-          id,
-          name: body.name,
-          provider: body.provider,
-          monthlyOutboundLimitBytes: body.monthlyOutboundLimitBytes ?? null,
-          monthlyInboundLimitBytes: body.monthlyInboundLimitBytes ?? null,
-          resetDay: body.resetDay ?? 1,
-          softThresholdPct: body.softThresholdPct ?? 80,
-          notes: body.notes ?? null,
-          createdAt: now,
-          updatedAt: now,
-        })
-        .run()
-      for (const machineId of body.machineIds ?? []) {
-        tx.insert(providerQuotaMembers)
-          .values({ groupId: id, machineId })
-          .onConflictDoNothing()
-          .run()
-      }
-    })
-    return c.json(services.quotas.list().find((group) => group.id === id))
+    return c.json(services.quotas.createGroup(body))
   })
 
   app.patch('/api/v1/quotas/:id', requireAdmin(), async (c) => {
     const body = parseBody(quotaSchema.partial(), await c.req.json())
-    const id = c.req.param('id')
-    const values: Record<string, unknown> = { updatedAt: Date.now() }
-    for (const field of [
-      'name',
-      'provider',
-      'monthlyOutboundLimitBytes',
-      'monthlyInboundLimitBytes',
-      'resetDay',
-      'softThresholdPct',
-      'notes',
-    ] as const) {
-      if (body[field] !== undefined) values[field] = body[field]
-    }
-    services.db.transaction((tx) => {
-      tx.update(providerQuotaGroups).set(values).where(eq(providerQuotaGroups.id, id)).run()
-      if (body.machineIds) {
-        tx.delete(providerQuotaMembers).where(eq(providerQuotaMembers.groupId, id)).run()
-        for (const machineId of body.machineIds) {
-          tx.insert(providerQuotaMembers)
-            .values({ groupId: id, machineId })
-            .onConflictDoNothing()
-            .run()
-        }
-      }
-    })
-    const group = services.quotas.list().find((item) => item.id === id)
+    const group = services.quotas.updateGroup(c.req.param('id'), body)
     if (!group) throw new ApiError(404, 'not_found', 'Quota group not found')
     return c.json(group)
   })
 
   app.delete('/api/v1/quotas/:id', requireAdmin(), (c) => {
-    services.db
-      .delete(providerQuotaGroups)
-      .where(eq(providerQuotaGroups.id, c.req.param('id')))
-      .run()
+    services.quotas.removeGroup(c.req.param('id'))
     return c.json({ removed: true })
   })
 }

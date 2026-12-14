@@ -20,6 +20,7 @@ import {
 } from '@monitoring/shared'
 import { and, avg, count, desc, eq, gt, gte, inArray, isNull, max, min } from 'drizzle-orm'
 import type { AppConfig } from '../config.ts'
+import { changesOf } from '../db-utils.ts'
 import type { Logger } from '../logger.ts'
 import type { IncidentService } from './incidents.ts'
 import type { MachineRow, MachineService } from './machines.ts'
@@ -71,6 +72,31 @@ export class AlertEngine {
       .orderBy(alertRules.name)
       .all()
       .map((rule) => this.ruleDto(rule))
+  }
+
+  updateRule(
+    id: string,
+    patch: Partial<{
+      name: string
+      enabled: boolean
+      severity: 'info' | 'warning' | 'critical'
+      threshold: number | null
+      durationSeconds: number
+      cooldownSeconds: number
+      recoveryThreshold: number | null
+      machineSelector: Record<string, unknown>
+      maintenanceWindows: Array<Record<string, unknown>>
+      destinationIds: string[]
+    }>,
+  ): AlertRuleDTO | null {
+    const result = this.db
+      .update(alertRules)
+      .set({ ...patch, updatedAt: Date.now() })
+      .where(eq(alertRules.id, id))
+      .run()
+    if (changesOf(result) === 0) return null
+    const rule = this.db.select().from(alertRules).where(eq(alertRules.id, id)).get()
+    return rule ? this.ruleDto(rule) : null
   }
 
   ruleDto(rule: RuleRow): AlertRuleDTO {
