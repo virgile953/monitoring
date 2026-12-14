@@ -1,5 +1,5 @@
 [Unit]
-Description=Infrastructure Monitoring restricted SSH provisioning worker
+Description=Rackonte restricted SSH provisioning worker
 Documentation=https://monitoring.example.com
 After=network-online.target monitoring.service
 Wants=network-online.target

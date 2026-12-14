@@ -1,5 +1,5 @@
 [Unit]
-Description=Infrastructure Monitoring agent
+Description=Rackonte agent
 Documentation=https://monitoring.example.com/docs/agent
 After=network-online.target
 Wants=network-online.target

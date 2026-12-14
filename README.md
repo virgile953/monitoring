@@ -1,6 +1,8 @@
-# Infrastructure Monitoring
+# Rackonte
 
-Self-hosted infrastructure monitoring and management for a fleet of Linux machines.
+Every server has a story.
+
+Self-hosted infrastructure monitoring and fleet management.
 One Bun process serves the REST API, two WebSocket endpoints and the compiled React frontend;
 SQLite is the only datastore. Agents are standalone Go executables that push telemetry outbound
 over Tailscale or HTTPS.

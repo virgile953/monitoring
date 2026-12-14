@@ -2,6 +2,7 @@ import type { AppDatabase } from '@monitoring/database'
 import { appSettings } from '@monitoring/database'
 import type { AppSettingsDTO } from '@monitoring/protocol'
 import { DEFAULT_SPEEDTEST_SETTINGS } from '@monitoring/protocol'
+import { PRODUCT } from '@monitoring/shared'
 import { eq } from 'drizzle-orm'
 
 /**
@@ -14,7 +15,7 @@ import { eq } from 'drizzle-orm'
  */
 export const DEFAULT_SETTINGS: AppSettingsDTO = {
   general: {
-    instanceName: 'Infrastructure Monitoring',
+    instanceName: PRODUCT.name,
     publicUrl: 'http://127.0.0.1:3000',
     defaultTimezone: 'UTC',
     dashboardPublic: false,

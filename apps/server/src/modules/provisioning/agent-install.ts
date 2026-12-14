@@ -1,6 +1,6 @@
 export function systemdUnit(): string {
   return `[Unit]
-Description=Infrastructure Monitoring Agent
+Description=Rackonte Agent
 After=network-online.target
 Wants=network-online.target
 

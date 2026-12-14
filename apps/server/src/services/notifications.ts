@@ -176,7 +176,7 @@ export class NotificationService {
         incident: {
           id: 'test',
           title: 'Test notification',
-          message: 'This is a test notification from Infrastructure Monitoring.',
+          message: 'This is a test notification from Rackonte.',
           severity: 'info',
           kind: 'test',
           status: 'open',

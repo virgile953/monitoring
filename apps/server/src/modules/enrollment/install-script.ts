@@ -13,7 +13,7 @@ export function installScript(base: string, agentServer: string, token: string):
   const quotedBase = shellQuote(base)
   const quotedToken = shellQuote(token)
   const service = `[Unit]
-Description=Infrastructure Monitoring Agent
+Description=Rackonte Agent
 Documentation=${base}/docs/agent
 After=network-online.target
 Wants=network-online.target

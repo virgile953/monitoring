@@ -1,4 +1,5 @@
 import type { SoftwareUpdateOverviewDTO } from '@monitoring/protocol'
+import { PRODUCT } from '@monitoring/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, Outlet, useNavigate } from '@tanstack/react-router'
 import {
@@ -129,6 +130,18 @@ export function AppShell() {
 
 function AppShellLayout() {
   const path = useCurrentPath()
+  const instance = useQuery({
+    queryKey: queryKeys.settings,
+    queryFn: () => api.get<import('@monitoring/protocol').AppSettingsDTO>('/settings'),
+  }).data?.general.instanceName
+  useEffect(() => {
+    const title =
+      groups.flatMap((g) => g.items).find((item) => item.to === path)?.label ?? pageTitle(path)
+    document.title = title + ' · ' + PRODUCT.name
+    return () => {
+      document.title = PRODUCT.name
+    }
+  }, [path])
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const session = useSessionQuery()
@@ -231,8 +244,12 @@ function AppShellLayout() {
                 <ActivityIcon className="size-4 text-primary" />
               </div>
               <div className="min-w-0 flex-1">
-                <div className="truncate text-xs font-semibold">Infrastructure</div>
-                <div className="truncate text-[10px] text-muted-foreground">Monitoring console</div>
+                <div className="truncate text-xs font-semibold">{PRODUCT.name}</div>
+                <div className="truncate text-[10px] text-muted-foreground">
+                  {instance && instance !== PRODUCT.name && instance !== 'Infrastructure Monitoring'
+                    ? instance
+                    : 'Infrastructure monitoring'}
+                </div>
               </div>
             </div>
           ) : null}

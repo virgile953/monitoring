@@ -1,5 +1,6 @@
 import type { AppDatabase } from '@monitoring/database'
 import * as schema from '@monitoring/database'
+import { PRODUCT } from '@monitoring/shared'
 import { betterAuth } from 'better-auth'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import { admin } from 'better-auth/plugins/admin'
@@ -14,7 +15,7 @@ export function createAuth(config: AppConfig, db: AppDatabase, logger: Logger) {
   const expiresIn = sessionExpiryDays * 24 * 60 * 60
   const updateAge = Math.min(24 * 60 * 60, Math.floor(expiresIn / 2))
   return betterAuth({
-    appName: 'Infrastructure Monitoring',
+    appName: PRODUCT.name,
     database: drizzleAdapter(db, {
       provider: 'sqlite',
       schema,

@@ -1,3 +1,4 @@
+import { PRODUCT } from '@monitoring/shared'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { createRoute, useNavigate } from '@tanstack/react-router'
 import { ActivityIcon, Loader2Icon, LockKeyholeIcon } from 'lucide-react'
@@ -87,7 +88,9 @@ function LoginPage() {
             <ActivityIcon className="size-5 text-primary" />
           </div>
           <div>
-            <div className="text-sm font-semibold">Infrastructure Monitoring</div>
+            <div className="text-sm font-semibold">
+              {PRODUCT.name} · {PRODUCT.tagline}
+            </div>
             <div className="text-[11px] text-muted-foreground">Private operations console</div>
           </div>
         </div>
