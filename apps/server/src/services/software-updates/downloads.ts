@@ -58,19 +58,41 @@ function regularFile(path: string): boolean {
   }
 }
 
+interface CachedFileVerification {
+  fingerprint: string
+  checksum: string
+  sizeBytes: number
+  ok: boolean
+  reason?: string
+}
+
 export class ArtifactCacheService {
   private processing = false
   private stopped = false
   private readonly active = new Map<string, AbortController>()
   private readonly cancelled = new Set<string>()
+  private readonly verificationCache = new Map<string, CachedFileVerification>()
+  private readonly externalVerifier?: (input: {
+    artifactPath: string
+    checksum: string
+    sizeBytes: number
+  }) => boolean
 
   constructor(
     private readonly db: AppDatabase,
     private readonly config: AppConfig,
     private readonly logger: Logger,
     private readonly onAgentArtifactReady?: (row: DownloadRow) => void,
-    options: { createDirectories?: boolean } = {},
+    options: {
+      createDirectories?: boolean
+      isArtifactVerified?: (input: {
+        artifactPath: string
+        checksum: string
+        sizeBytes: number
+      }) => boolean
+    } = {},
   ) {
+    this.externalVerifier = options.isArtifactVerified
     if (options.createDirectories !== false) {
       mkdirSync(this.config.artifactCacheDir, { recursive: true, mode: 0o750 })
       mkdirSync(join(this.config.artifactCacheDir, '.tmp'), { recursive: true, mode: 0o750 })
@@ -168,14 +190,47 @@ export class ArtifactCacheService {
     }
   }
 
+  private fileFingerprint(path: string): { fingerprint: string; size: bigint } | null {
+    try {
+      const stats = lstatSync(path, { bigint: true })
+      if (!stats.isFile() || stats.isSymbolicLink()) return null
+      return {
+        fingerprint: `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeNs}:${stats.ctimeNs}`,
+        size: stats.size,
+      }
+    } catch {
+      return null
+    }
+  }
+
   private verifyFile(
     path: string,
     checksum: string,
     sizeBytes: number,
   ): { ok: true } | { ok: false; reason: string } {
-    if (!regularFile(path)) return { ok: false, reason: 'file missing or not a regular file' }
-    const stats = lstatSync(path)
-    if (stats.size !== sizeBytes) return { ok: false, reason: 'size mismatch' }
+    const before = this.fileFingerprint(path)
+    if (!before) return { ok: false, reason: 'file missing or not a regular file' }
+    if (before.size !== BigInt(sizeBytes)) return { ok: false, reason: 'size mismatch' }
+    const cached = this.verificationCache.get(path)
+    if (
+      cached &&
+      cached.fingerprint === before.fingerprint &&
+      cached.checksum === checksum &&
+      cached.sizeBytes === sizeBytes
+    ) {
+      return cached.ok
+        ? { ok: true }
+        : { ok: false, reason: cached.reason ?? 'verification failed' }
+    }
+    if (this.externalVerifier?.({ artifactPath: path, checksum, sizeBytes })) {
+      this.verificationCache.set(path, {
+        fingerprint: before.fingerprint,
+        checksum,
+        sizeBytes,
+        ok: true,
+      })
+      return { ok: true }
+    }
     let actual: string
     try {
       const data = readFileSync(path)
@@ -183,7 +238,19 @@ export class ArtifactCacheService {
     } catch (error) {
       return { ok: false, reason: `unreadable: ${String(error)}` }
     }
-    return actual === checksum ? { ok: true } : { ok: false, reason: 'checksum mismatch' }
+    const after = this.fileFingerprint(path)
+    if (!after || after.fingerprint !== before.fingerprint) {
+      return { ok: false, reason: 'file changed during verification' }
+    }
+    const ok = actual === checksum
+    this.verificationCache.set(path, {
+      fingerprint: after.fingerprint,
+      checksum,
+      sizeBytes,
+      ok,
+      reason: ok ? undefined : 'checksum mismatch',
+    })
+    return ok ? { ok: true } : { ok: false, reason: 'checksum mismatch' }
   }
 
   private toDto(row: DownloadRow): ArtifactDownloadDTO {
@@ -972,6 +1039,15 @@ export class ArtifactCacheService {
       // Cache artifacts are shared read-only with the optional provisioner
       // worker through the monitoring group; never leave them owner-only.
       await chmod(destination, 0o640)
+      const promoted = this.fileFingerprint(destination)
+      if (promoted) {
+        this.verificationCache.set(destination, {
+          fingerprint: promoted.fingerprint,
+          checksum: row.checksum,
+          sizeBytes: row.sizeBytes,
+          ok: true,
+        })
+      }
       this.db
         .update(artifactDownloads)
         .set({

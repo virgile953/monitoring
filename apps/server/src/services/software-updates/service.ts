@@ -69,7 +69,10 @@ export class SoftwareUpdatesService {
           artifactPath: row.cachePath ?? '',
         })
       },
-      { createDirectories: options.createCacheDirectories },
+      {
+        createDirectories: options.createCacheDirectories,
+        isArtifactVerified: (input) => this.releases.isArtifactVerified(input),
+      },
     )
     this.discovery = new SoftwareUpdateDiscoveryService(
       db,

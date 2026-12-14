@@ -227,29 +227,37 @@ export class AgentReleaseService {
         })
         continue
       }
-      const data = await readFile(artifactPath)
-      const actual = createHash('sha256').update(data).digest('hex')
-      if (actual !== entry.checksum) {
-        this.logger.error('agent_release_checksum_mismatch', {
-          version: entry.version,
-          arch: entry.arch,
+      const cached = this.verificationCache.get(artifactPath)
+      const cacheHit =
+        cached?.verified === true &&
+        cached.checksum === entry.checksum &&
+        cached.sizeBytes === entry.sizeBytes &&
+        cached.fingerprint === before.fingerprint
+      if (!cacheHit) {
+        const data = await readFile(artifactPath)
+        const actual = createHash('sha256').update(data).digest('hex')
+        if (actual !== entry.checksum) {
+          this.logger.error('agent_release_checksum_mismatch', {
+            version: entry.version,
+            arch: entry.arch,
+          })
+          continue
+        }
+        const after = artifactFingerprint(artifactPath)
+        if (!after || after.fingerprint !== before.fingerprint) {
+          this.logger.error('agent_release_artifact_changed', {
+            version: entry.version,
+            arch: entry.arch,
+          })
+          continue
+        }
+        this.verificationCache.set(artifactPath, {
+          fingerprint: after.fingerprint,
+          checksum: entry.checksum,
+          sizeBytes: entry.sizeBytes,
+          verified: true,
         })
-        continue
       }
-      const after = artifactFingerprint(artifactPath)
-      if (!after || after.fingerprint !== before.fingerprint) {
-        this.logger.error('agent_release_artifact_changed', {
-          version: entry.version,
-          arch: entry.arch,
-        })
-        continue
-      }
-      this.verificationCache.set(artifactPath, {
-        fingerprint: after.fingerprint,
-        checksum: entry.checksum,
-        sizeBytes: entry.sizeBytes,
-        verified: true,
-      })
       validEntries.push({
         ...entry,
         notes: entry.notes ?? null,
@@ -422,7 +430,7 @@ export class AgentReleaseService {
     }
   }
 
-  private isArtifactVerified(release: {
+  isArtifactVerified(release: {
     artifactPath: string
     checksum: string
     sizeBytes: number
