@@ -1,0 +1,117 @@
+# Agent compatibility policy
+
+This document states what the server promises to existing agents and what an agent
+promises to existing servers. It only covers behaviour that is exercised by tests or
+implemented in both runtimes.
+
+## Supported versions
+
+| Component                | Supported now                    | Verification                                    |
+| ------------------------ | -------------------------------- | ----------------------------------------------- |
+| Agent protocol           | `1`                              | `bun run test:protocol`, Go integration tests   |
+| Go agent                 | `0.5.x` and `0.6.x` (protocol 1) | Go unit/integration tests; fixtures             |
+| Retired TypeScript agent | `0.3.0` (protocol 1)             | Migration path only; no longer built or shipped |
+| Server                   | Current release on this branch   | Bun tests, Playwright, contract tests           |
+
+A protocol version is an integer. This branch speaks protocol `1` only. There is no
+negotiation range: an agent that announces any other version is rejected. A future
+protocol version must add a negotiated range and document the transition before an
+agent or server ships it.
+
+## Older agent, newer server
+
+Within protocol `1`, an agent may omit optional fields and capabilities. The server must:
+
+- Accept unknown optional fields (Zod strips them, Go ignores them).
+- Accept an announcement without `capabilities` and treat it as a legacy agent.
+- Keep mandatory telemetry, heartbeat, ack and inventory behaviour working.
+- Refuse optional operations whose capability is absent, with a clear error rather
+  than a silent failure.
+- Never infer a capability from an agent version string alone.
+
+An agent older than protocol `1` is rejected at enrollment with HTTP `409` and
+`protocol_mismatch`, or at the WebSocket handshake with a fatal `protocol_mismatch`
+error and close code `4006`. The error message names both versions.
+
+## Newer agent, older server
+
+A newer agent that still speaks protocol `1` must not require a new server field to
+perform mandatory collection. It may advertise new capabilities, but it must tolerate
+the server ignoring them. It must not send a new message type unless the server has
+advertised support for it; protocol `1` has no server capability advertisement, so a
+new message type is a breaking change.
+
+## Unknown fields and message types
+
+- Unknown object fields are ignored by both runtimes.
+- Unknown message types are rejected. The server sends a non-fatal `invalid_message`
+  error; the Go agent rejects an unknown server message instead of guessing.
+- Unknown capabilities are ignored by the server. They never grant permissions.
+
+## Graceful degradation
+
+Optional features must degrade independently:
+
+| Missing capability   | Expected behaviour                                                              |
+| -------------------- | ------------------------------------------------------------------------------- |
+| `commands`           | Dashboard shows operations as unavailable; no command is queued.                |
+| `latency`            | Latency matrix omits the machine or marks it unavailable; telemetry continues.  |
+| `speedtest`          | Speedtest start is refused with an actionable message; other features continue. |
+| `speedtest-fallback` | The server still starts a test but does not expect a fallback attempt log.      |
+| `wol-relay`          | Wake-on-LAN relay actions are unavailable.                                      |
+
+The backend enforces these checks. Disabled dashboard controls are a convenience, not
+the security boundary.
+
+## Live configuration
+
+The agent applies server configuration without restarting:
+
+- Collector intervals: positive values are merged; zero or negative values are ignored
+  and leave the previous interval in place.
+- Enabled collectors: the list is replaced, not merged.
+- Monitored services and accounting interfaces: replaced.
+- Docker and update collection: toggled independently.
+
+Each accepted update cancels the previous collection loops and starts a new generation.
+Old loops exit on their next tick, so repeated updates do not accumulate collectors.
+Heartbeat, snapshot and latency loops are restarted too. Invalid updates leave both the
+configuration and the running loops untouched.
+
+A restart is not required for interval changes on the Go agent. A restart _is_ required
+when the local configuration file itself changes (server URL, credentials, data
+directory), because those values are read at process start. The dashboard never sends
+those values over the live configuration channel.
+
+## Upgrade and rollback
+
+1. Enroll and run an agent only from the signed release manifest.
+2. The server verifies the artifact checksum and, in production, the Ed25519 signature.
+3. A canary rollout updates a bounded set of machines first.
+4. Rollback targets the previous release recorded for the machine.
+5. Downgrading below protocol `1` is not supported.
+
+## Migration from the TypeScript agent
+
+The retired TypeScript agent identifies itself as `0.3.0` (or older) and has no Go
+binary. Use [agent-migration.md](agent-migration.md). The short version:
+
+1. Keep the machine id and credential if they are still valid.
+2. Install the signed Go agent.
+3. Verify `monitoring-agent --version` and `systemctl status monitoring-agent`.
+4. Confirm telemetry in the dashboard.
+5. Do not remove the old agent until the new one reports online.
+
+Rollback restores the old unit and configuration. Telemetry buffered only in memory by
+the old agent is lost; history already persisted on the server is not affected.
+
+## What is not promised
+
+- No compatibility with protocol versions other than `1`.
+- No support for the retired TypeScript agent as a running runtime.
+- No automatic in-place migration.
+- No downgrade path from a future protocol version.
+- No guarantee that a custom unsigned build is accepted on a production server.
+
+When a future release changes any of these points, this document and the contract
+fixtures must change together.

@@ -67,9 +67,16 @@ Linux /proc /sys / sysfs ──► collectors ──► agent buffers ──► 
 messages and DTOs. `PROTOCOL_VERSION` is 1. Incompatible agents receive a fatal
 `protocol_mismatch` error; they do not get silently degraded.
 
+Cross-language behaviour is pinned by checked-in server fixtures plus agent messages serialized
+from the real Go structs; `bun run test:protocol` validates both directions. Message semantics,
+units and evolution rules are in [agent-protocol.md](agent-protocol.md); the supported-version
+policy is in [agent-compatibility.md](agent-compatibility.md).
+
 Agent announcement carries the persistent machine ID, hostname, versions, boot/session IDs, OS,
-architecture, collectors, interfaces and optional Tailscale information. The server rejects an
-announcement whose machine ID does not match the authenticated credential.
+architecture, collectors, interfaces, optional Tailscale information and a capability list
+(`commands`, `latency`, `speedtest`, `speedtest-fallback`, `wol-relay`). Capabilities describe
+optional support and never replace server-side authorization. The server rejects an announcement
+whose machine ID does not match the authenticated credential.
 
 ## Machine identity
 

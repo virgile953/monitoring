@@ -84,7 +84,10 @@ bun run typecheck        # every workspace
 bun run lint
 bun run format
 bun run test             # Bun unit/integration tests
+bun run test:go          # Go agent tests
+bun run test:protocol    # cross-language JSON contract tests
 bun run test:e2e         # Playwright
+bun run check            # deterministic verification suite
 bun run db:generate      # generate Drizzle migration from schema changes
 bun run db:migrate
 bun run agent:build      # signed Go agent release for linux amd64 + arm64
@@ -135,6 +138,8 @@ Private personal infrastructure project. No license is granted for redistributio
 - [Operations runbook](docs/operations.md)
 - [Deployment](docs/deployment.md)
 - [Architecture](docs/architecture.md)
+- [Agent protocol](docs/agent-protocol.md)
+- [Agent compatibility policy](docs/agent-compatibility.md)
 - [Security](docs/security.md)
 - [Backups and recovery](docs/backups.md)
 - [Benchmarks](docs/benchmarks.md)
