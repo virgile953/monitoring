@@ -790,6 +790,217 @@ describe('agent configuration delivery determinism', () => {
       context.close()
     }
   })
+
+  test('duplicate, reconnect, and repeated rejection processing avoid redundant writes', async () => {
+    const context = createTestContext()
+    try {
+      const machineId = await supportingMachine(context)
+      const service = context.services.agentConfiguration
+      service.setPublisher(() => true)
+      const events: string[] = []
+      const unsubscribe = context.services.bus.on('agent.configuration.changed', (event) => {
+        events.push(`${event.change}:${event.machineId}`)
+      })
+      const managed = await makeMachineManaged(context, machineId)
+      const config = managed.configuration.desiredConfig!
+      const base = Date.now() + 5000
+      const appliedAck = (seq: number, appliedAt: number) => ({
+        type: 'config_applied' as const,
+        seq,
+        bootId: 'boot',
+        sessionId: 'session-test',
+        schemaVersion: 1,
+        revision: managed.configuration.desiredRevision,
+        generation: managed.configuration.generation,
+        digest: managed.configuration.desiredDigest!,
+        appliedAt,
+        status: 'applied' as const,
+        reasonCode: 'applied' as const,
+        limitations: [],
+        effectiveConfig: config,
+        supportedCollectors: managed.configuration.reported.supportedCollectors ?? ['cpu'],
+        activeCollectors: managed.configuration.reported.activeCollectors ?? ['cpu'],
+      })
+      const state = () =>
+        context.runtime.sqlite
+          .query(
+            `SELECT updated_at, delivery_status, applied_at, last_ack_at, applied_revision
+             FROM agent_configuration_machines WHERE machine_id = ?`,
+          )
+          .get(machineId) as {
+          updated_at: number
+          delivery_status: string
+          applied_at: number | null
+          last_ack_at: number | null
+          applied_revision: number | null
+        }
+
+      const first = service.delivery.handleAck(machineId, appliedAck(1, base), base)
+      expect(first.accepted).toBe(true)
+      expect(first.duplicate).toBe(false)
+      const afterApply = state()
+      expect(afterApply.delivery_status).toBe('synchronized')
+      expect(afterApply.updated_at).toBe(base)
+      const eventsAfterApply = events.length
+
+      const duplicate = service.delivery.handleAck(machineId, appliedAck(2, base + 500), base + 500)
+      expect(duplicate.accepted).toBe(true)
+      expect(duplicate.duplicate).toBe(true)
+      expect(state()).toEqual(afterApply)
+      expect(events.length).toBe(eventsAfterApply)
+
+      const hello = service.delivery.prepareHello(
+        machineId,
+        [MONITORING_CONFIG_CAPABILITY],
+        base + 700,
+      )
+      expect(hello?.revision).toBe(managed.configuration.desiredRevision)
+      service.delivery.confirmHello(machineId, hello!, true, base + 700)
+      expect(state()).toEqual(afterApply)
+      expect(events.length).toBe(eventsAfterApply)
+
+      const second = await supportingMachine(context)
+      await makeMachineManaged(context, second)
+      const rejectedAck = (seq: number, appliedAt: number) => ({
+        type: 'config_applied' as const,
+        seq,
+        bootId: 'boot',
+        sessionId: 'session-test',
+        schemaVersion: 1,
+        revision: service.getMachineConfiguration(second).desiredRevision,
+        generation: service.getMachineConfiguration(second).generation,
+        digest: service.getMachineConfiguration(second).desiredDigest!,
+        appliedAt,
+        status: 'rejected' as const,
+        reasonCode: 'invalid_interval' as const,
+        limitations: [],
+      })
+      const rejected = service.delivery.handleAck(second, rejectedAck(1, base), base)
+      expect(rejected.accepted).toBe(true)
+      const rejectedRow = context.runtime.sqlite
+        .query(
+          `SELECT updated_at, delivery_status, last_failure_code
+           FROM agent_configuration_machines WHERE machine_id = ?`,
+        )
+        .get(second) as {
+        updated_at: number
+        delivery_status: string
+        last_failure_code: string | null
+      }
+      expect(rejectedRow.delivery_status).toBe('rejected')
+      expect(rejectedRow.updated_at).toBe(base)
+      const eventsAfterReject = events.length
+      const duplicateReject = service.delivery.handleAck(
+        second,
+        rejectedAck(2, base + 500),
+        base + 500,
+      )
+      expect(duplicateReject.duplicate).toBe(true)
+      expect(
+        context.runtime.sqlite
+          .query(
+            `SELECT updated_at, delivery_status, last_failure_code
+             FROM agent_configuration_machines WHERE machine_id = ?`,
+          )
+          .get(second),
+      ).toEqual(rejectedRow)
+      expect(events.length).toBe(eventsAfterReject)
+      const rejectedHello = service.delivery.prepareHello(
+        second,
+        [MONITORING_CONFIG_CAPABILITY],
+        base + 700,
+      )
+      expect(rejectedHello?.revision).toBe(service.getMachineConfiguration(second).desiredRevision)
+      service.delivery.confirmHello(second, rejectedHello!, true, base + 700)
+      expect(
+        context.runtime.sqlite
+          .query(
+            `SELECT updated_at, delivery_status, last_failure_code
+             FROM agent_configuration_machines WHERE machine_id = ?`,
+          )
+          .get(second),
+      ).toEqual(rejectedRow)
+      expect(events.length).toBe(eventsAfterReject)
+      unsubscribe()
+    } finally {
+      context.close()
+    }
+  })
+
+  test('agent-ahead is recognized without a local revision row and repeated reconnects are no-ops', async () => {
+    const context = createTestContext()
+    try {
+      const machineId = await supportingMachine(context)
+      const service = context.services.agentConfiguration
+      service.setPublisher(() => true)
+      const events: string[] = []
+      const unsubscribe = context.services.bus.on('agent.configuration.changed', (event) => {
+        events.push(`${event.change}:${event.machineId}`)
+      })
+      const managed = await makeMachineManaged(context, machineId)
+      const base = Date.now() + 5000
+      const aheadRevision = managed.configuration.desiredRevision + 7
+      const aheadDigest = 'b'.repeat(64)
+      const aheadAck = (seq: number, appliedAt: number) => ({
+        type: 'config_applied' as const,
+        seq,
+        bootId: 'boot',
+        sessionId: 'session-test',
+        schemaVersion: 1,
+        revision: aheadRevision,
+        generation: managed.configuration.generation,
+        digest: aheadDigest,
+        appliedAt,
+        status: 'applied' as const,
+        reasonCode: 'applied' as const,
+        limitations: [],
+        effectiveConfig: managed.configuration.desiredConfig,
+      })
+      const state = () =>
+        context.runtime.sqlite
+          .query(
+            `SELECT updated_at, delivery_status, last_failure_code, applied_revision, applied_digest
+             FROM agent_configuration_machines WHERE machine_id = ?`,
+          )
+          .get(machineId) as {
+          updated_at: number
+          delivery_status: string
+          last_failure_code: string | null
+          applied_revision: number | null
+          applied_digest: string | null
+        }
+
+      const result = service.delivery.handleAck(machineId, aheadAck(1, base), base)
+      expect(result.accepted).toBe(true)
+      expect(result.reason).toBe('agent_ahead_of_server')
+      const aheadRow = state()
+      expect(aheadRow.delivery_status).toBe('out-of-sync')
+      expect(aheadRow.last_failure_code).toBe('agent_ahead_of_server')
+      expect(aheadRow.applied_revision).toBe(aheadRevision)
+      expect(aheadRow.applied_digest).toBe(aheadDigest)
+      expect(aheadRow.updated_at).toBe(base)
+      const eventsAfterAhead = events.length
+
+      const duplicate = service.delivery.handleAck(machineId, aheadAck(2, base + 500), base + 500)
+      expect(duplicate.reason).toBe('agent_ahead_of_server')
+      expect(duplicate.duplicate).toBe(true)
+      expect(state()).toEqual(aheadRow)
+      expect(events.length).toBe(eventsAfterAhead)
+
+      expect(
+        service.delivery.prepareHello(machineId, [MONITORING_CONFIG_CAPABILITY], base + 700),
+      ).toBeUndefined()
+      expect(state()).toEqual(aheadRow)
+      expect(events.length).toBe(eventsAfterAhead)
+      expect(
+        service.delivery.prepareHello(machineId, [MONITORING_CONFIG_CAPABILITY], base + 800),
+      ).toBeUndefined()
+      expect(state()).toEqual(aheadRow)
+      unsubscribe()
+    } finally {
+      context.close()
+    }
+  })
 })
 
 describe('availability heartbeat interaction', () => {

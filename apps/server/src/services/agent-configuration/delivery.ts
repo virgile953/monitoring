@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import type { AppDatabase } from '@monitoring/database'
 import { agentConfigurationMachines, agentConfigurationRevisions } from '@monitoring/database'
 import {
@@ -103,13 +104,22 @@ export class AgentConfigurationDelivery {
     machineId: string,
     values: Partial<typeof agentConfigurationMachines.$inferInsert>,
     now: number,
+    change?: DeliveryChange,
   ): MachineStateRow | undefined {
+    const existing = this.getRow(machineId)
+    if (!existing) return undefined
+    const changed = Object.entries(values).some(
+      ([key, value]) => !isDeepStrictEqual(existing[key as keyof MachineStateRow], value),
+    )
+    if (!changed) return existing
     this.db
       .update(agentConfigurationMachines)
       .set({ ...values, updatedAt: now })
       .where(eq(agentConfigurationMachines.machineId, machineId))
       .run()
-    return this.getRow(machineId)
+    const next = this.getRow(machineId)
+    if (next && change) this.emit(machineId, change, next)
+    return next
   }
 
   getRow(machineId: string): MachineStateRow | undefined {
@@ -195,40 +205,35 @@ export class AgentConfigurationDelivery {
     const supports = capabilities.includes(MONITORING_CONFIG_CAPABILITY)
     const previousStatus = row.deliveryStatus
     if (!supports) {
-      if (previousStatus !== 'unsupported') {
-        const next = this.updateRow(
-          machineId,
-          {
-            deliveryStatus: 'unsupported',
-            nextRetryAt: null,
-            lastFailureCode: null,
-            lastFailureRevision: null,
-          },
-          now,
-        )
-        if (next)
-          this.emit(machineId, previousStatus === 'unsupported' ? 'desired' : 'capability', next)
-      }
+      this.updateRow(
+        machineId,
+        {
+          deliveryStatus: 'unsupported',
+          nextRetryAt: null,
+          lastFailureCode: null,
+          lastFailureRevision: null,
+        },
+        now,
+        previousStatus === 'unsupported' ? undefined : 'capability',
+      )
       return undefined
     }
 
     const capabilityChanged = previousStatus === 'unsupported'
     if (row.mode === 'local' && row.desiredRevision === 0) {
-      if (previousStatus !== 'local' || capabilityChanged) {
-        const next = this.updateRow(
-          machineId,
-          {
-            deliveryStatus: 'local',
-            nextRetryAt: null,
-            retryCount: 0,
-            lastAttemptAt: null,
-            lastFailureCode: null,
-            lastFailureRevision: null,
-          },
-          now,
-        )
-        if (next) this.emit(machineId, capabilityChanged ? 'capability' : 'local', next)
-      }
+      this.updateRow(
+        machineId,
+        {
+          deliveryStatus: 'local',
+          nextRetryAt: null,
+          retryCount: 0,
+          lastAttemptAt: null,
+          lastFailureCode: null,
+          lastFailureRevision: null,
+        },
+        now,
+        capabilityChanged ? 'capability' : 'local',
+      )
       return undefined
     }
 
@@ -238,23 +243,35 @@ export class AgentConfigurationDelivery {
     // equivalent snapshot without restarting collectors.
 
     if (this.agentAhead(row)) {
-      const next = this.updateRow(
+      const alreadyAhead =
+        row.deliveryStatus === 'out-of-sync' &&
+        row.lastFailureCode === 'agent_ahead_of_server' &&
+        row.nextRetryAt === null
+      this.updateRow(
         machineId,
         {
           deliveryStatus: 'out-of-sync',
           lastFailureCode: 'agent_ahead_of_server',
-          lastFailureRevision: row.desiredRevision,
-          lastFailureAt: now,
+          lastFailureRevision: alreadyAhead
+            ? (row.lastFailureRevision ?? row.desiredRevision)
+            : row.desiredRevision,
+          lastFailureAt: alreadyAhead ? row.lastFailureAt : now,
           nextRetryAt: null,
         },
         now,
+        alreadyAhead ? undefined : 'out-of-sync',
       )
-      if (next) this.emit(machineId, 'out-of-sync', next)
       return undefined
     }
 
     const snapshot = this.snapshotForRow(row)
     if (!snapshot) return undefined
+    // A fresh connection still receives the latest snapshot for cache repair,
+    // but an already synchronized or rejected revision must not rewrite status,
+    // reset retry state, or trigger a redundant delivery attempt.
+    if (this.isSynchronized(row) || row.deliveryStatus === 'rejected') {
+      return snapshot
+    }
     this.updateRow(
       machineId,
       {
@@ -284,17 +301,20 @@ export class AgentConfigurationDelivery {
       void this.publishMachine(machineId, now)
       return
     }
+    // The snapshot was sent opportunistically for cache repair; keep the
+    // existing synchronized/rejected state until the agent sends a new ack.
+    if (this.isSynchronized(row) || row.deliveryStatus === 'rejected') return
     if (!sent) {
-      const next = this.updateRow(
+      this.updateRow(
         machineId,
         { deliveryStatus: 'pending-reconnect', nextRetryAt: null, lastAttemptAt: now },
         now,
+        'delivered',
       )
-      if (next) this.emit(machineId, 'delivered', next)
       return
     }
     const retryCount = 1
-    const next = this.updateRow(
+    this.updateRow(
       machineId,
       {
         deliveryStatus: 'awaiting-ack',
@@ -305,13 +325,13 @@ export class AgentConfigurationDelivery {
         lastFailureRevision: null,
       },
       now,
+      'delivered',
     )
-    if (next) this.emit(machineId, 'delivered', next)
   }
 
   private simulateApplied(row: MachineStateRow, now: number): void {
     if (row.mode === 'local') {
-      const next = this.updateRow(
+      this.updateRow(
         row.machineId,
         {
           appliedRevision: row.desiredRevision,
@@ -330,13 +350,13 @@ export class AgentConfigurationDelivery {
           lastFailureRevision: null,
         },
         now,
+        'local',
       )
-      if (next) this.emit(row.machineId, 'local', next)
       return
     }
     const config = validateMonitoringConfig(row.desiredConfig)
     if (!config.ok || !config.config) return
-    const next = this.updateRow(
+    this.updateRow(
       row.machineId,
       {
         appliedRevision: row.desiredRevision,
@@ -355,8 +375,8 @@ export class AgentConfigurationDelivery {
         lastFailureRevision: null,
       },
       now,
+      'applied',
     )
-    if (next) this.emit(row.machineId, 'applied', next)
   }
 
   /** Publishes only the current desired snapshot. Safe to call after every commit. */
@@ -367,75 +387,63 @@ export class AgentConfigurationDelivery {
     if (!machine) return
     const supports = machine.capabilities.includes(MONITORING_CONFIG_CAPABILITY)
     if (!supports) {
-      if (row.deliveryStatus !== 'unsupported') {
-        const next = this.updateRow(
-          machineId,
-          {
-            deliveryStatus: 'unsupported',
-            nextRetryAt: null,
-            lastFailureCode: null,
-            lastFailureRevision: null,
-          },
-          now,
-        )
-        if (next) this.emit(machineId, 'capability', next)
-      }
+      this.updateRow(
+        machineId,
+        {
+          deliveryStatus: 'unsupported',
+          nextRetryAt: null,
+          lastFailureCode: null,
+          lastFailureRevision: null,
+        },
+        now,
+        row.deliveryStatus === 'unsupported' ? undefined : 'capability',
+      )
       return
     }
     if (row.mode === 'local' && row.desiredRevision === 0) {
-      if (row.deliveryStatus !== 'local') {
-        const next = this.updateRow(
-          machineId,
-          { deliveryStatus: 'local', nextRetryAt: null, retryCount: 0 },
-          now,
-        )
-        if (next) this.emit(machineId, 'local', next)
-      }
+      this.updateRow(
+        machineId,
+        { deliveryStatus: 'local', nextRetryAt: null, retryCount: 0 },
+        now,
+        row.deliveryStatus === 'local' ? undefined : 'local',
+      )
       return
     }
     if (this.isSynchronized(row)) {
       const status = this.synchronizedStatus(row)
-      if (
-        row.deliveryStatus !== status ||
-        row.retryCount !== 0 ||
-        row.nextRetryAt !== null ||
-        row.lastFailureCode !== null
-      ) {
-        const next = this.updateRow(
-          machineId,
-          {
-            deliveryStatus: status,
-            retryCount: 0,
-            nextRetryAt: null,
-            lastFailureCode: null,
-            lastFailureRevision: null,
-          },
-          now,
-        )
-        if (next)
-          this.emit(
-            machineId,
-            status === 'limited' ? 'limited' : status === 'local' ? 'local' : 'applied',
-            next,
-          )
-      }
+      this.updateRow(
+        machineId,
+        {
+          deliveryStatus: status,
+          retryCount: 0,
+          nextRetryAt: null,
+          lastFailureCode: null,
+          lastFailureRevision: null,
+        },
+        now,
+        status === 'limited' ? 'limited' : status === 'local' ? 'local' : 'applied',
+      )
       return
     }
     if (this.agentAhead(row)) {
-      if (row.deliveryStatus !== 'out-of-sync' || row.lastFailureCode !== 'agent_ahead_of_server') {
-        const next = this.updateRow(
-          machineId,
-          {
-            deliveryStatus: 'out-of-sync',
-            lastFailureCode: 'agent_ahead_of_server',
-            lastFailureRevision: row.desiredRevision,
-            lastFailureAt: now,
-            nextRetryAt: null,
-          },
-          now,
-        )
-        if (next) this.emit(machineId, 'out-of-sync', next)
-      }
+      const alreadyAhead =
+        row.deliveryStatus === 'out-of-sync' &&
+        row.lastFailureCode === 'agent_ahead_of_server' &&
+        row.nextRetryAt === null
+      this.updateRow(
+        machineId,
+        {
+          deliveryStatus: 'out-of-sync',
+          lastFailureCode: 'agent_ahead_of_server',
+          lastFailureRevision: alreadyAhead
+            ? (row.lastFailureRevision ?? row.desiredRevision)
+            : row.desiredRevision,
+          lastFailureAt: alreadyAhead ? row.lastFailureAt : now,
+          nextRetryAt: null,
+        },
+        now,
+        alreadyAhead ? undefined : 'out-of-sync',
+      )
       return
     }
     if (this.config.demoMode && machine.simulated) {
@@ -444,14 +452,12 @@ export class AgentConfigurationDelivery {
         machine.status === 'disabled' ||
         machine.status === 'pending'
       ) {
-        if (row.deliveryStatus !== 'pending-reconnect') {
-          const next = this.updateRow(
-            machineId,
-            { deliveryStatus: 'pending-reconnect', nextRetryAt: null },
-            now,
-          )
-          if (next) this.emit(machineId, 'delivered', next)
-        }
+        this.updateRow(
+          machineId,
+          { deliveryStatus: 'pending-reconnect', nextRetryAt: null },
+          now,
+          'delivered',
+        )
         return
       }
       this.simulateApplied(row, now)
@@ -459,7 +465,7 @@ export class AgentConfigurationDelivery {
     }
     const snapshot = this.snapshotForRow(row)
     if (!snapshot) {
-      const next = this.updateRow(
+      this.updateRow(
         machineId,
         {
           deliveryStatus: 'out-of-sync',
@@ -469,32 +475,35 @@ export class AgentConfigurationDelivery {
           nextRetryAt: null,
         },
         now,
+        'out-of-sync',
       )
-      if (next) this.emit(machineId, 'out-of-sync', next)
       return
     }
     if (!this.publisher) {
-      if (row.deliveryStatus !== 'pending-reconnect') {
-        const next = this.updateRow(
-          machineId,
-          { deliveryStatus: 'pending-reconnect', nextRetryAt: null },
-          now,
-        )
-        if (next) this.emit(machineId, 'delivered', next)
-      }
+      this.updateRow(
+        machineId,
+        { deliveryStatus: 'pending-reconnect', nextRetryAt: null },
+        now,
+        'delivered',
+      )
       return
     }
     try {
       assertExternalExecutionAllowed(this.config, 'agent-configuration-publish')
     } catch {
-      this.updateRow(machineId, { deliveryStatus: 'pending-reconnect', nextRetryAt: null }, now)
+      this.updateRow(
+        machineId,
+        { deliveryStatus: 'pending-reconnect', nextRetryAt: null },
+        now,
+        'delivered',
+      )
       return
     }
 
     const previousRetryCount = retry ? row.retryCount : Math.max(0, row.retryCount)
     const retryCount = retry ? previousRetryCount + 1 : 1
     if (retry && retryCount > DELIVERY_MAX_ATTEMPTS) {
-      const next = this.updateRow(
+      this.updateRow(
         machineId,
         {
           deliveryStatus: 'out-of-sync',
@@ -504,8 +513,8 @@ export class AgentConfigurationDelivery {
           nextRetryAt: null,
         },
         now,
+        'out-of-sync',
       )
-      if (next) this.emit(machineId, 'out-of-sync', next)
       return
     }
     this.updateRow(
@@ -528,15 +537,15 @@ export class AgentConfigurationDelivery {
       })
     }
     if (!sent) {
-      const next = this.updateRow(
+      this.updateRow(
         machineId,
         { deliveryStatus: 'pending-reconnect', nextRetryAt: null, lastAttemptAt: now },
         now,
+        'delivered',
       )
-      if (next) this.emit(machineId, 'delivered', next)
       return
     }
-    const next = this.updateRow(
+    this.updateRow(
       machineId,
       {
         deliveryStatus: 'awaiting-ack',
@@ -545,8 +554,8 @@ export class AgentConfigurationDelivery {
         nextRetryAt: now + this.retryTimeoutMs(retryCount),
       },
       now,
+      retry ? 'retrying' : 'delivered',
     )
-    if (next) this.emit(machineId, retry ? 'retrying' : 'delivered', next)
   }
 
   /** Single scanner for retries/recovery; never one timer per revision. */
@@ -567,7 +576,7 @@ export class AgentConfigurationDelivery {
         }
         if (row.nextRetryAt > now) continue
         if (row.retryCount >= DELIVERY_MAX_ATTEMPTS) {
-          const next = this.updateRow(
+          this.updateRow(
             row.machineId,
             {
               deliveryStatus: 'out-of-sync',
@@ -577,8 +586,8 @@ export class AgentConfigurationDelivery {
               nextRetryAt: null,
             },
             now,
+            'out-of-sync',
           )
-          if (next) this.emit(row.machineId, 'out-of-sync', next)
           continue
         }
         this.publishMachine(row.machineId, now, true)
@@ -617,9 +626,81 @@ export class AgentConfigurationDelivery {
     return result
   }
 
+  private parseReportedEffective(ack: ConfigAppliedMessage): MonitoringConfig | null {
+    if (ack.effectiveConfig === undefined || ack.effectiveConfig === null) return null
+    const checked = validateMonitoringConfig(ack.effectiveConfig)
+    if (!checked.ok || !checked.config) return null
+    return normalizeMonitoringConfig(checked.config) as MonitoringConfig
+  }
+
   handleAck(machineId: string, ack: ConfigAppliedMessage, now = Date.now()): AckResult {
     const row = this.getRow(machineId)
     if (!row) return { accepted: false, reason: 'unknown_machine' }
+    const capabilityValues: Partial<typeof agentConfigurationMachines.$inferInsert> = {}
+    if (ack.supportedCollectors !== undefined) {
+      const next = [...new Set(ack.supportedCollectors)]
+      if (!isDeepStrictEqual(row.reportedSupportedCollectors ?? [], next)) {
+        capabilityValues.reportedSupportedCollectors = next
+      }
+    }
+    if (ack.activeCollectors !== undefined) {
+      const next = [...new Set(ack.activeCollectors)]
+      if (!isDeepStrictEqual(row.reportedActiveCollectors ?? [], next)) {
+        capabilityValues.reportedActiveCollectors = next
+      }
+    }
+    const capabilitiesChanged = Object.keys(capabilityValues).length > 0
+    const limitations = this.validLimitations(ack.limitations)
+
+    // Agent reports a revision newer than this server knows about (e.g. an
+    // older database was restored). Recognize it before local revision lookup:
+    // the old server may not have that revision row at all. Never let the
+    // server overwrite it or claim synchronization until an operator issues a
+    // new generation.
+    if (ack.revision > row.desiredRevision) {
+      const reportedEffective = this.parseReportedEffective(ack)
+      const sameAhead =
+        row.deliveryStatus === 'out-of-sync' &&
+        row.lastFailureCode === 'agent_ahead_of_server' &&
+        row.appliedRevision === ack.revision &&
+        row.appliedGeneration === ack.generation &&
+        row.appliedDigest === ack.digest &&
+        row.appliedStatus === ack.status &&
+        row.appliedReasonCode === ack.reasonCode &&
+        isDeepStrictEqual(row.appliedLimitations ?? [], limitations) &&
+        isDeepStrictEqual(row.appliedConfig ?? null, reportedEffective) &&
+        row.retryCount === 0 &&
+        row.nextRetryAt === null
+      if (sameAhead) {
+        if (capabilitiesChanged) this.updateRow(machineId, capabilityValues, now)
+        return { accepted: true, reason: 'agent_ahead_of_server', duplicate: true }
+      }
+      this.updateRow(
+        machineId,
+        {
+          ...capabilityValues,
+          appliedRevision: ack.revision,
+          appliedGeneration: ack.generation,
+          appliedDigest: ack.digest,
+          appliedConfig: reportedEffective,
+          appliedAt: row.appliedRevision === ack.revision ? (row.appliedAt ?? now) : now,
+          appliedStatus: ack.status,
+          appliedReasonCode: ack.reasonCode,
+          appliedLimitations: limitations,
+          lastAckAt: now,
+          deliveryStatus: 'out-of-sync',
+          lastFailureCode: 'agent_ahead_of_server',
+          lastFailureRevision: ack.revision,
+          lastFailureAt: now,
+          nextRetryAt: null,
+          retryCount: 0,
+        },
+        now,
+        'out-of-sync',
+      )
+      return { accepted: true, reason: 'agent_ahead_of_server' }
+    }
+
     const revisionRow = this.db
       .select()
       .from(agentConfigurationRevisions)
@@ -635,44 +716,6 @@ export class AgentConfigurationDelivery {
     }
     if (ack.generation !== row.generation) {
       return { accepted: false, reason: 'stale_generation' }
-    }
-
-    const capabilityValues: Partial<typeof agentConfigurationMachines.$inferInsert> = {}
-    if (ack.supportedCollectors !== undefined) {
-      capabilityValues.reportedSupportedCollectors = [...new Set(ack.supportedCollectors)]
-    }
-    if (ack.activeCollectors !== undefined) {
-      capabilityValues.reportedActiveCollectors = [...new Set(ack.activeCollectors)]
-    }
-    const limitations = this.validLimitations(ack.limitations)
-
-    // Agent reports a revision newer than this server knows about (e.g. an
-    // older database was restored). Never let the server overwrite it or
-    // claim synchronization until an operator issues a new generation.
-    if (ack.revision > row.desiredRevision) {
-      const next = this.updateRow(
-        machineId,
-        {
-          ...capabilityValues,
-          appliedRevision: ack.revision,
-          appliedGeneration: ack.generation,
-          appliedDigest: ack.digest,
-          appliedAt: now,
-          appliedStatus: ack.status,
-          appliedReasonCode: ack.reasonCode,
-          appliedLimitations: limitations,
-          lastAckAt: now,
-          deliveryStatus: 'out-of-sync',
-          lastFailureCode: 'agent_ahead_of_server',
-          lastFailureRevision: ack.revision,
-          lastFailureAt: now,
-          nextRetryAt: null,
-          retryCount: 0,
-        },
-        now,
-      )
-      if (next) this.emit(machineId, 'out-of-sync', next)
-      return { accepted: true, reason: 'agent_ahead_of_server' }
     }
 
     // Late ack for an older revision: record applied progress but never let it
@@ -704,25 +747,34 @@ export class AgentConfigurationDelivery {
           },
           now,
         )
-      } else if (Object.keys(capabilityValues).length > 0) {
+      } else if (capabilitiesChanged) {
         this.updateRow(machineId, { ...capabilityValues, lastAckAt: now }, now)
       }
       if (
         row.deliveryStatus !== 'awaiting-ack' &&
         row.deliveryStatus !== 'delivering' &&
         row.deliveryStatus !== 'pending-reconnect' &&
-        row.deliveryStatus !== 'pending'
+        row.deliveryStatus !== 'pending' &&
+        row.deliveryStatus !== 'out-of-sync'
       ) {
-        const next = this.updateRow(machineId, { deliveryStatus: 'out-of-sync' }, now)
-        if (next) this.emit(machineId, 'out-of-sync', next)
+        this.updateRow(machineId, { deliveryStatus: 'out-of-sync' }, now, 'out-of-sync')
       }
       return { accepted: false, reason: 'stale_revision' }
     }
 
     // ack.revision === row.desiredRevision
     if (ack.status === 'rejected') {
-      const already = row.deliveryStatus === 'rejected'
-      const next = this.updateRow(
+      const already =
+        row.deliveryStatus === 'rejected' &&
+        row.lastFailureCode === ack.reasonCode &&
+        row.lastFailureRevision === ack.revision &&
+        row.retryCount === 0 &&
+        row.nextRetryAt === null
+      if (already) {
+        if (capabilitiesChanged) this.updateRow(machineId, capabilityValues, now)
+        return { accepted: true, duplicate: true }
+      }
+      this.updateRow(
         machineId,
         {
           ...capabilityValues,
@@ -735,19 +787,33 @@ export class AgentConfigurationDelivery {
           nextRetryAt: null,
         },
         now,
+        'rejected',
       )
-      if (next && !already) this.emit(machineId, 'rejected', next)
       return { accepted: true }
     }
 
     if (revisionRow.mode === 'local') {
-      const duplicate =
+      const status = ack.status === 'limited' ? 'limited' : 'local'
+      const sameApplied =
         row.appliedRevision === ack.revision &&
         row.appliedGeneration === ack.generation &&
-        row.appliedDigest === ack.digest &&
-        row.deliveryStatus === 'local'
-      const status = ack.status === 'limited' ? 'limited' : 'local'
-      const next = this.updateRow(
+        row.appliedDigest === ack.digest
+      const duplicate =
+        sameApplied &&
+        row.appliedStatus === ack.status &&
+        row.appliedReasonCode === ack.reasonCode &&
+        isDeepStrictEqual(row.appliedLimitations ?? [], limitations) &&
+        row.appliedConfig === null &&
+        row.deliveryStatus === status &&
+        row.retryCount === 0 &&
+        row.nextRetryAt === null &&
+        row.lastFailureCode === null &&
+        row.lastFailureRevision === null
+      if (duplicate) {
+        if (capabilitiesChanged) this.updateRow(machineId, capabilityValues, now)
+        return { accepted: true, duplicate: true }
+      }
+      this.updateRow(
         machineId,
         {
           ...capabilityValues,
@@ -755,7 +821,7 @@ export class AgentConfigurationDelivery {
           appliedGeneration: ack.generation,
           appliedDigest: ack.digest,
           appliedConfig: null,
-          appliedAt: duplicate ? (row.appliedAt ?? now) : now,
+          appliedAt: sameApplied ? (row.appliedAt ?? now) : now,
           appliedStatus: ack.status,
           appliedReasonCode: ack.reasonCode,
           appliedLimitations: limitations,
@@ -767,22 +833,27 @@ export class AgentConfigurationDelivery {
           lastFailureRevision: null,
         },
         now,
+        status === 'limited' ? 'limited' : 'local',
       )
-      if (next && !duplicate) this.emit(machineId, status === 'limited' ? 'limited' : 'local', next)
       return { accepted: true, duplicate }
     }
 
     const desired = validateMonitoringConfig(row.desiredConfig)
     const desiredConfig =
       desired.ok && desired.config ? normalizeMonitoringConfig(desired.config) : null
-    let reportedEffective: MonitoringConfig | null = null
-    if (ack.effectiveConfig !== undefined && ack.effectiveConfig !== null) {
-      const checked = validateMonitoringConfig(ack.effectiveConfig)
-      if (checked.ok && checked.config)
-        reportedEffective = normalizeMonitoringConfig(checked.config)
-    }
+    const reportedEffective = this.parseReportedEffective(ack)
     if (ack.effectiveConfig !== undefined && ack.effectiveConfig !== null && !reportedEffective) {
-      const next = this.updateRow(
+      const sameInvalid =
+        row.deliveryStatus === 'out-of-sync' &&
+        row.lastFailureCode === 'invalid_effective_config' &&
+        row.lastFailureRevision === ack.revision &&
+        row.retryCount === 0 &&
+        row.nextRetryAt === null
+      if (sameInvalid) {
+        if (capabilitiesChanged) this.updateRow(machineId, capabilityValues, now)
+        return { accepted: false, reason: 'invalid_effective_config', duplicate: true }
+      }
+      this.updateRow(
         machineId,
         {
           ...capabilityValues,
@@ -791,11 +862,12 @@ export class AgentConfigurationDelivery {
           lastFailureRevision: ack.revision,
           lastFailureAt: now,
           deliveryStatus: 'out-of-sync',
+          retryCount: 0,
           nextRetryAt: null,
         },
         now,
+        'out-of-sync',
       )
-      if (next) this.emit(machineId, 'out-of-sync', next)
       return { accepted: false, reason: 'invalid_effective_config' }
     }
     const appliedConfig = reportedEffective ?? desiredConfig
@@ -804,20 +876,30 @@ export class AgentConfigurationDelivery {
       reportedEffective !== null &&
       desiredConfig !== null &&
       JSON.stringify(reportedEffective) !== JSON.stringify(desiredConfig)
-    const duplicate =
-      row.appliedRevision === ack.revision &&
-      row.appliedGeneration === ack.generation &&
-      row.appliedDigest === ack.digest &&
-      row.appliedStatus === ack.status &&
-      row.deliveryStatus ===
-        (effectiveMismatch ? 'out-of-sync' : ack.status === 'limited' ? 'limited' : 'synchronized')
     const deliveryStatus: AgentConfigurationDeliveryStatus = effectiveMismatch
       ? 'out-of-sync'
       : ack.status === 'limited'
         ? 'limited'
         : 'synchronized'
     const failureCode = effectiveMismatch ? 'effective_config_mismatch' : null
-    const next = this.updateRow(
+    const duplicate =
+      row.appliedRevision === ack.revision &&
+      row.appliedGeneration === ack.generation &&
+      row.appliedDigest === ack.digest &&
+      row.appliedStatus === ack.status &&
+      row.appliedReasonCode === ack.reasonCode &&
+      isDeepStrictEqual(row.appliedLimitations ?? [], limitations) &&
+      isDeepStrictEqual(row.appliedConfig ?? null, appliedConfig) &&
+      row.deliveryStatus === deliveryStatus &&
+      row.retryCount === 0 &&
+      row.nextRetryAt === null &&
+      row.lastFailureCode === failureCode &&
+      row.lastFailureRevision === (failureCode ? ack.revision : null)
+    if (duplicate) {
+      if (capabilitiesChanged) this.updateRow(machineId, capabilityValues, now)
+      return { accepted: true, duplicate: true }
+    }
+    this.updateRow(
       machineId,
       {
         ...capabilityValues,
@@ -825,7 +907,7 @@ export class AgentConfigurationDelivery {
         appliedGeneration: ack.generation,
         appliedDigest: ack.digest,
         appliedConfig,
-        appliedAt: duplicate ? (row.appliedAt ?? now) : now,
+        appliedAt: now,
         appliedStatus: ack.status,
         appliedReasonCode: ack.reasonCode,
         appliedLimitations: limitations,
@@ -838,15 +920,9 @@ export class AgentConfigurationDelivery {
         lastFailureAt: failureCode ? now : null,
       },
       now,
+      effectiveMismatch ? 'out-of-sync' : deliveryStatus === 'limited' ? 'limited' : 'applied',
     )
-    if (next && !duplicate) {
-      this.emit(
-        machineId,
-        effectiveMismatch ? 'out-of-sync' : deliveryStatus === 'limited' ? 'limited' : 'applied',
-        next,
-      )
-    }
-    return { accepted: true, duplicate }
+    return { accepted: true, duplicate: false }
   }
 
   /** Used by explicit machine reset to local to record a new removal revision. */
