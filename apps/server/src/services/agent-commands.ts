@@ -6,12 +6,13 @@ import {
   maintenanceSuppressions,
   provisioningJobs,
 } from '@monitoring/database'
-import type { AgentCommandKind } from '@monitoring/protocol'
+import type { AgentCommandKind, ServerToAgentMessage } from '@monitoring/protocol'
+import { serverCommand } from '@monitoring/protocol'
 import { and, asc, eq, inArray, isNull, lt } from 'drizzle-orm'
 import type { EventBus } from '../events.ts'
 import type { Logger } from '../logger.ts'
 
-type Sender = (machineId: string, message: unknown) => boolean
+type Sender = (machineId: string, message: ServerToAgentMessage) => boolean
 export interface AgentCommandCompletion {
   machineId: string
   requestId: string
@@ -135,13 +136,15 @@ export class AgentCommandService {
           this.finish(command.id, false, null, 'Machine is not accepting agent commands')
           continue
         }
-        const sent = this.sender?.(command.machineId, {
-          type: 'command',
-          requestId: command.id,
-          command: command.kind,
-          payload: command.payload,
-          deadline: command.expiresAt,
-        })
+        const sent = this.sender?.(
+          command.machineId,
+          serverCommand({
+            requestId: command.id,
+            command: command.kind as AgentCommandKind,
+            payload: (command.payload ?? {}) as Record<string, unknown>,
+            deadline: command.expiresAt,
+          }),
+        )
         if (sent) {
           this.db
             .update(agentCommands)

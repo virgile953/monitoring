@@ -11,14 +11,22 @@
  * Running both directions in one command keeps the JSON wire format honest
  * without introducing a second hand-maintained protocol implementation.
  */
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import {
   AgentMessageSchema,
   EnrollmentRequestSchema,
   EnrollmentResponseSchema,
+  encodeServerMessage,
   ServerToAgentMessageSchema,
+  serverAck,
+  serverCommand,
+  serverConfig,
+  serverError,
+  serverHello,
+  serverLatencyPlan,
+  serverRevoked,
 } from '../packages/protocol/src/index.ts'
 
 const root = resolve(import.meta.dir, '..')
@@ -47,6 +55,166 @@ function validate(
   }
 }
 
+const fixtureTime = 1_767_225_600_000
+const serverOut = join(output, 'server')
+mkdirSync(serverOut, { recursive: true })
+
+/**
+ * These messages come from the same constructors and encoder the Bun runtime
+ * uses. The Go test decodes the resulting bytes and asserts decoded field
+ * values, so server->agent compatibility is no longer fixture-only.
+ */
+const serverMessages = {
+  'hello_ok.json': serverHello({
+    protocolVersion: 1,
+    serverTime: fixtureTime,
+    machineId: 'machine-0001',
+    config: {
+      intervals: { cpu: 5000, memory: 5000, network: 5000, heartbeat: 10000 },
+      enabledCollectors: [],
+      monitoredServices: ['ssh.service'],
+      accountingInterfaces: ['eth0'],
+      dockerEnabled: false,
+      updatesEnabled: true,
+    },
+  }),
+  'ack.json': serverAck(42, fixtureTime),
+  'config.json': serverConfig({
+    intervals: { cpu: 10000, memory: 15000 },
+    enabledCollectors: ['cpu', 'memory', 'network'],
+    monitoredServices: [],
+    accountingInterfaces: [],
+    dockerEnabled: true,
+    updatesEnabled: false,
+  }),
+  'error.json': serverError('rate_limited', 'slow down', false),
+  'revoked.json': serverRevoked('credential rotated'),
+  'command_refresh_inventory.json': serverCommand({
+    requestId: 'command-refresh-inventory',
+    command: 'refresh_inventory',
+    payload: {},
+    deadline: fixtureTime + 45_000,
+  }),
+  'command_refresh_collectors.json': serverCommand({
+    requestId: 'command-refresh-collectors',
+    command: 'refresh_collectors',
+    payload: {},
+    deadline: fixtureTime + 45_000,
+  }),
+  'command_refresh_services.json': serverCommand({
+    requestId: 'command-refresh-services',
+    command: 'refresh_services',
+    payload: {},
+    deadline: fixtureTime + 45_000,
+  }),
+  'command_refresh_containers.json': serverCommand({
+    requestId: 'command-refresh-containers',
+    command: 'refresh_containers',
+    payload: {},
+    deadline: fixtureTime + 45_000,
+  }),
+  'command_refresh_updates.json': serverCommand({
+    requestId: 'command-refresh-updates',
+    command: 'refresh_updates',
+    payload: {},
+    deadline: fixtureTime + 45_000,
+  }),
+  'command_latency_refresh.json': serverCommand({
+    requestId: 'command-latency-refresh',
+    command: 'latency_refresh',
+    payload: {},
+    deadline: fixtureTime + 45_000,
+  }),
+  'command_speedtest_start.json': serverCommand({
+    requestId: 'command-speedtest-start',
+    command: 'speedtest_start',
+    payload: {
+      testId: 'speedtest-0001',
+      mode: 'iperf3',
+      provider: 'external-iperf3',
+      transport: 'tcp',
+      candidates: [
+        {
+          serverId: 'server-0001',
+          name: 'Example Speedtest',
+          host: 'speedtest.example.com',
+          transport: 'tcp',
+          ports: [5201, 5202],
+          maxDurationSeconds: 30,
+          maxStreams: 4,
+          maxBitrateMbps: 1000,
+          directions: ['download', 'upload'],
+        },
+      ],
+      retry: {
+        onBusy: true,
+        onRefused: true,
+        onTimeout: false,
+        maxPortAttempts: 3,
+        minDelayMs: 250,
+        maxDelayMs: 2000,
+      },
+      serverFallbackEnabled: true,
+      maxServersAttempted: 3,
+      downloadDurationSeconds: 10,
+      uploadDurationSeconds: 10,
+      streams: 4,
+      direction: 'both',
+      latencyProbes: 5,
+      totalTimeoutMs: 120000,
+      maxTestBytes: 536870912,
+      allowPrivateTargets: false,
+      trustedPrivateCidrs: [],
+      target: 'Example Speedtest · speedtest.example.com:5201',
+    },
+    deadline: fixtureTime + 180_000,
+  }),
+  'command_speedtest_cancel.json': serverCommand({
+    requestId: 'command-speedtest-cancel',
+    command: 'speedtest_cancel',
+    payload: { testId: 'speedtest-0001' },
+    deadline: fixtureTime + 45_000,
+  }),
+  'command_speedtest_probe.json': serverCommand({
+    requestId: 'command-speedtest-probe',
+    command: 'speedtest_probe',
+    payload: {
+      serverId: 'server-0001',
+      host: 'speedtest.example.com',
+      ports: [5201, 5202],
+      timeoutMs: 5000,
+    },
+    deadline: fixtureTime + 45_000,
+  }),
+  'latency_plan.json': serverLatencyPlan({
+    revision: 'latency-0001',
+    targets: [
+      {
+        targetMachineId: 'machine-0002',
+        transport: 'tailscale',
+        method: 'icmp',
+        address: '100.64.0.2',
+        port: null,
+        intervalSeconds: 60,
+        offsetSeconds: 0,
+      },
+      {
+        targetMachineId: 'machine-0003',
+        transport: 'lan',
+        method: 'tcp',
+        address: '192.0.2.30',
+        port: 443,
+        intervalSeconds: 120,
+        offsetSeconds: 30,
+      },
+    ],
+  }),
+}
+
+for (const [name, message] of Object.entries(serverMessages)) {
+  writeFileSync(join(serverOut, name), `${encodeServerMessage(message)}\n`)
+}
+
 try {
   const go = Bun.spawnSync(
     [
@@ -56,7 +224,7 @@ try {
       'test',
       './internal/protocol',
       '-run',
-      'TestProtocolFixtures',
+      'TestProtocolFixtures|TestDecodeTypeScriptServerMessages',
       '-count=1',
       '-v',
     ],
@@ -66,6 +234,7 @@ try {
         ...process.env,
         CONTRACT_AGENT_OUT: output,
         CONTRACT_SERVER_DIR: join(serverFixtures, 'ws'),
+        CONTRACT_TS_OUT: serverOut,
       },
       stdout: 'pipe',
       stderr: 'inherit',
@@ -78,6 +247,7 @@ try {
 
   validate(join(output, 'ws'), AgentMessageSchema)
   validate(join(output, 'http'), EnrollmentRequestSchema)
+  validate(serverOut, ServerToAgentMessageSchema)
   validate(join(serverFixtures, 'ws'), ServerToAgentMessageSchema)
   validate(join(serverFixtures, 'http'), {
     safeParse: (value) => EnrollmentResponseSchema.safeParse(value),

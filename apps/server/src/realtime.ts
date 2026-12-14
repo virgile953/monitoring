@@ -1,11 +1,15 @@
 import type { AppDatabase } from '@monitoring/database'
 import { availabilityEvents } from '@monitoring/database'
-import type { AgentMessage } from '@monitoring/protocol'
+import type { AgentMessage, LatencyPlanTarget, ServerToAgentMessage } from '@monitoring/protocol'
 import {
   AGENT_MESSAGE_MAX_BYTES,
   AgentMessageSchema,
   DASHBOARD_MESSAGE_MAX_BYTES,
   DashboardClientMessageSchema,
+  encodeServerMessage,
+  serverHello,
+  serverLatencyPlan,
+  serverRevoked,
 } from '@monitoring/protocol'
 import { PROTOCOL_VERSION } from '@monitoring/shared'
 import { eq } from 'drizzle-orm'
@@ -15,7 +19,7 @@ import { AgentSessionStore } from './realtime/agent-sessions.ts'
 import { recordAnnouncedInterfaces } from './realtime/announced-interfaces.ts'
 import { announcementRejection } from './realtime/announcement-policy.ts'
 import { consumeRateLimit, parseJsonFrame } from './realtime/rate-limit.ts'
-import { safeSend } from './realtime/send.ts'
+import { MAX_QUEUED_BYTES, safeSend } from './realtime/send.ts'
 import type { AgentSocketData, DashboardSocketData, SocketData } from './realtime/types.ts'
 import type { AgentCommandService } from './services/agent-commands.ts'
 import type { IncidentService } from './services/incidents.ts'
@@ -128,7 +132,7 @@ export class RealtimeHub {
     }
   }
 
-  sendToAgent(machineId: string, message: unknown): boolean {
+  sendToAgent(machineId: string, message: ServerToAgentMessage): boolean {
     const socket = this.agentSockets.get(machineId)
     if (!socket) return false
     this.sendAgent(socket, message)
@@ -138,7 +142,7 @@ export class RealtimeHub {
   disconnectMachine(machineId: string, reason = 'Credential revoked'): void {
     const socket = this.agentSockets.get(machineId)
     if (!socket) return
-    this.sendAgent(socket, { type: 'revoked', reason })
+    this.sendAgent(socket, serverRevoked(reason))
     socket.close(4003, 'revoked')
     this.agentSockets.delete(machineId)
   }
@@ -570,13 +574,15 @@ export class RealtimeHub {
       now,
     )
     this.latency.reconcileDefaults()
-    this.sendAgent(ws, {
-      type: 'hello_ok',
-      protocolVersion: PROTOCOL_VERSION,
-      serverTime: now,
-      machineId: machine.id,
-      config: {},
-    })
+    this.sendAgent(
+      ws,
+      serverHello({
+        protocolVersion: PROTOCOL_VERSION,
+        serverTime: now,
+        machineId: machine.id,
+        config: {},
+      }),
+    )
     this.sendLatencyPlan(machine.id)
     if (message.capabilities?.includes('commands')) this.commands.pendingFor(machine.id)
     this.logger.info('agent.connected', {
@@ -591,11 +597,13 @@ export class RealtimeHub {
     const socket = this.agentSockets.get(machineId)
     if (!socket?.data.capabilities.includes('latency')) return
     const plan = this.latency.planFor(machineId)
-    this.sendAgent(socket, {
-      type: 'latency_plan',
-      revision: plan.revision,
-      targets: plan.targets,
-    })
+    this.sendAgent(
+      socket,
+      serverLatencyPlan({
+        revision: plan.revision,
+        targets: plan.targets as LatencyPlanTarget[],
+      }),
+    )
   }
 
   private handleDashboardMessage(
@@ -642,9 +650,11 @@ export class RealtimeHub {
     })
   }
 
-  private sendAgent(socket: Bun.ServerWebSocket<SocketData>, message: unknown): void {
+  private sendAgent(socket: Bun.ServerWebSocket<SocketData>, message: ServerToAgentMessage): void {
     const ws = socket as unknown as Bun.ServerWebSocket<AgentSocketData>
-    safeSend(ws, message, this.logger)
+    safeSend(ws, message, this.logger, MAX_QUEUED_BYTES, (value) =>
+      encodeServerMessage(value as ServerToAgentMessage),
+    )
   }
 
   private sendDashboard(socket: Bun.ServerWebSocket<SocketData>, message: unknown): void {

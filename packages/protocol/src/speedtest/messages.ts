@@ -4,6 +4,7 @@
 
 import { z } from 'zod'
 import type { SpeedtestServerCandidate } from './servers.ts'
+import type { SpeedtestRetrySettings, SpeedtestSettingsDTO } from './settings.ts'
 import type {
   SpeedtestDirectionMode,
   SpeedtestErrorCode,
@@ -17,7 +18,6 @@ import type {
   SpeedtestTargetKind,
   SpeedtestTransport,
 } from './vocabulary.ts'
-import type { SpeedtestRetrySettings, SpeedtestSettingsDTO } from './settings.ts'
 import {
   SPEEDTEST_AGENT_PHASES,
   SPEEDTEST_ERROR_CODES,

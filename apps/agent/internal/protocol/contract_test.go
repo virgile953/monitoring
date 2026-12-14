@@ -470,3 +470,134 @@ func TestServerFixturesRejectUnknownMessages(t *testing.T) {
 		t.Fatal("unknown server message was accepted")
 	}
 }
+
+// TestDecodeTypeScriptServerMessages consumes messages serialized by the Bun
+// server's own constructors and encoder. It asserts decoded field values, not
+// just that JSON happened to parse.
+func TestDecodeTypeScriptServerMessages(t *testing.T) {
+	dir := os.Getenv("CONTRACT_TS_OUT")
+	if dir == "" {
+		t.Skip("CONTRACT_TS_OUT is not set")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read TypeScript server fixtures: %v", err)
+	}
+	if len(entries) < 14 {
+		t.Fatalf("expected representative server messages, found %d", len(entries))
+	}
+	seen := map[string]bool{}
+	for _, entry := range entries {
+		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
+			continue
+		}
+		name := entry.Name()
+		seen[name] = true
+		payload, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		value, err := protocol.ParseServerMessage(payload)
+		if err != nil {
+			t.Errorf("Go rejected TypeScript message %s: %v\n%s", name, err, payload)
+			continue
+		}
+		switch name {
+		case "hello_ok.json":
+			hello := value.(*protocol.ServerHello)
+			if hello.ProtocolVersion != 1 || hello.MachineID != "machine-0001" {
+				t.Errorf("hello identity = %+v", hello)
+			}
+			if hello.Config.Intervals["cpu"] != 5000 || hello.Config.Intervals["heartbeat"] != 10000 {
+				t.Errorf("hello intervals = %#v", hello.Config.Intervals)
+			}
+			if hello.Config.EnabledCollectors == nil || len(*hello.Config.EnabledCollectors) != 0 {
+				t.Errorf("hello empty collector list was not preserved: %#v", hello.Config.EnabledCollectors)
+			}
+			if hello.Config.DockerEnabled == nil || *hello.Config.DockerEnabled {
+				t.Errorf("hello dockerEnabled = %#v", hello.Config.DockerEnabled)
+			}
+			if hello.Config.UpdatesEnabled == nil || !*hello.Config.UpdatesEnabled {
+				t.Errorf("hello updatesEnabled = %#v", hello.Config.UpdatesEnabled)
+			}
+		case "ack.json":
+			ack := value.(*protocol.ServerAck)
+			if ack.AckSeq != 42 || ack.ServerTime != 1767225600000 {
+				t.Errorf("ack = %+v", ack)
+			}
+		case "config.json":
+			config := value.(*protocol.ServerConfig).Config
+			if config.Intervals["memory"] != 15000 {
+				t.Errorf("config intervals = %#v", config.Intervals)
+			}
+			if config.DockerEnabled == nil || !*config.DockerEnabled {
+				t.Errorf("config dockerEnabled = %#v", config.DockerEnabled)
+			}
+			if config.UpdatesEnabled == nil || *config.UpdatesEnabled {
+				t.Errorf("config updatesEnabled = %#v", config.UpdatesEnabled)
+			}
+			if config.MonitoredServices == nil || len(*config.MonitoredServices) != 0 {
+				t.Errorf("explicit empty services were not preserved: %#v", config.MonitoredServices)
+			}
+		case "error.json":
+			message := value.(*protocol.ServerError)
+			if message.Code != "rate_limited" || message.Fatal {
+				t.Errorf("error = %+v", message)
+			}
+		case "revoked.json":
+			if value.(*protocol.ServerRevoked).Reason != "credential rotated" {
+				t.Errorf("revoked = %+v", value)
+			}
+		case "latency_plan.json":
+			plan := value.(*protocol.LatencyPlan)
+			if plan.Revision != "latency-0001" || len(plan.Targets) != 2 {
+				t.Fatalf("latency plan = %+v", plan)
+			}
+			if plan.Targets[0].Port != nil || plan.Targets[0].TargetMachineID != "machine-0002" {
+				t.Errorf("ICMP target = %+v", plan.Targets[0])
+			}
+			if plan.Targets[1].Port == nil || *plan.Targets[1].Port != 443 {
+				t.Errorf("TCP target = %+v", plan.Targets[1])
+			}
+		default:
+			command := value.(*protocol.AgentCommand)
+			switch name {
+			case "command_speedtest_start.json":
+				if command.Command != "speedtest_start" || command.Payload["testId"] != "speedtest-0001" {
+					t.Errorf("speedtest start = %+v", command)
+				}
+				candidates, ok := command.Payload["candidates"].([]any)
+				if !ok || len(candidates) != 1 {
+					t.Fatalf("speedtest candidates = %#v", command.Payload["candidates"])
+				}
+				candidate := candidates[0].(map[string]any)
+				ports := candidate["ports"].([]any)
+				if len(ports) != 2 || ports[0] != float64(5201) {
+					t.Errorf("speedtest ports = %#v", ports)
+				}
+			case "command_speedtest_cancel.json":
+				if command.Command != "speedtest_cancel" {
+					t.Errorf("cancel command = %+v", command)
+				}
+			case "command_speedtest_probe.json":
+				ports := command.Payload["ports"].([]any)
+				if command.Command != "speedtest_probe" || len(ports) != 2 || ports[1] != float64(5202) {
+					t.Errorf("probe command = %+v", command)
+				}
+			case "command_refresh_inventory.json", "command_refresh_collectors.json",
+				"command_refresh_services.json", "command_refresh_containers.json",
+				"command_refresh_updates.json", "command_latency_refresh.json":
+				if command.Payload == nil {
+					t.Errorf("empty command payload became nil: %+v", command)
+				}
+			default:
+				t.Errorf("unexpected TypeScript server message %s", name)
+			}
+		}
+	}
+	for _, name := range []string{"hello_ok.json", "ack.json", "config.json", "error.json", "revoked.json", "latency_plan.json"} {
+		if !seen[name] {
+			t.Errorf("missing TypeScript server message %s", name)
+		}
+	}
+}

@@ -1,10 +1,7 @@
 // External server registry
 // ---------------------------------------------------------------------------
 
-import {
-  SPEEDTEST_MAX_EXPANDED_PORTS_DEFAULT,
-  parsePortExpression,
-} from './ports.ts'
+import { parsePortExpression, SPEEDTEST_MAX_EXPANDED_PORTS_DEFAULT } from './ports.ts'
 import type {
   SpeedtestDirection,
   SpeedtestProviderType,

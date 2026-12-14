@@ -6,12 +6,12 @@ implemented in both runtimes.
 
 ## Supported versions
 
-| Component                | Supported now                    | Verification                                    |
-| ------------------------ | -------------------------------- | ----------------------------------------------- |
-| Agent protocol           | `1`                              | `bun run test:protocol`, Go integration tests   |
-| Go agent                 | `0.5.x` and `0.6.x` (protocol 1) | Go unit/integration tests; fixtures             |
-| Retired TypeScript agent | `0.3.0` (protocol 1)             | Migration path only; no longer built or shipped |
-| Server                   | Current release on this branch   | Bun tests, Playwright, contract tests           |
+| Component                | Supported now                    | Verification                                                      |
+| ------------------------ | -------------------------------- | ----------------------------------------------------------------- |
+| Agent protocol           | `1`                              | `bun run test:protocol`, Go integration tests                     |
+| Go agent                 | `0.5.x` and `0.6.x` (protocol 1) | Go unit/integration tests; runtime contract tests both directions |
+| Retired TypeScript agent | `0.3.0` (protocol 1)             | Migration path only; no longer built or shipped                   |
+| Server                   | Current release on this branch   | Bun tests, Playwright, contract tests                             |
 
 A protocol version is an integer. This branch speaks protocol `1` only. There is no
 negotiation range: an agent that announces any other version is rejected. A future
@@ -65,7 +65,7 @@ the security boundary.
 
 ## Live configuration
 
-The agent applies server configuration without restarting:
+The agent-side implementation applies configuration without restarting:
 
 - Collector intervals: positive values are merged; zero or negative values are ignored
   and leave the previous interval in place.
@@ -78,7 +78,9 @@ Old loops exit on their next tick, so repeated updates do not accumulate collect
 Heartbeat, snapshot and latency loops are restarted too. Invalid updates leave both the
 configuration and the running loops untouched.
 
-A restart is not required for interval changes on the Go agent. A restart _is_ required
+A restart is not required for interval changes when the server sends a config message.
+The current server does not emit live updates after `hello_ok`; the transport and agent
+path are contract-tested, and a settings publisher is future work. A restart is required
 when the local configuration file itself changes (server URL, credentials, data
 directory), because those values are read at process start. The dashboard never sends
 those values over the live configuration channel.

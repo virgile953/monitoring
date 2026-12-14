@@ -8,9 +8,10 @@ The Bun server and the Go agent exchange JSON over two channels:
 The agent always connects outbound. The server never dials an agent.
 
 `packages/protocol/src` is the TypeScript source of truth for validation. The Go types
-in `apps/agent/internal/protocol` mirror the wire shape. Both directions are checked by
-`bun run test:protocol`, which runs real Go serialization through the Zod schemas and
-real server fixtures through the Go decoder.
+in `apps/agent/internal/protocol` mirror the wire shape. `bun run test:protocol` builds
+server messages through the real TypeScript constructors and Zod encoder, decodes those
+bytes with the real Go decoder, and validates real Go-serialized agent messages with the
+Zod schemas. Checked-in fixtures remain as stable regression inputs.
 
 ## Versioning
 
@@ -85,10 +86,10 @@ bytes per second. CPU, memory and disk percentages are `0..100`.
 
 ### HTTP
 
-| Message             | Direction      | Notes                                                                                        |
-| ------------------- | -------------- | -------------------------------------------------------------------------------------------- |
-| Enrollment request  | agent → server | Token, hostname, OS, arch, agent version, protocol version, optional boot id.                |
-| Enrollment response | server → agent | Machine id, credential, status (`online` or `pending`), protocol version and initial config. |
+| Message             | Direction      | Notes                                                                                                                    |
+| ------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Enrollment request  | agent → server | Token, hostname, OS, arch, agent version, protocol version, optional boot id.                                            |
+| Enrollment response | server → agent | Machine id, credential, status (`online` or `pending`), protocol version and a reserved config object (currently empty). |
 
 ## Optional and unknown fields
 
@@ -121,8 +122,9 @@ bytes per second. CPU, memory and disk percentages are `0..100`.
 2. Server returns a credential. The agent persists it before connecting.
 3. Agent opens the WebSocket and sends `announce`.
 4. Server validates protocol version, machine identity and credential, then replies
-   `hello_ok` with the initial collector configuration.
-5. Agent applies the configuration, starts collection loops and begins telemetry.
+   `hello_ok`. The current server sends an empty config object, so the agent keeps its
+   local defaults; a non-empty config is accepted and applied when present.
+5. Agent applies any supplied configuration, starts collection loops and begins telemetry.
 6. Server acknowledges sequenced messages with `ack`. Telemetry batches are acknowledged
    with the highest sequence number in the batch.
 
@@ -136,11 +138,13 @@ packages/protocol/fixtures/
 ```
 
 `apps/agent/internal/protocol/contract_test.go` emits representative agent→server
-messages from the real Go structs into a temporary directory and parses the checked-in
-server fixtures with the real Go decoder. `scripts/protocol-test.ts` validates the
-emitted agent messages with `AgentMessageSchema`, validates the enrollment request with
-`EnrollmentRequestSchema`, and validates the server fixtures with
-`ServerToAgentMessageSchema` and `EnrollmentResponseSchema`.
+messages from the real Go structs into a temporary directory and parses server messages
+with the real Go decoder. `scripts/protocol-test.ts` builds the server→agent messages
+with the production constructors in `packages/protocol/src/server-messages.ts`, encodes
+them through `ServerToAgentMessageSchema`, and asks Go to decode the results. In the
+other direction it validates the emitted agent messages with `AgentMessageSchema`, the
+enrollment request with `EnrollmentRequestSchema`, and the remaining checked-in server
+fixtures with `ServerToAgentMessageSchema` and `EnrollmentResponseSchema`.
 
 Run it with:
 
@@ -175,8 +179,23 @@ the meaning of an existing field in place.
 
 ## Live configuration
 
-The server sends `config` messages when collector settings change. The agent merges
-positive intervals, replaces the enabled collector list and restarts its collection
-loops. Zero or negative intervals are ignored so an invalid update leaves the last valid
-configuration running. See [agent-compatibility.md](agent-compatibility.md) for supported
-version behaviour.
+The Go agent applies `config` messages without restarting:
+
+- Collector intervals: positive values are merged; zero or negative values are ignored
+  and leave the previous interval in place.
+- Enabled collectors: the list is replaced, not merged.
+- Monitored services and accounting interfaces: replaced.
+- Docker and update collection: toggled independently.
+
+Each accepted update cancels the previous collection loops and starts a new generation.
+Old loops exit on their next tick, so repeated updates do not accumulate collectors.
+Heartbeat, snapshot and latency loops are restarted too. Invalid updates leave both the
+configuration and the running loops untouched.
+
+The current server does not emit live `config` updates after the session starts. It sends
+an empty config in `hello_ok` and the agent keeps its local defaults. The transport and
+agent-side application path are implemented and contract-tested; a server-side settings
+publisher is not part of this release. A restart is not required for interval changes
+when a config message is delivered. A restart is required when the local configuration
+file itself changes (server URL, credentials, data directory), because those values are
+read at process start. The dashboard never sends those values in a `config` message.

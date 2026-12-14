@@ -291,8 +291,16 @@ const cases: Case[] = [
   },
 ]
 
+type CompatApp = {
+  request(
+    input: string,
+    init?: RequestInit,
+    env?: { remoteAddress: string },
+  ): Response | Promise<Response>
+}
+
 function makeApp(
-  module: { createApp: (input: unknown) => { request: Function } },
+  module: { createApp: (input: unknown) => CompatApp },
   context: ContextLike,
   role: string | null,
 ) {
@@ -330,7 +338,7 @@ function firstDifference(a: unknown, b: unknown, at = '$'): string | null {
   return null
 }
 
-async function runCase(app: { request: Function }, testCase: Case, appUrl: string) {
+async function runCase(app: CompatApp, testCase: Case, appUrl: string) {
   const role = testCase.role === 'anonymous' ? null : testCase.role
   const headers = new Headers({ origin: appUrl, ...testCase.headers })
   if (testCase.body !== undefined) headers.set('content-type', 'application/json')

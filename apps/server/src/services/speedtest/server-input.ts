@@ -1,17 +1,14 @@
-import { speedtestServers } from '@monitoring/database'
+import type { speedtestServers } from '@monitoring/database'
 import type {
+  SpeedtestDirection,
   SpeedtestServerClassification,
   SpeedtestServerDTO,
   SpeedtestServerInput,
   SpeedtestServerIpVersion,
-  SpeedtestDirection,
   SpeedtestSettingsDTO,
   SpeedtestTransport,
 } from '@monitoring/protocol'
-import {
-  parsePortExpression,
-  SPEEDTEST_MAX_EXPANDED_PORTS_DEFAULT,
-} from '@monitoring/protocol'
+import { parsePortExpression, SPEEDTEST_MAX_EXPANDED_PORTS_DEFAULT } from '@monitoring/protocol'
 import { SpeedtestError } from '../speedtest-errors.ts'
 import {
   blockedSpeedtestHostname,

@@ -95,4 +95,3 @@ export function normalizePortList(ports: readonly number[]): string {
   }
   return ranges.join(',')
 }
-
