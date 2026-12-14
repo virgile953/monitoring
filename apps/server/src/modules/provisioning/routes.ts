@@ -1,0 +1,160 @@
+import { AVAILABILITY_POLICIES, MACHINE_CATEGORIES } from '@monitoring/shared'
+import type { Hono } from 'hono'
+import { z } from 'zod'
+import { requireAdmin, requireFreshSession } from '../../auth/middleware.ts'
+import type { AppEnv } from '../../auth/types.ts'
+import { actorOf } from '../../http/identity.ts'
+import type { AppDependencies } from '../../http/types.ts'
+import { parseBody } from '../../http/validation.ts'
+
+const scanSchema = z.object({
+  host: z.string().trim().min(1).max(253),
+  port: z.number().int().min(1).max(65_535),
+})
+
+const approveKeySchema = z.object({
+  host: z.string().trim().min(1).max(253),
+  port: z.number().int().min(1).max(65_535),
+  keyType: z.string().min(1).max(64),
+})
+
+const installSchema = z.object({
+  displayName: z.string().trim().min(1).max(60),
+  host: z.string().trim().min(1).max(253),
+  port: z.number().int().min(1).max(65_535).default(22),
+  username: z.string().trim().min(1).max(32),
+  credentialRef: z.string().trim().min(1).max(60),
+  hostKeyFingerprint: z.string().trim().min(1).max(128),
+  provider: z.string().max(80).nullable().optional(),
+  category: z.enum(MACHINE_CATEGORIES).optional(),
+  availabilityPolicy: z.enum(AVAILABILITY_POLICIES).optional(),
+  tags: z.array(z.string().max(48)).max(30).optional(),
+  notes: z.string().max(4000).nullable().optional(),
+})
+
+const updateSchema = z.object({
+  releaseId: z.string().uuid(),
+  action: z.enum(['agent.update', 'agent.reinstall', 'agent.rollback']).default('agent.update'),
+  force: z.boolean().default(false),
+  previousReleaseId: z.string().uuid().nullable().optional(),
+})
+
+export function registerProvisioningRoutes(app: Hono<AppEnv>, deps: AppDependencies): void {
+  const { services } = deps
+
+  app.get('/api/v1/provisioning/options', requireAdmin(), (c) => {
+    const known = services.machines.listSummaries()
+    const allowed = services.provisioning.listAllowedHosts()
+    const seen = new Set<string>()
+    const hosts = allowed
+      .filter((value) => !value.startsWith('*.'))
+      .filter((value) => {
+        const key = value.toLowerCase()
+        if (seen.has(key)) return false
+        seen.add(key)
+        return true
+      })
+      .map((value) => {
+        const machine = known.find(
+          (item) =>
+            item.hostname.toLowerCase() === value.toLowerCase() ||
+            item.tailscaleDnsName?.toLowerCase() === value.toLowerCase() ||
+            item.ipAddresses.includes(value),
+        )
+        const kind =
+          /^\d{1,3}(?:\.\d{1,3}){3}$/.test(value) || value.includes(':')
+            ? 'ip'
+            : value.toLowerCase().endsWith('.ts.net')
+              ? 'tailscale'
+              : 'hostname'
+        return {
+          value,
+          label: machine ? `${machine.displayName} — ${value}` : value,
+          kind,
+        } as const
+      })
+    return c.json({
+      enabled: services.config.provisioningEnabled,
+      hosts,
+      wildcards: allowed.filter((value) => value.startsWith('*.')),
+      credentials: services.provisioning.listCredentialRefs(),
+    })
+  })
+
+  app.get('/api/v1/provisioning/host-keys', requireAdmin(), (c) =>
+    c.json(services.provisioning.listHostKeys()),
+  )
+
+  app.post('/api/v1/provisioning/host-keys/scan', requireAdmin(), async (c) => {
+    const body = parseBody(scanSchema, await c.req.json())
+    return c.json(await services.provisioning.scanHost(body.host, body.port))
+  })
+
+  app.post('/api/v1/provisioning/host-keys/approve', requireAdmin(), async (c) => {
+    const body = parseBody(approveKeySchema, await c.req.json())
+    services.provisioning.approveHostKey(body.host, body.port, body.keyType, actorOf(c))
+    services.audit.log(
+      { type: 'user', id: actorOf(c), ip: c.get('clientIp') },
+      'provisioning.host_key.approved',
+      { type: 'ssh_host_key', id: `${body.host}:${body.port}` },
+      { keyType: body.keyType },
+    )
+    return c.json({ approved: true })
+  })
+
+  app.get('/api/v1/provisioning/jobs', requireAdmin(), (c) =>
+    c.json(services.provisioning.listJobs(Math.min(Number(c.req.query('limit') ?? 50), 200))),
+  )
+
+  app.get('/api/v1/provisioning/jobs/:id', requireAdmin(), (c) =>
+    c.json(services.provisioning.getJob(c.req.param('id'))),
+  )
+
+  app.post('/api/v1/provisioning/jobs', requireAdmin(), requireFreshSession(), async (c) => {
+    const body = parseBody(installSchema, await c.req.json())
+    const job = await services.provisioning.createInstallJob(body, actorOf(c))
+    services.audit.log(
+      { type: 'user', id: actorOf(c), ip: c.get('clientIp') },
+      'provisioning.job.created',
+      { type: 'provisioning_job', id: job.id },
+      { host: body.host, port: body.port, username: body.username },
+    )
+    return c.json(job)
+  })
+
+  app.post('/api/v1/provisioning/jobs/:id/cancel', requireAdmin(), (c) => {
+    const job = services.provisioning.cancelJob(c.req.param('id'))
+    services.audit.log(
+      { type: 'user', id: actorOf(c), ip: c.get('clientIp') },
+      'provisioning.job.cancelled',
+      { type: 'provisioning_job', id: job.id },
+    )
+    return c.json(job)
+  })
+
+  app.post(
+    '/api/v1/machines/:id/agent-update',
+    requireAdmin(),
+    requireFreshSession(),
+    async (c) => {
+      const body = parseBody(updateSchema, await c.req.json())
+      const job = await services.provisioning.createUpdateJob(
+        c.req.param('id'),
+        body.releaseId,
+        actorOf(c),
+        {
+          action: body.action,
+          force: body.force,
+          previousReleaseId: body.previousReleaseId,
+        },
+      )
+      services.audit.log(
+        { type: 'user', id: actorOf(c), ip: c.get('clientIp') },
+        'agent.update.queued',
+        { type: 'machine', id: c.req.param('id') },
+        { releaseId: body.releaseId, jobId: job.id },
+      )
+      return c.json(job)
+    },
+  )
+}
