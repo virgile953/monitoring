@@ -647,6 +647,11 @@ export class RealtimeHub {
       now,
     )
     this.latency.reconcileDefaults()
+    this.agentConfiguration.delivery.observeActiveState(
+      machine.id,
+      message.activeMonitoringConfig,
+      now,
+    )
     const snapshot = this.agentConfiguration.delivery.prepareHello(
       machine.id,
       message.capabilities ?? [],

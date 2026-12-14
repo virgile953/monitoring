@@ -134,6 +134,52 @@ function fakeAuth(role: string | null) {
   }
 }
 
+/**
+ * Environmental measurements are validated semantically rather than compared
+ * byte-for-byte across schemas. Every other field — including storage
+ * configuration and paths — remains subject to strict equality.
+ */
+const DYNAMIC_MEASUREMENTS: Record<
+  string,
+  { description: string; validate: (value: unknown) => string | null }
+> = {
+  '$.body.databaseBytes': {
+    description: 'SQLite database file size in bytes (grows with additive migrations)',
+    validate: (value) => {
+      if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+        return `expected non-negative integer bytes, received ${JSON.stringify(value)}`
+      }
+      return null
+    },
+  },
+}
+
+function normalizeDynamicMeasurements(
+  value: unknown,
+  at = '$',
+): { value: unknown; issues: string[] } {
+  const issues: string[] = []
+  const visit = (current: unknown, path: string): unknown => {
+    const rule = DYNAMIC_MEASUREMENTS[path]
+    if (rule) {
+      const issue = rule.validate(current)
+      if (issue) issues.push(`${path}: ${issue} (${rule.description})`)
+      return `<verified-dynamic:${path}>`
+    }
+    if (Array.isArray(current))
+      return current.map((item, index) => visit(item, `${path}[${index}]`))
+    if (current && typeof current === 'object') {
+      const out: Record<string, unknown> = {}
+      for (const [key, child] of Object.entries(current)) {
+        out[key] = visit(child, `${path}.${key}`)
+      }
+      return out
+    }
+    return current
+  }
+  return { value: visit(value, at), issues }
+}
+
 const TIMESTAMP_KEYS = new Set([
   'time',
   'serverTime',
@@ -399,7 +445,18 @@ async function runCompatibility(): Promise<void> {
           runCase(baselineApp, testCase, baselineContext.services.config.appUrl),
           runCase(currentApp, testCase, currentContext.services.config.appUrl),
         ])
-        const diff = firstDifference(baselineResult, current)
+        const baselineSemantic = normalizeDynamicMeasurements(baselineResult)
+        const currentSemantic = normalizeDynamicMeasurements(current)
+        let diff: string | null = null
+        const semanticIssues = [
+          ...baselineSemantic.issues.map((issue) => `baseline ${issue}`),
+          ...currentSemantic.issues.map((issue) => `current ${issue}`),
+        ]
+        if (semanticIssues.length > 0) {
+          diff = semanticIssues.join('; ')
+        } else {
+          diff = firstDifference(baselineSemantic.value, currentSemantic.value)
+        }
         const known =
           diff === null
             ? undefined

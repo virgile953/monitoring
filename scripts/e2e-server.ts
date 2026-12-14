@@ -23,5 +23,29 @@ process.env.SIMULATOR_ENABLED = 'true'
 process.env.SIMULATOR_LOOP = 'true'
 process.env.LOG_LEVEL = 'warn'
 
+const { createConfig } = await import('../apps/server/src/config.ts')
+const { initDatabase } = await import('../apps/server/src/database.ts')
+const { createLogger } = await import('../apps/server/src/logger.ts')
+const { bootstrapAdministrator, createCredentialUser } = await import(
+  '../apps/server/src/auth/bootstrap.ts'
+)
+const config = createConfig()
+const logger = createLogger(config.logLevel)
+const runtime = initDatabase(config, logger)
+await bootstrapAdministrator(config, runtime.db, logger)
+await createCredentialUser(runtime.db, {
+  name: 'Read Only Viewer',
+  email: 'viewer@example.com',
+  password: 'correct-horse-battery',
+  role: 'viewer',
+})
+await createCredentialUser(runtime.db, {
+  name: 'Stale Administrator',
+  email: 'stale-admin@example.com',
+  password: 'correct-horse-battery',
+  role: 'admin',
+})
+runtime.close()
+
 await import('./seed-simulator.ts')
 await import('../apps/server/src/index.ts')

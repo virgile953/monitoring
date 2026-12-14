@@ -350,6 +350,38 @@ func (runtime *Runtime) rejectSnapshot(snapshot protocol.MonitoringConfigSnapsho
 	runtime.sendConfigApplied(snapshot, "rejected", reason, nil, nil)
 }
 
+// activeMonitoringConfigSummary reports an actively applied managed overlay
+// for the connection announcement. Local ownership, inactive caches and
+// locally-blocked overlays are intentionally omitted so legacy servers keep
+// their existing behavior.
+func (runtime *Runtime) activeMonitoringConfigSummary() *protocol.ActiveMonitoringConfig {
+	runtime.remoteMu.Lock()
+	defer runtime.remoteMu.Unlock()
+	state := runtime.remoteState
+	if state == nil || state.Inactive || state.Mode != "managed" {
+		return nil
+	}
+	local := runtime.localConfig.Clone()
+	if local.MachineID == "" {
+		local = runtime.cfg.Load().Clone()
+	}
+	resolution := newLocalMonitoringPolicy(local).resolve(state)
+	if resolution.status == "rejected" {
+		return nil
+	}
+	schemaVersion := state.SchemaVersion
+	if schemaVersion == 0 {
+		schemaVersion = protocol.MonitoringConfigSchemaVersion
+	}
+	return &protocol.ActiveMonitoringConfig{
+		SchemaVersion: schemaVersion,
+		Mode:          "managed",
+		Revision:      state.Revision,
+		Generation:    state.Generation,
+		Digest:        state.Digest,
+	}
+}
+
 // reportActiveMonitoringState tells the server which configuration is
 // actually active when it offers an older or conflicting snapshot (for
 // example after the server database was restored from an older backup). The

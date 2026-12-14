@@ -196,13 +196,22 @@ export function retryMachine(
       'This agent does not advertise monitoring_config.v1 and cannot receive centralized configuration',
     )
   }
-  if (row.mode === 'local' && row.desiredRevision === 0) {
+  const observedAhead =
+    row.deliveryStatus === 'out-of-sync' && row.lastFailureCode === 'agent_ahead_of_server'
+  if (
+    row.mode === 'local' &&
+    row.desiredRevision === 0 &&
+    !(input.renewGeneration && observedAhead)
+  ) {
     return { configuration: ctx.getMachineConfiguration(machineId), changed: false }
   }
   const now = Date.now()
   if (input.renewGeneration) {
+    if (row.mode === 'local' && row.desiredRevision === 0 && !observedAhead) {
+      return { configuration: ctx.getMachineConfiguration(machineId), changed: false }
+    }
     const newGeneration = randomUUID()
-    const revision = row.desiredRevision + 1
+    const revision = Math.max(row.desiredRevision, row.appliedRevision ?? 0) + 1
     const digest = row.mode === 'managed' ? row.desiredDigest : localSnapshotDigest()
     if (!digest)
       throw new AgentConfigurationError(

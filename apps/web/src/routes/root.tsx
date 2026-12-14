@@ -107,7 +107,9 @@ function RootComponent() {
     queryClient.clear()
     resetLiveState()
     setReauthRequired(false)
-    await navigate({ to: '/login' })
+    // A hard navigation avoids racing the unauthenticated redirect effect with
+    // a router navigation that the cleared session cache would cancel.
+    window.location.replace('/login')
   }
 
   if (isLogin) return <Outlet />

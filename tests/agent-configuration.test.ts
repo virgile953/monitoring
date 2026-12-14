@@ -1102,6 +1102,91 @@ describe('agent configuration delivery determinism', () => {
     }
   })
 
+  test('announcement observation surfaces a restored-server ownership discrepancy until an explicit decision', async () => {
+    const context = createTestContext()
+    try {
+      const machineId = await supportingMachine(context)
+      const service = context.services.agentConfiguration
+      service.setPublisher(() => true)
+      const events: string[] = []
+      const unsubscribe = context.services.bus.on('agent.configuration.changed', (event) => {
+        events.push(`${event.change}:${event.machineId}`)
+      })
+      const base = Date.now() + 5000
+      const before = service.getMachineConfiguration(machineId)
+      expect(before.ownership).toBe('local')
+      expect(before.deliveryStatus).toBe('local')
+
+      // Legacy announcements without the optional summary do not alter state.
+      const eventCount = events.length
+      service.delivery.observeActiveState(machineId, undefined, base)
+      expect(service.getMachineConfiguration(machineId)).toEqual(before)
+      expect(events.length).toBe(eventCount)
+
+      const observed = {
+        schemaVersion: 1 as const,
+        mode: 'managed' as const,
+        revision: 9,
+        generation: 'agent-retained-generation',
+        digest: 'c'.repeat(64),
+      }
+      service.delivery.observeActiveState(machineId, observed, base)
+      const after = service.getMachineConfiguration(machineId)
+      expect(after.ownership).toBe('local')
+      expect(after.deliveryStatus).toBe('out-of-sync')
+      expect(after.lastFailureCode).toBe('agent_ahead_of_server')
+      expect(after.lastFailureRevision).toBe(9)
+      expect(after.appliedRevision).toBe(9)
+      expect(after.appliedDigest).toBe(observed.digest)
+      expect(after.appliedReasonCode).toBe('observed_active_on_announce')
+      expect(after.appliedConfig).toBeNull()
+      expect(after.appliedAt).toBe(base)
+      const eventsAfterObservation = events.length
+
+      // Reconnect produces neither a local snapshot nor repeated writes.
+      expect(
+        service.delivery.prepareHello(machineId, [MONITORING_CONFIG_CAPABILITY], base + 100),
+      ).toBeUndefined()
+      service.delivery.observeActiveState(machineId, observed, base + 100)
+      expect(service.getMachineConfiguration(machineId)).toEqual(after)
+      expect(events.length).toBe(eventsAfterObservation)
+
+      // An administrator explicitly resets the agent to its local config by
+      // renewing the generation beyond the retained managed revision.
+      const reset = service.retryMachine(
+        machineId,
+        {
+          expectedVersion: after.version,
+          renewGeneration: true,
+          reason: 'agent retained managed overlay after database restore',
+        },
+        actor(),
+      )
+      expect(reset.changed).toBe(true)
+      expect(reset.configuration.ownership).toBe('local')
+      expect(reset.configuration.generation).not.toBe(after.generation)
+      expect(reset.configuration.desiredRevision).toBe(10)
+      expect(reset.configuration.desiredDigest).toBe(localSnapshotDigest())
+      expect(reset.configuration.deliveryStatus).toBe('awaiting-ack')
+      const snapshot = service.delivery.prepareHello(
+        machineId,
+        [MONITORING_CONFIG_CAPABILITY],
+        base + 200,
+      )
+      expect(snapshot).toEqual({
+        schemaVersion: 1,
+        mode: 'local',
+        revision: 10,
+        generation: reset.configuration.generation,
+        digest: localSnapshotDigest(),
+        config: null,
+      })
+      unsubscribe()
+    } finally {
+      context.close()
+    }
+  })
+
   test('previews are server-expiring and mutations require optimistic versions', async () => {
     const context = createTestContext()
     try {

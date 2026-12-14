@@ -514,6 +514,44 @@ func TestRemoteConfigNoOverlapDuringRepeatedApplies(t *testing.T) {
 	}
 }
 
+func TestActiveMonitoringConfigSummary(t *testing.T) {
+	dataDir := t.TempDir()
+	runtime, session := newRemoteTestRuntime(t, remoteTestLocalConfig(t, dataDir))
+	if got := runtime.activeMonitoringConfigSummary(); got != nil {
+		t.Fatalf("initial summary = %+v", got)
+	}
+	managed := managedTestSnapshot(4, "generation-announce", managedTestConfig(nil))
+	runtime.applyMonitoringSnapshot(*managed)
+	_ = readRemoteConfigAck(t, session)
+	summary := runtime.activeMonitoringConfigSummary()
+	if summary == nil || summary.SchemaVersion != 1 || summary.Mode != "managed" ||
+		summary.Revision != 4 || summary.Generation != "generation-announce" || summary.Digest != managed.Digest {
+		t.Fatalf("managed summary = %+v", summary)
+	}
+	// Returning to local ownership clears the announced managed overlay.
+	runtime.applyMonitoringSnapshot(*localTestSnapshot(5, "generation-local"))
+	_ = readRemoteConfigAck(t, session)
+	if got := runtime.activeMonitoringConfigSummary(); got != nil {
+		t.Fatalf("local summary = %+v", got)
+	}
+	runtime.remoteMu.Lock()
+	runtime.remoteState = &remoteCacheState{
+		FormatVersion: remoteCacheFormatVersion,
+		MachineID:     "machine-remote-0001",
+		Mode:          "managed",
+		SchemaVersion: 1,
+		Revision:      6,
+		Generation:    "generation-inactive",
+		Digest:        managed.Digest,
+		Config:        managed.Config,
+		Inactive:      true,
+	}
+	runtime.remoteMu.Unlock()
+	if got := runtime.activeMonitoringConfigSummary(); got != nil {
+		t.Fatalf("inactive summary = %+v", got)
+	}
+}
+
 func TestRemoteConfigDisabledBlocksCachedAndDuplicateSnapshots(t *testing.T) {
 	dataDir := t.TempDir()
 	local := remoteTestLocalConfig(t, dataDir)

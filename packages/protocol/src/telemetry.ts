@@ -273,6 +273,15 @@ export const TailscaleInfoSchema = z.object({
 })
 export type TailscaleInfo = z.infer<typeof TailscaleInfoSchema>
 
+export const ActiveMonitoringConfigSchema = z.object({
+  schemaVersion: z.number().int().positive(),
+  mode: z.literal('managed'),
+  revision: z.number().int().positive(),
+  generation: z.string().min(1).max(128),
+  digest: z.string().min(1).max(256),
+})
+export type ActiveMonitoringConfig = z.infer<typeof ActiveMonitoringConfigSchema>
+
 export const AnnouncementSchema = z.object({
   type: z.literal('announce'),
   seq: z.number().int().positive(),
@@ -309,5 +318,7 @@ export const AnnouncementSchema = z.object({
     .max(256),
   tailscale: TailscaleInfoSchema.nullable().optional(),
   capabilities: z.array(z.string().max(64)).max(64).optional(),
+  /** Actively applied managed overlay, if any. Optional for legacy agents. */
+  activeMonitoringConfig: ActiveMonitoringConfigSchema.optional(),
 })
 export type Announcement = z.infer<typeof AnnouncementSchema>

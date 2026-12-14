@@ -69,6 +69,40 @@ export async function bootstrapAdministrator(
   logger.info('auth.admin.bootstrap', { userId })
 }
 
+export async function createCredentialUser(
+  db: AppDatabase,
+  input: { name: string; email: string; password: string; role: 'admin' | 'viewer' },
+): Promise<string> {
+  const passwordHash = await hashPassword(input.password)
+  const now = new Date()
+  const userId = randomUUID()
+  db.transaction((tx) => {
+    tx.insert(user)
+      .values({
+        id: userId,
+        name: input.name,
+        email: input.email.toLowerCase(),
+        emailVerified: true,
+        role: input.role,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run()
+    tx.insert(account)
+      .values({
+        id: randomUUID(),
+        accountId: userId,
+        providerId: 'credential',
+        userId,
+        password: passwordHash,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run()
+  })
+  return userId
+}
+
 export async function ensureUserRole(db: AppDatabase, email: string, role: 'admin' | 'viewer') {
   const existing = db.select().from(user).where(eq(user.email, email.toLowerCase())).get()
   if (!existing) return false

@@ -40,6 +40,17 @@ export function OwnershipDeliveryCard({
         </div>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
+        {data.ownership === 'local' &&
+          data.deliveryStatus === 'out-of-sync' &&
+          data.lastFailureCode === 'agent_ahead_of_server' && (
+            <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-xs">
+              The agent reports an active centrally managed configuration (revision{' '}
+              {data.appliedRevision ?? '?'}) while this server records local ownership. This can
+              happen after restoring an older server database. The agent configuration is preserved
+              until you choose an action: centralize with a renewed generation to adopt managed
+              control, or reset to the machine&apos;s local configuration.
+            </div>
+          )}
         {!data.supportsManagement && (
           <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-xs">
             This agent does not advertise <code>monitoring_config.v1</code>. It is not marked
@@ -107,13 +118,26 @@ export function OwnershipDeliveryCard({
         {isAdmin && (
           <div className="flex flex-wrap gap-2">
             {data.ownership === 'local' ? (
-              <Button
-                size="sm"
-                disabled={!data.supportsManagement || previewPending}
-                onClick={() => onRequestOwnership('managed')}
-              >
-                Centralize machine…
-              </Button>
+              <>
+                <Button
+                  size="sm"
+                  disabled={!data.supportsManagement || previewPending}
+                  onClick={() => onRequestOwnership('managed')}
+                >
+                  Centralize machine…
+                </Button>
+                {data.deliveryStatus === 'out-of-sync' &&
+                  data.lastFailureCode === 'agent_ahead_of_server' && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={retrying}
+                      onClick={() => onRetry(true)}
+                    >
+                      Reset agent to local configuration…
+                    </Button>
+                  )}
+              </>
             ) : (
               <>
                 <Button

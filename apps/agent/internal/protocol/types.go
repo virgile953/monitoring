@@ -339,23 +339,35 @@ type AnnouncementInterface struct {
 	LinkUp         *bool    `json:"linkUp"`
 }
 
+// ActiveMonitoringConfig reports the managed configuration overlay currently
+// in effect so a server restored from an older database can detect a mismatch
+// without discarding the agent's active configuration.
+type ActiveMonitoringConfig struct {
+	SchemaVersion int    `json:"schemaVersion"`
+	Mode          string `json:"mode"`
+	Revision      int64  `json:"revision"`
+	Generation    string `json:"generation"`
+	Digest        string `json:"digest"`
+}
+
 // Announcement is the first message on every WebSocket session.
 type Announcement struct {
-	Type            string                  `json:"type"`
-	Seq             int64                   `json:"seq"`
-	ProtocolVersion int                     `json:"protocolVersion"`
-	AgentVersion    string                  `json:"agentVersion"`
-	MachineID       string                  `json:"machineId"`
-	BootID          string                  `json:"bootId"`
-	SessionID       string                  `json:"sessionId"`
-	Hostname        string                  `json:"hostname"`
-	StartedAt       int64                   `json:"startedAt"`
-	OS              AnnouncementOS          `json:"os"`
-	HardwareSummary HardwareSummary         `json:"hardwareSummary"`
-	Collectors      []CollectorState        `json:"collectors"`
-	Interfaces      []AnnouncementInterface `json:"interfaces"`
-	Tailscale       *TailscaleInfo          `json:"tailscale"`
-	Capabilities    []string                `json:"capabilities"`
+	Type                   string                  `json:"type"`
+	Seq                    int64                   `json:"seq"`
+	ProtocolVersion        int                     `json:"protocolVersion"`
+	AgentVersion           string                  `json:"agentVersion"`
+	MachineID              string                  `json:"machineId"`
+	BootID                 string                  `json:"bootId"`
+	SessionID              string                  `json:"sessionId"`
+	Hostname               string                  `json:"hostname"`
+	StartedAt              int64                   `json:"startedAt"`
+	OS                     AnnouncementOS          `json:"os"`
+	HardwareSummary        HardwareSummary         `json:"hardwareSummary"`
+	Collectors             []CollectorState        `json:"collectors"`
+	Interfaces             []AnnouncementInterface `json:"interfaces"`
+	Tailscale              *TailscaleInfo          `json:"tailscale"`
+	Capabilities           []string                `json:"capabilities"`
+	ActiveMonitoringConfig *ActiveMonitoringConfig `json:"activeMonitoringConfig,omitempty"`
 }
 
 // HeartbeatMessage mirrors HeartbeatMessageSchema.

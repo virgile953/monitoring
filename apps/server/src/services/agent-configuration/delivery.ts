@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util'
 import type { AppDatabase } from '@monitoring/database'
 import { agentConfigurationMachines, agentConfigurationRevisions } from '@monitoring/database'
 import {
+  type ActiveMonitoringConfig,
   type AgentConfigurationDeliveryStatus,
   type ConfigAppliedMessage,
   ConfigLimitationSchema,
@@ -221,6 +222,11 @@ export class AgentConfigurationDelivery {
 
     const capabilityChanged = previousStatus === 'unsupported'
     if (row.mode === 'local' && row.desiredRevision === 0) {
+      // An observed active managed overlay on a locally-recorded machine must
+      // stay actionable out-of-sync until an administrator decides.
+      if (row.deliveryStatus === 'out-of-sync' && row.lastFailureCode === 'agent_ahead_of_server') {
+        return undefined
+      }
       this.updateRow(
         machineId,
         {
@@ -282,6 +288,60 @@ export class AgentConfigurationDelivery {
       now,
     )
     return snapshot
+  }
+
+  /**
+   * Reconciles the optional active managed-overlay summary in an agent
+   * announcement. A server restored from an older database can believe a
+   * machine is local while the agent still runs a managed overlay. Record the
+   * discrepancy without sending a local snapshot or overwriting the agent's
+   * configuration; an administrator must issue an explicit decision.
+   */
+  observeActiveState(
+    machineId: string,
+    reported: ActiveMonitoringConfig | undefined,
+    now = Date.now(),
+  ): void {
+    if (reported?.mode !== 'managed') return
+    const row = this.getRow(machineId)
+    if (!row) return
+    const localWithoutDesired = row.mode === 'local' && row.desiredRevision === 0
+    const sameGenerationAhead =
+      reported.generation === row.generation && reported.revision > row.desiredRevision
+    if (!localWithoutDesired && !sameGenerationAhead) return
+    const sameObservation =
+      row.deliveryStatus === 'out-of-sync' &&
+      row.lastFailureCode === 'agent_ahead_of_server' &&
+      row.appliedRevision === reported.revision &&
+      row.appliedGeneration === reported.generation &&
+      row.appliedDigest === reported.digest &&
+      row.appliedReasonCode === 'observed_active_on_announce'
+    if (sameObservation) return
+    const sameTriple =
+      row.appliedRevision === reported.revision &&
+      row.appliedGeneration === reported.generation &&
+      row.appliedDigest === reported.digest
+    this.updateRow(
+      machineId,
+      {
+        appliedRevision: reported.revision,
+        appliedGeneration: reported.generation,
+        appliedDigest: reported.digest,
+        appliedConfig: null,
+        appliedAt: sameTriple ? (row.appliedAt ?? now) : now,
+        appliedStatus: 'applied',
+        appliedReasonCode: 'observed_active_on_announce',
+        appliedLimitations: [],
+        deliveryStatus: 'out-of-sync',
+        lastFailureCode: 'agent_ahead_of_server',
+        lastFailureRevision: reported.revision,
+        lastFailureAt: now,
+        retryCount: 0,
+        nextRetryAt: null,
+      },
+      now,
+      'out-of-sync',
+    )
   }
 
   confirmHello(

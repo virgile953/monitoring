@@ -345,10 +345,11 @@ func (runtime *Runtime) buildAnnouncement() protocol.Announcement {
 			Kernel:              system.Kernel,
 			Arch:                system.Arch,
 		},
-		HardwareSummary: collectors.HardwareSummary(hardware),
-		Collectors:      runtime.collectorsSnapshot(),
-		Interfaces:      interfaces,
-		Tailscale:       tailscale,
-		Capabilities:    []string{"commands", "latency", "speedtest", "speedtest-fallback", "wol-relay", protocol.MonitoringConfigCapability},
+		HardwareSummary:        collectors.HardwareSummary(hardware),
+		Collectors:             runtime.collectorsSnapshot(),
+		Interfaces:             interfaces,
+		Tailscale:              tailscale,
+		Capabilities:           []string{"commands", "latency", "speedtest", "speedtest-fallback", "wol-relay", protocol.MonitoringConfigCapability},
+		ActiveMonitoringConfig: runtime.activeMonitoringConfigSummary(),
 	}
 }
