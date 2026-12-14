@@ -68,5 +68,8 @@ trigger background traffic.
 `createConfig` / `validateConfig` reject invalid ports, URL origins, missing
 secrets in production, conflicting operating modes, unwritable data paths and
 invalid retention values at startup. Numeric speedtest/latency bounds are
-clamped into their accepted range. Agent configuration validation reports the
-offending field (for example `bufferLimit must be between 30 and 20000`).
+clamped into their accepted range. Local agent configuration validation reports the
+offending field (for example `bufferLimit must be between 30 and 20000`). Centralized
+monitoring configuration values are validated against collector bounds and rejected
+with typed issues rather than silently clamped; local agent restrictions may apply a
+reported `limited` result.

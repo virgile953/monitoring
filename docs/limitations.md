@@ -15,13 +15,15 @@ enabled or presented as complete.
   proxy is not bundled.
 - **SMART health is reported as unavailable.** Implementing it requires a separate restricted helper
   and capability design; the agent does not run as root.
-- **The Go agent can apply configuration messages, but the server does not publish live updates
-  yet.** Agents parse and validate configuration messages (intervals, enabled collectors, monitored
-  services, accounting interfaces) and ignore invalid values while keeping the last valid
-  configuration. However, the current monitoring server sends only an empty initial configuration
-  and has no live server-to-agent configuration publisher; configuring those fields currently
-  requires editing agent configuration and restarting the agent. Live updates are planned for
-  Phase 7.5. Agents older than 0.6.0 may not support every field; check the reported capabilities.
+- **Centralized configuration requires an agent advertising `monitoring_config.v1`.** The server
+  manages monitoring preferences (intervals, enabled collectors, monitored services, accounting
+  interfaces) for opted-in machines with immutable revisions, previews, acks and rollback; legacy
+  agents continue working with local configuration and are shown as unsupported with an upgrade
+  recommendation. Centralized configuration never changes identity, credentials, server URL, TLS,
+  local paths, buffering or permissions, and local restrictions in `agent.json` win (the agent
+  reports a limited acknowledgement rather than silently clamping). Reinstalling without preserving
+  the agent data directory loses the cached remote overlay until the next reconnect. See
+  [agent-configuration.md](agent-configuration.md).
 - **Package update collection supports apt-based Ubuntu/Debian only.** Other distributions report
   unavailable rather than zero. Security-update counts rely on repository naming and are advisory.
 - **Local network counters are not provider billing.** Quotas are estimates from OS counters; gaps,

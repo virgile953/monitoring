@@ -51,13 +51,14 @@ accepted before approval.
 4. Buffers telemetry locally when the server is unreachable and replays it on reconnect, within the
    configured buffer limit.
 
-The agent applies live configuration updates for collector intervals, enabled collectors,
-monitored services and accounting interfaces. Non-positive interval entries are ignored
-individually, an absent list keeps the local value, an explicit empty list replaces it, and
-an update containing only invalid intervals is rejected so the last valid configuration
-stays active. The current server release sends an empty config in `hello_ok` and does not
-push further updates; the agent-side path is ready and contract-tested for a future
-settings publisher.
+The agent advertises `monitoring_config.v1` and accepts centralized snapshots for collector
+intervals, enabled collectors, monitored services and accounting interfaces from the dashboard
+(**Settings → Agent configuration**). Machines start locally configured and become centrally managed
+only after an explicit administrator opt-in preview. Accepted remote overlays are cached separately
+from `/etc/monitoring-agent/agent.json` (which is never rewritten); local restrictions in
+`agent.json` remain authoritative and may produce a limited acknowledgement. Legacy `config`
+messages retain their partial-merge behavior, and agents without the capability stay on local
+configuration. See [agent-configuration.md](agent-configuration.md).
 
 ## Verify the installation
 

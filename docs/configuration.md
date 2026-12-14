@@ -131,6 +131,30 @@ the request; disabling this feature does not affect telemetry.
 Server registries, ports and per-machine defaults are managed in **Settings → Speedtests** and are
 stored in SQLite.
 
+## Centralized agent configuration
+
+Monitoring preferences (collector intervals, enabled collectors, monitored services and accounting
+interfaces) can be managed per machine from **Settings → Agent configuration** and are stored in
+SQLite with immutable revision history. They are not configured through server environment
+variables. Local installation values in `/etc/monitoring-agent/agent.json` (server URL, credentials,
+identity, TLS, data directory, buffering, log level and paths) are never remotely editable and the
+file is never rewritten by the server. Optional local restrictions in `agent.json` remain
+authoritative:
+
+```json
+{
+  "localRestrictions": {
+    "allowedCollectors": ["cpu", "memory", "network"],
+    "minimumIntervalMs": { "cpu": 20000 },
+    "disableRemoteManagement": false
+  }
+}
+```
+
+Accepted centralized overlays are cached separately in `<dataDir>/monitoring-config-cache.json`.
+See [`agent-configuration.md`](agent-configuration.md) for inheritance, bounds, delivery states,
+permissions and upgrade notes.
+
 ## Operating mode and SSH management (optional)
 
 New installations default to **monitoring-only**: telemetry, inventory, history, network

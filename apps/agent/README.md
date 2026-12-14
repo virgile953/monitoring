@@ -101,21 +101,21 @@ service manager for restart. It opens no inbound socket.
 
 The same JSON fields are accepted and persisted:
 
-| Field                     | Behavior                                                                                                               |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `serverUrl`               | WebSocket endpoint. Bare `ws(s)://host` becomes `/ws/agent`.                                                           |
-| `machineId`, `credential` | Persisted server identity; credential must be at least 20 chars.                                                       |
-| `enrollmentToken`         | Used only when identity is absent, then removed from the saved file.                                                   |
-| `dataDir`                 | Accepted and defaulted to `/var/lib/monitoring-agent`; currently unused by the runtime, matching the legacy Bun agent. |
-| `intervals`               | Milliseconds; collection clamped to 2 s..24 h, heartbeat to 5..60 s.                                                   |
-| `enabledCollectors`       | Missing means all; an explicit `[]` means none.                                                                        |
-| `monitoredServices`       | Passed through for config compatibility; all systemd units are reported, as in the legacy Bun agent.                   |
-| `accountingInterfaces`    | Accepted for compatibility; accounting is server-side.                                                                 |
-| `dockerEnabled`           | Defaults true; false disables Docker collection even if the collector is enabled.                                      |
-| `updatesEnabled`          | Defaults true; controls apt package-update collection.                                                                 |
-| `allowInsecureTls`        | Opt-in TLS certificate verification bypass for self-signed agent ingress.                                              |
-| `bufferLimit`             | Bounded telemetry queue length, 30..20,000 (default 720).                                                              |
-| `logLevel`                | `debug`, `info`, `warn`, `error` (default `info`).                                                                     |
+| Field                     | Behavior                                                                                                                         |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `serverUrl`               | WebSocket endpoint. Bare `ws(s)://host` becomes `/ws/agent`.                                                                     |
+| `machineId`, `credential` | Persisted server identity; credential must be at least 20 chars.                                                                 |
+| `enrollmentToken`         | Used only when identity is absent, then removed from the saved file.                                                             |
+| `dataDir`                 | Defaults to `/var/lib/monitoring-agent`; stores the separately persisted remote monitoring cache `monitoring-config-cache.json`. |
+| `intervals`               | Milliseconds; validated bounds are 2 s..24 h for collectors and 5..60 s for heartbeat.                                           |
+| `enabledCollectors`       | Missing means all; an explicit `[]` means none.                                                                                  |
+| `monitoredServices`       | Passed through for config compatibility; all systemd units are reported, as in the legacy Bun agent.                             |
+| `accountingInterfaces`    | Accepted for compatibility; accounting is server-side.                                                                           |
+| `dockerEnabled`           | Defaults true; false disables Docker collection even if the collector is enabled.                                                |
+| `updatesEnabled`          | Defaults true; controls apt package-update collection.                                                                           |
+| `allowInsecureTls`        | Opt-in TLS certificate verification bypass for self-signed agent ingress.                                                        |
+| `bufferLimit`             | Bounded telemetry queue length, 30..20,000 (default 720).                                                                        |
+| `logLevel`                | `debug`, `info`, `warn`, `error` (default `info`).                                                                               |
 
 Configuration is written atomically through a same-directory temporary file, mode `0600`, and the
 parent directory is created mode `0700`. The Go `MarshalJSON` preserves the difference between a
@@ -131,14 +131,19 @@ with `token`, optional `machineId`, hostname, OS/kernel/arch, `agentVersion`, `p
 a compact hardware summary and `bootId: null`. The returned `machineId`/`credential` are saved to
 the same path before the WebSocket starts. An enrollment response `config` is ignored, matching the
 legacy Bun agent; the agent applies `hello_ok`/`config` messages when the server sends them. The
-current server sends an empty `hello_ok` config and has no live settings publisher yet.
+current server sends legacy `config: {}` plus an optional `monitoringConfig` snapshot to agents
+advertising `monitoring_config.v1`. Accepted managed snapshots are persisted separately in
+`<dataDir>/monitoring-config-cache.json` and acknowledged with `config_applied`; local
+`agent.json` is never rewritten and `localRestrictions` remain authoritative. See
+[`docs/agent-configuration.md`](../../docs/agent-configuration.md).
 
 ## Protocol parity
 
 Implemented agent messages:
 
-`announce`, `heartbeat`, `telemetry_batch`, `inventory`, `containers`, `services`, `updates`,
-`collector_status`, `processes`, `command_result`, `latency_report`, `speedtest_progress`, `shutdown`.
+`announce` (including the optional `monitoring_config.v1` capability), `heartbeat`,
+`telemetry_batch`, `inventory`, `containers`, `services`, `updates`, `collector_status`,
+`processes`, `command_result`, `latency_report`, `speedtest_progress`, `config_applied`, `shutdown`.
 
 Implemented server messages:
 

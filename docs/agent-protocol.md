@@ -55,34 +55,35 @@ bytes per second. CPU, memory and disk percentages are `0..100`.
 
 ### Agent to server
 
-| Type                 | Producer | Consumer          | Purpose                                                                                              |
-| -------------------- | -------- | ----------------- | ---------------------------------------------------------------------------------------------------- |
-| `announce`           | agent    | realtime hub      | Identity, protocol version, capabilities, collectors and interfaces. First message of every session. |
-| `heartbeat`          | agent    | realtime hub      | Liveness and uptime.                                                                                 |
-| `telemetry`          | agent    | telemetry service | One snapshot. Accepted for completeness; the Go agent sends batches.                                 |
-| `telemetry_batch`    | agent    | telemetry service | 1–120 sequence-numbered snapshots.                                                                   |
-| `inventory`          | agent    | telemetry service | Hardware and OS inventory.                                                                           |
-| `containers`         | agent    | telemetry service | Docker container state, optional.                                                                    |
-| `services`           | agent    | telemetry service | systemd unit state.                                                                                  |
-| `updates`            | agent    | telemetry service | Pending OS updates.                                                                                  |
-| `collector_status`   | agent    | machines service  | Availability and last error per collector.                                                           |
-| `processes`          | agent    | telemetry service | Bounded process sample (160 entries maximum). Commands are executable names only.                    |
-| `shutdown`           | agent    | realtime hub      | Graceful stop reason.                                                                                |
-| `command_result`     | agent    | commands service  | Result of a server command.                                                                          |
-| `latency_report`     | agent    | latency service   | Directed probe measurements.                                                                         |
-| `speedtest_progress` | agent    | speedtest service | Phase, progress, throughput and attempt history.                                                     |
+| Type                 | Producer | Consumer          | Purpose                                                                                                                                               |
+| -------------------- | -------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `announce`           | agent    | realtime hub      | Identity, protocol version, capabilities, collectors and interfaces. First message of every session.                                                  |
+| `heartbeat`          | agent    | realtime hub      | Liveness and uptime.                                                                                                                                  |
+| `telemetry`          | agent    | telemetry service | One snapshot. Accepted for completeness; the Go agent sends batches.                                                                                  |
+| `telemetry_batch`    | agent    | telemetry service | 1–120 sequence-numbered snapshots.                                                                                                                    |
+| `inventory`          | agent    | telemetry service | Hardware and OS inventory.                                                                                                                            |
+| `containers`         | agent    | telemetry service | Docker container state, optional.                                                                                                                     |
+| `services`           | agent    | telemetry service | systemd unit state.                                                                                                                                   |
+| `updates`            | agent    | telemetry service | Pending OS updates.                                                                                                                                   |
+| `collector_status`   | agent    | machines service  | Availability and last error per collector.                                                                                                            |
+| `processes`          | agent    | telemetry service | Bounded process sample (160 entries maximum). Commands are executable names only.                                                                     |
+| `shutdown`           | agent    | realtime hub      | Graceful stop reason.                                                                                                                                 |
+| `command_result`     | agent    | commands service  | Result of a server command.                                                                                                                           |
+| `latency_report`     | agent    | latency service   | Directed probe measurements.                                                                                                                          |
+| `speedtest_progress` | agent    | speedtest service | Phase, progress, throughput and attempt history.                                                                                                      |
+| `config_applied`     | agent    | realtime hub      | Truthful result of applying/rejecting a versioned `monitoringConfig` snapshot (revision, digest, status, reason code, limitations, effective config). |
 
 ### Server to agent
 
-| Type           | Producer         | Consumer | Purpose                                                       |
-| -------------- | ---------------- | -------- | ------------------------------------------------------------- |
-| `hello_ok`     | realtime hub     | agent    | Accepted announcement, server time, initial collector config. |
-| `ack`          | realtime hub     | agent    | Acknowledges a sequence number.                               |
-| `config`       | realtime hub     | agent    | Live collector configuration update.                          |
-| `error`        | realtime hub     | agent    | Protocol or authentication error; `fatal` closes the session. |
-| `revoked`      | realtime hub     | agent    | Credential revoked; the agent stops.                          |
-| `command`      | commands service | agent    | Refresh, latency or speedtest command with a deadline.        |
-| `latency_plan` | latency service  | agent    | Directed probe targets and schedule.                          |
+| Type           | Producer         | Consumer | Purpose                                                                                                         |
+| -------------- | ---------------- | -------- | --------------------------------------------------------------------------------------------------------------- |
+| `hello_ok`     | realtime hub     | agent    | Accepted announcement, server time, legacy collector config and optional versioned `monitoringConfig` snapshot. |
+| `ack`          | realtime hub     | agent    | Acknowledges a sequence number.                                                                                 |
+| `config`       | realtime hub     | agent    | Legacy live collector configuration update plus optional versioned `monitoringConfig` snapshot.                 |
+| `error`        | realtime hub     | agent    | Protocol or authentication error; `fatal` closes the session.                                                   |
+| `revoked`      | realtime hub     | agent    | Credential revoked; the agent stops.                                                                            |
+| `command`      | commands service | agent    | Refresh, latency or speedtest command with a deadline.                                                          |
+| `latency_plan` | latency service  | agent    | Directed probe targets and schedule.                                                                            |
 
 ### HTTP
 
@@ -121,17 +122,22 @@ bytes per second. CPU, memory and disk percentages are `0..100`.
 1. Agent posts the enrollment request over HTTP.
 2. Server returns a credential. The agent persists it before connecting.
 3. Agent opens the WebSocket and sends `announce`.
-4. Server validates protocol version, machine identity and credential, then replies
-   `hello_ok`. The current server sends an empty config object, so the agent keeps its
-   local defaults; a non-empty config is accepted and applied when present.
-5. Agent applies any supplied configuration, starts collection loops and begins telemetry.
-6. Server acknowledges sequenced messages with `ack`. Telemetry batches are acknowledged
-   with the highest sequence number in the batch.
+4. Agent advertises optional capabilities in its announcement. Centralized configuration uses
+   `monitoring_config.v1`.
+5. Server validates protocol version, machine identity and credential, then replies `hello_ok`.
+   Legacy `config` stays `{}`; for capable agents, `monitoringConfig` carries the latest complete
+   desired snapshot (managed or local-removal mode). Agents without the capability keep local
+   defaults.
+6. Agent applies any supplied legacy config or versioned snapshot, acknowledges snapshots with
+   `config_applied`, starts collection loops and begins telemetry.
+7. Server acknowledges sequenced messages with `ack`. Telemetry batches are acknowledged with the
+   highest sequence number in the batch.
 
 ## Contract fixtures
 
 ```
 packages/protocol/fixtures/
+├── agent-configuration-catalog.json   TS/Go collector catalog cross-check
 ├── server/
 │   ├── ws/       server→agent WebSocket messages (checked in)
 │   └── http/     enrollment response (checked in)
@@ -179,31 +185,61 @@ the meaning of an existing field in place.
 
 ## Live configuration
 
-The Go agent applies `config` messages without restarting:
+### Versioned snapshots (`monitoring_config.v1`)
+
+Agents supporting centralized configuration advertise the optional capability
+`monitoring_config.v1` in `announce`. The server adds an optional `monitoringConfig` object to
+`hello_ok` and `config` only when the capability is present; the legacy `config` object remains `{}`.
+
+Snapshot schema version 1 is strict and complete:
+
+- `schemaVersion`: `1`
+- `mode`: `managed` or `local`
+- `revision`: monotonically increasing integer (`>= 1` for managed; `0` for local removal)
+- `generation`: opaque generation identifier (1–64 characters)
+- `digest`: lowercase 64-character hex SHA-256 over the canonical `{mode, config}` payload
+- `config`: complete monitoring configuration for managed mode (`intervals` with all 14 keys,
+  `enabledCollectors`, `monitoredServices`, `accountingInterfaces`), or `null` for local mode
+
+The digest is used for equality/reconciliation only, not authentication. There are no partial
+snapshots. Incremental client-side merges are not used for this path.
+
+The agent replies with `config_applied` after validation, persistence where required, and runtime
+application or rejection. It includes `type`, `seq`, `bootId`, `sessionId`, `schemaVersion`,
+`revision`, `generation`, `digest`, `appliedAt`, `status` (`applied`, `limited`, `rejected`),
+`reasonCode`, optional `limitations`, optional `effectiveConfig` and reported
+`supportedCollectors`/`activeCollectors`. Reason codes are `applied`, `unchanged`,
+`invalid_config`, `unsupported_schema_version`, `unsupported_collector`, `invalid_interval`,
+`local_restriction`, `blocked_local`, `stale_revision`, `revision_conflict`, `invalid_digest`,
+`persistence_failure` and `invalid_snapshot`. Limitation codes are
+`collector_blocked_by_local_restriction` and `interval_raised_to_local_minimum`.
+
+Validation rejects out-of-bounds intervals rather than silently clamping; locally enforced
+restrictions may reduce a snapshot and produce a `limited` acknowledgement with the effective
+reported values. Precedence rules reject a lower revision in the same generation
+(`stale_revision`) and a different digest for an already seen revision (`revision_conflict`);
+duplicate identical snapshots are idempotent. The server sends the latest desired snapshot on
+reconnect and never queues obsolete revision chains. Revisions ahead of the server (for example
+after restoring an older database) are detected as out-of-sync rather than overwriting the agent.
+See [agent-configuration.md](agent-configuration.md) for the full lifecycle.
+
+### Legacy partial `config` messages
+
+For backward compatibility the Go agent still applies legacy `config` messages without restarting
+when no versioned snapshot is present:
 
 - Collector intervals: positive values are merged; zero or negative values are ignored
-  individually and leave the previous interval in place. A message containing only invalid
-  intervals is rejected as a whole.
-- Enabled collectors: a present list is replaced, not merged. An explicit empty list
-  disables optional collectors; an absent list leaves the local list unchanged.
-- Monitored services and accounting interfaces: a present list replaces the local value,
-  including an explicit empty list.
+  individually and leave the previous interval in place.
+- Enabled collectors: a present list replaces the local list, including explicit `[]`.
+- Monitored services and accounting interfaces: a present list replaces the local value.
 - Docker and update collection: a present boolean toggles the feature independently.
 
-Updates are compared semantically with the running configuration. Equal intervals,
-equivalent lists in any order, and equal booleans do not restart collection; duplicate
-list entries remain significant. Unknown collector names are retained but have no effect.
+Updates are compared semantically with the running configuration; equal effective settings do not
+restart collection. When an update changes something, the previous collection generation is
+cancelled and waited for before the new generation starts, so stateful collectors cannot overlap.
 
-When an update does change something, the previous collection generation is cancelled and
-waited for before the new generation starts, so a stateful collector cannot run
-concurrently with its replacement. Old loops also exit on their next tick, so repeated
-updates do not accumulate collectors. Heartbeat, snapshot and latency loops are restarted
-together with the collectors.
-
-The current server does not emit live `config` updates after the session starts. It sends
-an empty config in `hello_ok` and the agent keeps its local defaults. The transport and
-agent-side application path are implemented and contract-tested; a server-side settings
-publisher is not part of this release. A restart is not required for interval changes
-when a config message is delivered. A restart is required when the local configuration
-file itself changes (server URL, credentials, data directory), because those values are
-read at process start. The dashboard never sends those values in a `config` message.
+The server sends an empty legacy `config` object to agents without `monitoring_config.v1`, so they
+keep local defaults and are not marked synchronized for centralized configuration. A restart is
+required when the local configuration file identity fields change (server URL, credentials, data
+directory), because those values are read at process start; those values are never sent over the
+live configuration channel.

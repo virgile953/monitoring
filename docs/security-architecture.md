@@ -170,8 +170,12 @@ job bounds.
 
 ## Known scope boundaries
 
-- The server sends an empty initial agent configuration; there is no live
-  server-to-agent configuration publisher yet (planned for Phase 7.5).
+- Centralized agent configuration is opt-in and limited to monitoring preferences (intervals,
+  enabled collectors, monitored services, accounting interfaces) for agents advertising
+  `monitoring_config.v1`. Identity, credentials, URL/TLS, paths, buffering and permissions remain
+  local-only; the local `agent.json` file is never rewritten. Publishing is guarded by
+  `assertExternalExecutionAllowed` in demonstration mode and mutable only by authorized
+  administrators. See [agent-configuration.md](agent-configuration.md).
 - There is no general-purpose remote shell or arbitrary command execution.
   Management operations are explicit action IDs with parameter validation and
   allowlists.

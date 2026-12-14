@@ -88,11 +88,14 @@ overlap its replacement. Old loops also exit on their next tick, so repeated upd
 accumulate collectors. Heartbeat, snapshot and latency loops are restarted together with
 the collectors. A shutdown waits for the same loop group to finish.
 
-The current server does not emit live updates after `hello_ok`; the transport and agent
-path are contract-tested, and a settings publisher is future work. A restart is required
-when the local configuration file itself changes (server URL, credentials, data
-directory), because those values are read at process start. The dashboard never sends
-those values over the live configuration channel.
+The current server publishes centralized configuration only to agents advertising the optional
+`monitoring_config.v1` capability, using `monitoringConfig` snapshots in `hello_ok`/`config` and
+`config_applied` acknowledgements. Agents without the capability continue receiving the legacy
+empty config object, keep local settings and are reported as unsupported rather than synchronized.
+Reconnect sends the latest desired snapshot only; older revisions are never replayed. A restart is
+required when the local configuration file identity/server/credential/data-directory values change,
+because those values are read at process start; those values are never sent over the live
+configuration channel. See [agent-configuration.md](agent-configuration.md).
 
 ## Upgrade and rollback
 
@@ -123,7 +126,9 @@ Both historical harnesses default to the locally available pre-refactoring basel
 after the run (including failures); your current working tree is never modified.
 
 ```bash
-# Four compiled previous/current agent/server combinations over loopback:
+# Four compiled previous/current agent/server combinations over loopback.
+# Current/current additionally verifies monitoring_config.v1 snapshot delivery,
+# config_applied synchronization, remote cache persistence and reconnect recovery.
 bun run test:compatibility
 
 # Optional HTTP response comparison against a historical baseline:

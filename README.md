@@ -149,6 +149,7 @@ redistributing the project.
 - [Installation overview](docs/installation.md)
 - [Development and verification](docs/development.md)
 - [Configuration reference](docs/configuration.md)
+- [Centralized agent configuration](docs/agent-configuration.md)
 - [Docker Compose](docs/docker.md)
 - [Native Linux](docs/native-installation.md)
 - [Agent installation](docs/agent-installation.md)

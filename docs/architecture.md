@@ -65,11 +65,14 @@ Collectors run in independent goroutines with hard deadlines, and filesystem col
 WebSocket handling alive when a NAS mount is unavailable; see
 [`apps/agent/README.md`](../apps/agent/README.md) for parity and remaining differences.
 
-The agent accepts `config` messages and applies a semantic diff: unchanged values do not restart
-collectors, non-positive intervals are ignored individually, an invalid mixed update leaves the last
-valid configuration in place, and explicit empty lists differ from absent lists. The current server
-sends an empty initial configuration in `hello_ok` and does not yet publish live configuration
-updates; local `agent.json` changes still require a restart.
+The agent accepts both legacy `config` messages and versioned `monitoringConfig` snapshots for
+centrally managed monitoring preferences. Legacy partial updates still apply a semantic diff, while
+versioned snapshots are validated, persisted separately from the local file and acknowledged with
+`config_applied`; unchanged effective behavior does not restart collectors. Local `agent.json`
+remains authoritative for identity, credentials, URL/TLS and local restrictions, and its monitoring
+preferences are restored when a machine returns to local ownership. See
+[agent-configuration.md](agent-configuration.md). Local `agent.json` identity changes still require
+a restart.
 
 `deploy/systemd/monitoring-agent.service` starts whichever signed binary is installed at
 `/usr/local/bin/monitoring-agent`, so hosts that previously ran the TypeScript agent keep the same
@@ -132,7 +135,8 @@ in [agent-protocol.md](agent-protocol.md); the supported-version policy is in
 
 Agent announcement carries the persistent machine ID, hostname, versions, boot/session IDs, OS,
 architecture, collectors, interfaces, optional Tailscale information and a capability list
-(`commands`, `latency`, `speedtest`, `speedtest-fallback`, `wol-relay`). Capabilities describe
+(`commands`, `latency`, `speedtest`, `speedtest-fallback`, `wol-relay`, `monitoring_config.v1`).
+Capabilities describe
 optional support and never replace server-side authorization. The server rejects an announcement
 whose machine ID does not match the authenticated credential.
 
@@ -149,7 +153,9 @@ Compatibility is checked at three levels:
 - `bun run test:compatibility` builds the pre-refactoring Go agent from a temporary worktree at
   `6c6c90c/apps/agent-go` (or an explicit `--baseline` worktree) and the current agent, then runs all four previous/current agent/server combinations against temporary
   databases and loopback ports. It verifies enrollment, credential authentication, telemetry,
-  reconnection with the same machine identity, empty initial configuration and graceful shutdown.
+  reconnection with the same machine identity, capability detection, managed snapshot delivery and
+  acknowledgement for supporting agents, legacy behavior without the capability, cache persistence,
+  reconnect reconciliation and graceful shutdown.
 
 Database migrations are append-only. `packages/database/migrations` is the durable history; services
 read and write their own tables through Drizzle and never edit applied migrations. Historical

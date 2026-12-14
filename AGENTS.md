@@ -100,9 +100,11 @@ with the constructors in `packages/protocol/src/server-messages.ts` and encoded
 through `encodeServerMessage`; do not hand-write ad-hoc JSON frames. Go messages
 are validated by the Zod schemas. `bun run test:protocol` is bidirectional and
 `bun run test:compatibility` exercises compiled historical agents. Missing
-capabilities must never grant permissions. The current server sends an empty
-initial configuration and does not yet publish live config updates; do not
-claim otherwise in docs or tests.
+capabilities must never grant permissions. Centralized agent configuration
+uses the optional `monitoring_config.v1` capability and `monitoringConfig`
+snapshots in `hello_ok`/`config` with `config_applied` acknowledgements; legacy
+agents receive the legacy empty `config` object and keep local settings. See
+`docs/agent-configuration.md` and update protocol fixtures/tests for changes.
 
 ## Demonstration mode
 

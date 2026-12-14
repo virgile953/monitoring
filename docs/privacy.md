@@ -23,8 +23,10 @@ Subject to enabled collectors and configuration, a monitoring agent reports:
 - Collector status, logs/metrics needed for alerts, incidents and notifications.
 
 The central server stores machine inventory, telemetry/rollups, availability, alerts/incidents,
-notification configuration, users/sessions, audit events, provisioning job metadata/output and
-settings in its SQLite database. Notification integrations may send alert content (including
+notification configuration, centralized agent configuration defaults/profiles/revisions and delivery
+state (monitoring preferences only; no credentials or local paths), users/sessions, audit events,
+provisioning job metadata/output and settings in its SQLite database. Local agent configuration
+files and their credentials are never uploaded by centralized configuration management. Notification integrations may send alert content (including
 hostnames, metric values and rule messages) to destinations configured by an administrator.
 
 ## Default retention
