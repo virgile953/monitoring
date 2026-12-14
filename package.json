@@ -42,6 +42,7 @@
     "agent:build": "bun run scripts/build-agent.ts",
     "package:deploy": "bun run scripts/package-deploy.ts",
     "benchmark": "bun run scripts/benchmark.ts",
+    "benchmark:soak": "bun run scripts/soak.ts",
     "seed:simulator": "bun run scripts/seed-simulator.ts",
     "agent:dev": "go -C apps/agent run ./cmd/monitoring-agent --config ../../agent.dev.json",
     "agent:test": "go -C apps/agent test ./..."
