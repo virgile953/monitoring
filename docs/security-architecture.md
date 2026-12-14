@@ -125,6 +125,10 @@ stable reason codes such as `management_disabled`, `provisioning_disabled`,
 `host_key_not_approved`, `host_not_allowed`, `target_not_authorized`,
 `sudo_unavailable` or `demo_mode`.
 
+See `docs/machine-identity.md` for enrollment, recovery and credential
+revocation details, and `docs/limits.md` for request, WebSocket, telemetry and
+job bounds.
+
 ## Authorization model
 
 - Roles remain `admin` and `viewer`. Viewers read operational state. Admins

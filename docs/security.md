@@ -42,13 +42,16 @@ logs. Use a unique passphrase rather than reusing a password from another servic
 
 - Each machine gets a unique high-entropy `mch_` credential; only its SHA-256+pepper hash is stored.
 - Credentials are scoped to one machine and cannot access `/api/v1` dashboard endpoints.
-- Revocation takes effect immediately: active agent connections are closed with code `4003`, and
+- Revocation takes effect immediately (including credential rotation during recovery): active
+  agent connections are closed with code `4003`, and
   new connections or messages using the revoked credential are rejected.
 - Enrollment tokens are `enr_` values, single-use, short-lived (60 s–24 h), stored hashed, optional
   auto-approval, and can be bound to one machine for recovery.
 - Unknown agents do not become trusted machines. Manual tokens without auto-approval create a
   pending machine that an administrator must approve.
 - Agent local configuration is written mode 0600 and contains only its own credential and server URL.
+- Full lifecycle (creation, approval, recovery, rotation, removal) is documented in
+  `docs/machine-identity.md`.
 
 ## Agent hardening
 

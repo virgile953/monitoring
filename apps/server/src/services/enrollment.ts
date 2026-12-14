@@ -163,7 +163,7 @@ export class EnrollmentService {
       )
     }
     const tokenHash = hashToken(input.token, this.config.machineTokenPepper)
-    return this.db.transaction((tx) => {
+    const outcome = this.db.transaction((tx) => {
       const token = tx
         .select()
         .from(enrollmentTokens)
@@ -265,34 +265,42 @@ export class EnrollmentService {
         throw new EnrollmentError('invalid_token', 'Enrollment token was already used', 401)
 
       return {
-        machineId: targetId,
-        credential,
-        protocolVersion: PROTOCOL_VERSION,
-        config: {
-          intervals: { ...DEFAULT_COLLECTION_INTERVALS },
-          enabledCollectors: [
-            'cpu',
-            'memory',
-            'network',
-            'diskio',
-            'filesystem',
-            'temperature',
-            'systemd',
-            'docker',
-            'updates',
-            'gpu',
-            'tailscale',
-            'hardware',
-            'processes',
-          ],
-          monitoredServices: [],
-          accountingInterfaces: [],
-          dockerEnabled: false,
-          updatesEnabled: true,
+        rotated: Boolean(existing),
+        result: {
+          machineId: targetId,
+          credential,
+          protocolVersion: PROTOCOL_VERSION,
+          config: {
+            intervals: { ...DEFAULT_COLLECTION_INTERVALS },
+            enabledCollectors: [
+              'cpu',
+              'memory',
+              'network',
+              'diskio',
+              'filesystem',
+              'temperature',
+              'systemd',
+              'docker',
+              'updates',
+              'gpu',
+              'tailscale',
+              'hardware',
+              'processes',
+            ],
+            monitoredServices: [],
+            accountingInterfaces: [],
+            dockerEnabled: false,
+            updatesEnabled: true,
+          },
+          serverTime: now,
         },
-        serverTime: now,
       }
     })
+    if (outcome.rotated) {
+      this.bus.emit('agent.credential.revoked', { machineId: outcome.result.machineId })
+    }
+    this.bus.emit('machine.changed', { machineId: outcome.result.machineId })
+    return outcome.result
   }
 
   authenticate(token: string): { machineId: string; credentialId: string } | null {

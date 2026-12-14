@@ -598,4 +598,76 @@ describe('realtime session and credential revocation', () => {
       context.close()
     }
   })
+
+  test('credential rotation during recovery disconnects the previous agent socket', () => {
+    const context = createTestContext()
+    const hub = createHub(context)
+    try {
+      const machine = enrollMachine(context)
+      const handlers = hub.handlers()
+      const socket = fakeAgent(machine.machineId)
+      handlers.open(asWs(socket))
+      const recovery = context.services.enrollment.createToken({
+        label: 'recovery',
+        ttlSeconds: 600,
+        autoApprove: true,
+        machineId: machine.machineId,
+        kind: 'recover',
+        createdBy: null,
+      })
+      context.services.enrollment.enroll({
+        token: recovery.token,
+        machineId: machine.machineId,
+        hostname: 'recovered',
+        arch: 'x86_64',
+        os: 'Ubuntu',
+        osVersion: '24.04',
+        kernel: '6.8.0',
+        agentVersion: '0.6.0',
+        protocolVersion: 1,
+      })
+      expect(socket.closes).toContainEqual({ code: 4003, reason: 'revoked' })
+      expect(sentTypes(socket)).toContain('revoked')
+      expect(hub.sendToAgent(machine.machineId, { type: 'ack' })).toBe(false)
+    } finally {
+      hub.stop()
+      context.close()
+    }
+  })
+
+  test('shutdown closes all sockets and stale identities receive no further events', () => {
+    const context = createTestContext()
+    const hub = createHub(context)
+    try {
+      const machine = enrollMachine(context)
+      const seeded = seedDashboardSession(context)
+      const handlers = hub.handlers()
+      const dashboard = fakeDashboard(seeded.sessionId, 'admin', seeded.userId)
+      const agent = fakeAgent(machine.machineId)
+      handlers.open(asWs(dashboard))
+      handlers.open(asWs(agent))
+      const before = dashboard.sent.length
+
+      context.runtime.db.delete(authSession).where(eq(authSession.id, seeded.sessionId)).run()
+      handlers.message(asWs(dashboard), JSON.stringify({ type: 'ping' }))
+      expect(dashboard.closes).toContainEqual({ code: 4001, reason: 'session invalid' })
+      const afterClose = dashboard.sent.length
+      context.services.bus.emit('machine.changed', { machineId: machine.machineId })
+      expect(dashboard.sent.length).toBe(afterClose)
+      expect(afterClose).toBe(before)
+
+      const stillValid = seedDashboardSession(context, { userId: 'user-2', sessionId: 'session-2' })
+      const activeDashboard = fakeDashboard(stillValid.sessionId, 'admin', stillValid.userId)
+      handlers.open(asWs(activeDashboard))
+      hub.stop()
+      expect(activeDashboard.closes).toContainEqual({ code: 1001, reason: 'server shutting down' })
+      expect(agent.closes).toContainEqual({ code: 1001, reason: 'server shutting down' })
+      expect(dashboard.closes).toContainEqual({ code: 4001, reason: 'session invalid' })
+      expect(hub.sendToAgent(machine.machineId, { type: 'ack' })).toBe(false)
+      hub.stop()
+    } finally {
+      hub.stop()
+      context.close()
+    }
+  })
 })
