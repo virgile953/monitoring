@@ -84,7 +84,7 @@ export function UpdatesOverview({
               )}
             </div>
             <p>
-              Latest compatible server · {server.availableVersion ?? 'Unknown'} ·{' '}
+              Latest compatible server · <strong>{server.availableVersion ?? 'Unknown'}</strong> ·{' '}
               {discovery.serverChannel}
             </p>
             <p className="text-muted-foreground">

@@ -159,6 +159,26 @@ test('discover signed releases, inspect notes, download verify, configure channe
     fullPage: true,
   })
 
+  for (const colorScheme of ['dark', 'light'] as const) {
+    await page.emulateMedia({ colorScheme })
+    for (const [width, height] of [
+      [1920, 1080],
+      [1440, 900],
+      [1280, 720],
+      [768, 1024],
+      [390, 844],
+    ] as const) {
+      await page.setViewportSize({ width, height })
+      await page.screenshot({
+        path: `${screenshotDir}/rackonte-${width}-${colorScheme}.png`,
+        fullPage: true,
+      })
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      ).toBe(true)
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 720 })
   // Server tab renders release notes and Docker Compose upgrade instructions.
   await page.getByRole('tab', { name: 'Server' }).click()
   await expect(page.getByText('Docker Compose upgrade procedure')).toBeVisible()
