@@ -446,12 +446,21 @@ async function runCompatibility(): Promise<void> {
           runCase(baselineApp, testCase, baselineContext.services.config.appUrl),
           runCase(currentApp, testCase, currentContext.services.config.appUrl),
         ])
-        // Account for the exact published build identifiers and still compare the entire health payload.
+        // Validate each build against its own source before comparing all other fields.
         if (testCase.name === 'health') {
-          const before = baselineResult.body as { version: string }
-          const after = current.body as { version: string }
-          if (before?.version === '0.1.0' && after?.version === '0.1.1')
-            before.version = after.version
+          for (const [result, root] of [
+            [baselineResult, baseline.path],
+            [current, process.cwd()],
+          ] as const) {
+            const file = Bun.file(path.join(root, 'version.json'))
+            const expected = (await file.exists()) ? (await file.json()).server : '0.1.0'
+            const body = result.body as { version: string }
+            if (typeof expected !== 'string' || body?.version !== expected)
+              throw new Error(
+                `Health version mismatch in ${root}: expected ${expected}, got ${body?.version}`,
+              )
+            result.body = { ...body, version: '<validated source version>' }
+          }
         }
         const baselineSemantic = normalizeDynamicMeasurements(baselineResult)
         const currentSemantic = normalizeDynamicMeasurements(current)
