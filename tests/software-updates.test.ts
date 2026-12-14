@@ -15,6 +15,7 @@ import { createApp } from '../apps/server/src/app.ts'
 import type { Auth } from '../apps/server/src/auth/config.ts'
 import type { AppConfig } from '../apps/server/src/config.ts'
 import { createLogger } from '../apps/server/src/logger.ts'
+import { ProvisioningJobStore } from '../apps/server/src/services/provisioning/worker/job-store.ts'
 import {
   resolveAgentAvailability,
   resolveDeploymentEligibility,
@@ -564,7 +565,22 @@ describe('release discovery, verified cache and existing deployment integration'
     expect(() => context.services.softwareUpdates.removeArtifact(agentRow.id, 'admin')).toThrow(
       /active rollout/,
     )
+    const worker = () =>
+      new ProvisioningJobStore(context.services.db, context.services.bus, context.services.logger)
+    const canary = worker().claim(Date.now())!
+    expect(canary.machineId).toBe(arm.machineId)
+    expect(worker().claim(Date.now())).toBeNull()
+    worker().fail(canary.id, null, 'rehearsal failure')
+    expect(worker().claim(Date.now())).toBeNull()
+    context.services.rollouts.retryFailed(rollout.id, 'admin')
+    expect(worker().claim(Date.now())?.id).toBe(canary.id)
+    context.services.db
+      .update(provisioningJobs)
+      .set({ status: 'completed' })
+      .where(eq(provisioningJobs.id, canary.id))
+      .run()
     context.services.rollouts.cancel(rollout.id, 'admin')
+    expect(worker().claim(Date.now())).toBeNull()
     context.services.softwareUpdates.pinArtifact(agentRow.id, true, 'admin')
     expect(() => context.services.softwareUpdates.removeArtifact(agentRow.id, 'admin')).toThrow(
       /pinned/,

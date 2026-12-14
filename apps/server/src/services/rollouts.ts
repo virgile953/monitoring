@@ -111,6 +111,7 @@ export class RolloutService {
     const now = Date.now()
     const rolloutId = randomUUID()
     const options = {
+      grouped: Boolean(plan),
       canaryMachineId: canaryId ?? null,
       stopOnFailure: input.stopOnFailure ?? true,
       deferOffline: input.deferOffline ?? false,
@@ -121,7 +122,7 @@ export class RolloutService {
       .values({
         id: rolloutId,
         name: input.name?.trim() || `Agent ${release.version} rollout`,
-        status: 'running',
+        status: plan ? 'preparing' : 'running',
         releaseId: release.id,
         options,
         createdBy: input.actor,
@@ -147,7 +148,20 @@ export class RolloutService {
           ),
         )
       }
+      if (plan) {
+        const changed = this.db
+          .update(rollouts)
+          .set({ status: 'running' })
+          .where(and(eq(rollouts.id, rolloutId), eq(rollouts.status, 'preparing')))
+          .run()
+        if (!changed.changes)
+          throw new RolloutError('stale_preview', 'Deployment cancelled during preparation', 409)
+      }
     } catch (error) {
+      if (plan) {
+        this.cancel(rolloutId, input.actor)
+        throw error
+      }
       this.db
         .update(rollouts)
         .set({ status: 'paused', updatedAt: Date.now() })
@@ -270,6 +284,12 @@ export class RolloutService {
         .run()
     }
     if (failed.length) {
+      if (this.require(id).options.grouped)
+        this.db
+          .update(provisioningJobs)
+          .set({ status: 'queued' })
+          .where(and(eq(provisioningJobs.rolloutId, id), eq(provisioningJobs.status, 'paused')))
+          .run()
       this.db
         .update(rollouts)
         .set({ status: 'running', finishedAt: null, updatedAt: Date.now() })
