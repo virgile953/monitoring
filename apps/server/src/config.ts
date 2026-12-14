@@ -10,6 +10,7 @@ import {
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error'
 export type OperatingMode = 'monitoring' | 'managed' | 'provisioning'
+export type ConfigRole = 'server' | 'provisioner'
 export const OPERATING_MODES: readonly OperatingMode[] = ['monitoring', 'managed', 'provisioning']
 
 export interface AppConfig {
@@ -130,7 +131,16 @@ function assertWritableDirectory(value: string, name: string): void {
   }
 }
 
-function validateConfig(config: AppConfig): AppConfig {
+function assertReadableDirectory(value: string, name: string): void {
+  if (!fs.existsSync(value)) return
+  try {
+    fs.accessSync(value, fs.constants.R_OK | fs.constants.X_OK)
+  } catch {
+    throw new ConfigError(`${name} is not readable by the application user: ${value}`)
+  }
+}
+
+function validateConfig(config: AppConfig, role: ConfigRole = 'server'): AppConfig {
   if (!['development', 'test', 'production'].includes(config.env)) {
     throw new ConfigError(`NODE_ENV must be development, test or production, got "${config.env}"`)
   }
@@ -166,17 +176,22 @@ function validateConfig(config: AppConfig): AppConfig {
   }
   assertExistingPathType(config.databasePath, 'DATABASE_PATH', 'file')
   assertExistingPathType(config.dataDir, 'DATA_DIR', 'directory')
-  assertExistingPathType(config.backupsDir, 'BACKUP_DIR', 'directory')
   assertExistingPathType(config.staticDir, 'STATIC_DIR', 'directory')
   assertExistingPathType(config.artifactsDir, 'AGENT_ARTIFACTS_DIR', 'directory')
   assertWritableDirectory(config.dataDir, 'DATA_DIR')
-  assertWritableDirectory(config.backupsDir, 'BACKUP_DIR')
-  assertWritableDirectory(config.artifactsDir, 'AGENT_ARTIFACTS_DIR')
+  assertReadableDirectory(config.artifactsDir, 'AGENT_ARTIFACTS_DIR')
   assertWritableDirectory(path.dirname(config.databasePath), 'DATABASE_PATH parent')
+  if (role === 'server') {
+    assertExistingPathType(config.backupsDir, 'BACKUP_DIR', 'directory')
+    assertWritableDirectory(config.backupsDir, 'BACKUP_DIR')
+  }
   return config
 }
 
-export function createConfig(overrides: Partial<AppConfig> = {}): AppConfig {
+export function createConfig(
+  overrides: Partial<AppConfig> = {},
+  options: { role?: ConfigRole } = {},
+): AppConfig {
   const env = (Bun.env.NODE_ENV as AppConfig['env']) ?? 'development'
   const isProduction = env === 'production'
   const appUrl = optionalEnv('APP_URL') ?? 'http://localhost:3000'
@@ -331,5 +346,5 @@ export function createConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   }
   merged.managementEnabled = merged.operatingMode !== 'monitoring'
   merged.provisioningEnabled = merged.operatingMode === 'provisioning'
-  return validateConfig(merged)
+  return validateConfig(merged, options.role ?? 'server')
 }

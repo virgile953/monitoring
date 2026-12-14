@@ -1,18 +1,24 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createConfig } from '../apps/server/src/config.ts'
 import { ConfigError } from '../packages/shared/src/env.ts'
 
-function config(overrides: Parameters<typeof createConfig>[0] = {}) {
-  return createConfig({
-    env: 'test',
-    isProduction: false,
-    appUrl: 'http://127.0.0.1:3000',
-    agentPublicUrl: 'ws://127.0.0.1:3001',
-    ...overrides,
-  })
+function config(
+  overrides: Parameters<typeof createConfig>[0] = {},
+  options: Parameters<typeof createConfig>[1] = {},
+) {
+  return createConfig(
+    {
+      env: 'test',
+      isProduction: false,
+      appUrl: 'http://127.0.0.1:3000',
+      agentPublicUrl: 'ws://127.0.0.1:3001',
+      ...overrides,
+    },
+    options,
+  )
 }
 
 describe('configuration validation', () => {
@@ -58,6 +64,38 @@ describe('configuration validation', () => {
     try {
       expect(() => config({ dataDir: file })).toThrow(/DATA_DIR/)
     } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('accepts read-only agent artifacts while requiring writable data paths', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'monitoring-config-'))
+    const artifacts = join(dir, 'artifacts')
+    const data = join(dir, 'data')
+    mkdirSync(artifacts)
+    mkdirSync(data)
+    chmodSync(artifacts, 0o555)
+    chmodSync(data, 0o555)
+    try {
+      expect(config({ artifactsDir: artifacts })).toBeDefined()
+      expect(() => config({ dataDir: data })).toThrow(/DATA_DIR is not writable/)
+    } finally {
+      chmodSync(artifacts, 0o755)
+      chmodSync(data, 0o755)
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('provisioner role does not require access to the server backup directory', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'monitoring-config-'))
+    const backups = join(dir, 'backups')
+    mkdirSync(backups)
+    chmodSync(backups, 0o500)
+    try {
+      expect(() => config({ backupsDir: backups })).toThrow(/BACKUP_DIR is not writable/)
+      expect(config({ backupsDir: backups }, { role: 'provisioner' })).toBeDefined()
+    } finally {
+      chmodSync(backups, 0o700)
       rmSync(dir, { recursive: true, force: true })
     }
   })

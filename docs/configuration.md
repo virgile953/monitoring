@@ -43,7 +43,10 @@ the public origins are advertised to browsers and agents.
 
 ## Storage
 
-All paths must be writable by the application user. Existing paths are checked for the expected
+`DATA_DIR`, `BACKUP_DIR` and the database parent directory must be writable by the application user;
+`AGENT_ARTIFACTS_DIR` is read-only from the server's perspective and must be readable/traversable
+(ownership can be root with mode 0755). The isolated provisioner process validates only the paths it
+uses and does not require access to `BACKUP_DIR`. Existing paths are checked for the expected
 file/directory type at startup.
 
 | Variable              | Type | Default                    | Notes                                                  |

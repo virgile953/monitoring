@@ -11,7 +11,7 @@ import { ProvisioningWorker } from './services/provisioning.ts'
  * SQLite database with the web application but opens no network listener and
  * reads commands exclusively from validated provisioning jobs.
  */
-const config = createConfig()
+const config = createConfig({}, { role: 'provisioner' })
 const logger = createLogger(config.logLevel)
 
 if (!config.managementEnabled) {
