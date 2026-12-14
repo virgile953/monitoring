@@ -1,11 +1,9 @@
 import { createRoute } from '@tanstack/react-router'
 import { PageHeader } from '@/components/page'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import {
-  JobsAndKeys,
-  ManualInstall,
-  SshProvisioning,
-} from '@/features/provisioning/deployment-panels'
+import { ManualInstall } from '@/features/provisioning/enrollment-panel'
+import { JobsAndKeys } from '@/features/provisioning/jobs-panel'
+import { SshProvisioning } from '@/features/provisioning/ssh-provisioning-panel'
 import { rootRoute } from '@/routes/root'
 
 export const deploymentsRoute = createRoute({

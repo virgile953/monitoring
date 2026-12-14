@@ -1,61 +1,30 @@
 import type { MachineDetail } from '@monitoring/protocol'
-import {
-  CATEGORY_LABELS,
-  formatBytes,
-  formatBytesPerSecond,
-  formatDate,
-  formatNumber,
-  formatPercent,
-  formatRelativeTime,
-  formatUptime,
-  isTimeRangeKey,
-  TIME_RANGES,
-} from '@monitoring/shared'
+import { formatBytes, formatPercent, formatRelativeTime, TIME_RANGES } from '@monitoring/shared'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { createRoute, Link } from '@tanstack/react-router'
-import {
-  ChevronLeftIcon,
-  CircleCheckIcon,
-  CpuIcon,
-  HardDriveIcon,
-  MemoryStickIcon,
-  NetworkIcon,
-  RefreshCwIcon,
-  ServerIcon,
-  ThermometerIcon,
-} from 'lucide-react'
+import { createRoute } from '@tanstack/react-router'
 import { useMemo } from 'react'
 import { toast } from 'sonner'
 import { MetricChart } from '@/components/charts/metric-chart'
-import { EmptyState, ErrorState, LoadingState, PageHeader } from '@/components/page'
+import { EmptyState, ErrorState, LoadingState } from '@/components/page'
 import { SpeedtestPanel } from '@/components/speedtest-panel'
-import { MachineStatusBadge, StatusDot } from '@/components/status'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
-  CapacityBar,
+  MachineDetailHeader,
+  MachineRangeControls,
+  MachineSummaryStats,
+} from '@/features/machines/detail-header'
+import {
   ChartCard,
   dedupeRows,
   EventList,
   Info,
-  joinHardware,
   MachineSettings,
-  MiniStat,
   rowsFor,
   Table,
 } from '@/features/machines/detail-parts'
+import { HardwareTab, NetworkTab, OverviewTab, StorageTab } from '@/features/machines/detail-tabs'
 import { useChartPreferences } from '@/hooks/use-chart-preferences'
 import { useLiveTelemetry } from '@/hooks/use-live'
 import { useMachineTab, useTimeRangePreference } from '@/hooks/use-machine-preferences'
@@ -72,8 +41,6 @@ export const machineDetailRoute = createRoute({
   path: '/machines/$machineId',
   component: MachineDetailPage,
 })
-
-const RANGE_OPTIONS = [...TIME_RANGES, { key: 'custom', label: 'Custom range', ms: 0 }] as const
 
 function MachineDetailPage() {
   const { machineId } = machineDetailRoute.useParams()
@@ -199,174 +166,30 @@ function MachineDetailPage() {
 
   return (
     <div>
-      <div className="mb-2 flex items-center gap-1 text-[11px] text-muted-foreground">
-        <Link to="/machines" className="inline-flex items-center gap-0.5 hover:text-foreground">
-          <ChevronLeftIcon className="size-3" /> Machines
-        </Link>
-        <span>/</span>
-        <span>{machine.displayName}</span>
-      </div>
-      <PageHeader
-        title={machine.displayName}
-        description={`${machine.hostname}${machine.os ? ` · ${machine.os}${machine.osVersion ? ` ${machine.osVersion}` : ''}` : ''}${machine.architecture ? ` · ${machine.architecture}` : ''}`}
-        actions={
-          <>
-            {isAdmin && machine.status === 'pending' ? (
-              <Button size="sm" onClick={approve}>
-                Approve enrollment
-              </Button>
-            ) : null}
-            {isAdmin ? (
-              <Button variant="outline" size="sm" onClick={toggleMaintenance}>
-                {machine.availabilityPolicy === 'maintenance'
-                  ? 'End maintenance'
-                  : 'Maintenance 1h'}
-              </Button>
-            ) : null}
-            <Button
-              variant="outline"
-              size="icon-sm"
-              onClick={() => {
-                detail.refetch()
-                history.refetch()
-                latest.refetch()
-              }}
-              aria-label="Refresh"
-            >
-              <RefreshCwIcon />
-            </Button>
-          </>
-        }
-      >
-        <div className="mt-2 flex flex-wrap items-center gap-1.5">
-          <MachineStatusBadge status={machine.status} expectedOffline={machine.expectedOffline} />
-          <Badge variant="outline">
-            <ServerIcon /> {machine.provider ?? 'No provider'}
-          </Badge>
-          <Badge variant="outline">{CATEGORY_LABELS[machine.category]}</Badge>
-          <Badge variant="outline">{machine.availabilityPolicy}</Badge>
-          {machine.agentVersion ? (
-            <Badge variant="outline">agent {machine.agentVersion}</Badge>
-          ) : null}
-          {machine.agentUpdateAvailable ? <Badge variant="warning">update available</Badge> : null}
-          {machine.activeIncidents > 0 ? (
-            <Badge variant="destructive">
-              {machine.activeIncidents} active incident{machine.activeIncidents > 1 ? 's' : ''}
-            </Badge>
-          ) : null}
-          <Badge variant={statusStale ? 'warning' : 'success'}>
-            {statusStale ? 'last observed' : 'live'}
-          </Badge>
-          <span className="text-[10px] text-muted-foreground">
-            Last seen {formatRelativeTime(machine.lastSeenAt)} · Uptime{' '}
-            {formatUptime(machine.uptimeSeconds)}
-          </span>
-        </div>
-      </PageHeader>
+      <MachineDetailHeader
+        machine={machine}
+        isAdmin={isAdmin}
+        statusStale={statusStale}
+        onApprove={approve}
+        onToggleMaintenance={toggleMaintenance}
+        onRefresh={() => {
+          detail.refetch()
+          history.refetch()
+          latest.refetch()
+        }}
+      />
 
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        <Select
-          value={range}
-          onValueChange={(value) => {
-            if (value === 'custom' || isTimeRangeKey(value)) updatePreference({ range: value })
-          }}
-        >
-          <SelectTrigger className="w-44" aria-label="Time range">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {RANGE_OPTIONS.map((option) => (
-              <SelectItem key={option.key} value={option.key}>
-                {option.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <div
-          className="flex h-8 items-center gap-2 rounded-md border border-input px-2.5"
-          title="Choose whether this time range applies to every machine or only this one"
-        >
-          <Switch
-            id="global-time-range"
-            checked={globalScope}
-            onCheckedChange={setGlobalScope}
-            aria-label="Apply this range to all machines"
-          />
-          <Label htmlFor="global-time-range" className="text-[11px] text-muted-foreground">
-            {globalScope ? 'All machines' : 'This machine'}
-          </Label>
-        </div>
-        {range === 'custom' ? (
-          <>
-            <Input
-              type="datetime-local"
-              value={customFrom}
-              onChange={(event) => updatePreference({ customFrom: event.target.value })}
-              className="h-8 w-48 text-xs"
-              aria-label="From"
-            />
-            <Input
-              type="datetime-local"
-              value={customTo}
-              onChange={(event) => updatePreference({ customTo: event.target.value })}
-              className="h-8 w-48 text-xs"
-              aria-label="To"
-            />
-          </>
-        ) : null}
-        {history.data ? (
-          <span className="text-[10px] text-muted-foreground">
-            {history.data.resolution} resolution · {history.data.cpu.length} buckets
-          </span>
-        ) : null}
-      </div>
+      <MachineRangeControls
+        range={range}
+        customFrom={customFrom}
+        customTo={customTo}
+        globalScope={globalScope}
+        onGlobalScopeChange={setGlobalScope}
+        onPreferenceChange={updatePreference}
+        history={history.data}
+      />
 
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6">
-        <MiniStat
-          label="CPU"
-          value={formatPercent(current?.cpuPct ?? machine.cpuPct)}
-          detail={
-            current
-              ? `${formatPercent(current.cpuUserPct)} user · ${formatPercent(current.cpuSystemPct)} sys`
-              : 'no sample'
-          }
-          icon={<CpuIcon />}
-        />
-        <MiniStat
-          label="Memory"
-          value={formatPercent(
-            current
-              ? (current.memoryUsedBytes / current.memoryTotalBytes) * 100
-              : machine.memoryPct,
-          )}
-          detail={`${formatBytes(current?.memoryUsedBytes ?? machine.memoryUsedBytes)} / ${formatBytes(current?.memoryTotalBytes ?? machine.memoryTotalBytes)}`}
-          icon={<MemoryStickIcon />}
-        />
-        <MiniStat
-          label="Storage"
-          value={formatPercent(current?.storagePct ?? machine.storagePct)}
-          detail={`${formatBytes(current?.storageUsedBytes ?? machine.storageUsedBytes)} / ${formatBytes(current?.storageTotalBytes ?? machine.storageTotalBytes)}`}
-          icon={<HardDriveIcon />}
-        />
-        <MiniStat
-          label="Network"
-          value={formatBytesPerSecond(current?.netRxBps ?? machine.netRxBps)}
-          detail={`↓ · ${formatBytesPerSecond(current?.netTxBps ?? machine.netTxBps)} ↑`}
-          icon={<NetworkIcon />}
-        />
-        <MiniStat
-          label="Temperature"
-          value={current?.temperatureMaxC ? `${current.temperatureMaxC.toFixed(1)} °C` : '—'}
-          detail={`${formatNumber(current?.processCount)} processes`}
-          icon={<ThermometerIcon />}
-        />
-        <MiniStat
-          label="Last observed"
-          value={formatRelativeTime(current?.observedAt ?? machine.lastObservationAt)}
-          detail={current ? formatDate(current.observedAt) : 'historical only'}
-          icon={<CircleCheckIcon />}
-        />
-      </div>
+      <MachineSummaryStats machine={machine} current={current} />
 
       <Tabs
         value={tab}
@@ -400,74 +223,23 @@ function MachineDetailPage() {
         </TabsList>
 
         <TabsContent value="overview">
-          <div className="grid grid-cols-1 gap-2 xl:grid-cols-2">
-            <ChartCard
-              title="CPU and memory"
-              subtitle={
-                history.isLoading
-                  ? 'Loading history'
-                  : `${range === 'custom' ? 'Custom range' : RANGE_OPTIONS.find((item) => item.key === range)?.label}`
-              }
-            >
-              <MetricChart
-                data={cpuRows}
-                series={[
-                  { key: 'cpu', label: 'CPU %', color: 'var(--chart-1)' },
-                  { key: 'memory', label: 'Memory %', color: 'var(--chart-2)' },
-                ]}
-                yDomain={[0, 100]}
-                yLabel="Percent"
-                ariaLabel="CPU and memory history"
-                smoothing={cpuMemorySmoothing}
-                smoothingStrength={chartPreferences.strength}
-                xWindowMs={customRangeValid ? undefined : chartWindowMs}
-                xDomain={customDomain}
-                height={240}
-              />
-            </ChartCard>
-            <ChartCard title="Network throughput">
-              <MetricChart
-                data={networkRows}
-                series={[
-                  { key: 'rx', label: 'Download', color: 'var(--chart-2)' },
-                  { key: 'tx', label: 'Upload', color: 'var(--chart-1)' },
-                ]}
-                yLabel="Bytes/s"
-                ariaLabel="Network throughput history"
-                smoothing={networkSmoothing}
-                smoothingStrength={chartPreferences.strength}
-                xWindowMs={customRangeValid ? undefined : chartWindowMs}
-                xDomain={customDomain}
-                height={240}
-              />
-            </ChartCard>
-            <ChartCard title="System" className="xl:col-span-2">
-              <div className="grid grid-cols-2 gap-x-8 gap-y-2 p-3 pt-0 text-xs md:grid-cols-4">
-                <Info
-                  label="Distribution"
-                  value={`${machine.os ?? '—'} ${machine.osVersion ?? ''}`}
-                />
-                <Info label="Kernel" value={machine.kernel ?? '—'} />
-                <Info label="Architecture" value={machine.architecture ?? '—'} />
-                <Info label="First seen" value={formatDate(machine.firstSeenAt)} />
-                <Info label="Boot ID" value={machine.bootId?.slice(0, 12) ?? '—'} mono />
-                <Info label="Session" value={machine.sessionId?.slice(0, 12) ?? '—'} mono />
-                <Info
-                  label="Protocol"
-                  value={machine.protocolVersion ? `v${machine.protocolVersion}` : '—'}
-                />
-                <Info label="IP addresses" value={machine.ipAddresses.join(', ') || '—'} mono />
-              </div>
-            </ChartCard>
-            <Card className="xl:col-span-2">
-              <CardHeader className="pb-1">
-                <CardTitle className="text-xs">Recent availability events</CardTitle>
-              </CardHeader>
-              <CardContent className="p-3">
-                <EventList events={machine.recentEvents} />
-              </CardContent>
-            </Card>
-          </div>
+          <OverviewTab
+            machine={machine}
+            historyLoading={history.isLoading}
+            rangeLabel={
+              range === 'custom'
+                ? 'Custom range'
+                : (TIME_RANGES.find((item) => item.key === range)?.label ?? range)
+            }
+            cpuRows={cpuRows}
+            networkRows={networkRows}
+            cpuMemorySmoothing={cpuMemorySmoothing}
+            networkSmoothing={networkSmoothing}
+            smoothingStrength={chartPreferences.strength}
+            customRangeValid={customRangeValid}
+            chartWindowMs={chartWindowMs}
+            customDomain={customDomain}
+          />
         </TabsContent>
 
         <TabsContent value="cpu-memory">
@@ -610,201 +382,29 @@ function MachineDetailPage() {
         </TabsContent>
 
         <TabsContent value="storage">
-          <div className="grid grid-cols-1 gap-2 xl:grid-cols-2">
-            <ChartCard title="Filesystem utilization">
-              <MetricChart
-                data={storageRows}
-                series={[{ key: 'storage', label: 'Capacity used %', color: 'var(--chart-3)' }]}
-                yDomain={[0, 100]}
-                yLabel="Percent"
-                ariaLabel="Storage history"
-                smoothing={storageSmoothing}
-                smoothingStrength={chartPreferences.strength}
-                xWindowMs={customRangeValid ? undefined : chartWindowMs}
-                xDomain={customDomain}
-                height={240}
-              />
-            </ChartCard>
-            <ChartCard title="Disk I/O">
-              <MetricChart
-                data={diskRows}
-                series={[
-                  { key: 'read', label: 'Read', color: 'var(--chart-2)' },
-                  { key: 'write', label: 'Write', color: 'var(--chart-4)' },
-                ]}
-                yLabel="Bytes/s"
-                ariaLabel="Disk I/O history"
-                smoothing={storageSmoothing}
-                smoothingStrength={chartPreferences.strength}
-                xWindowMs={customRangeValid ? undefined : chartWindowMs}
-                xDomain={customDomain}
-                height={240}
-              />
-            </ChartCard>
-          </div>
-          <Card className="mt-2">
-            <CardHeader className="pb-1">
-              <CardTitle className="text-xs">Mounted filesystems</CardTitle>
-            </CardHeader>
-            <CardContent className="p-0">
-              {latest.data?.filesystems.length ? (
-                <Table
-                  headers={['Mount', 'Device', 'Type', 'Used', 'Free', 'Capacity', '']}
-                  rows={latest.data.filesystems.map((fs) => [
-                    fs.mount,
-                    fs.device,
-                    fs.fsType,
-                    formatBytes(fs.usedBytes),
-                    formatBytes(fs.availableBytes),
-                    <CapacityBar key={fs.mount} pct={(fs.usedBytes / fs.totalBytes) * 100} />,
-                    fs.readOnly ? (
-                      <Badge key="ro" variant="outline">
-                        read-only
-                      </Badge>
-                    ) : (
-                      ''
-                    ),
-                  ])}
-                />
-              ) : (
-                <EmptyState
-                  title="No filesystem samples"
-                  description="Filesystem capacity is collected every 30 seconds."
-                />
-              )}
-            </CardContent>
-          </Card>
-          <Card className="mt-2">
-            <CardHeader className="pb-1">
-              <CardTitle className="text-xs">Block devices</CardTitle>
-            </CardHeader>
-            <CardContent className="p-0">
-              {latest.data?.disks.length ? (
-                <Table
-                  headers={[
-                    'Device',
-                    'Read total',
-                    'Write total',
-                    'Read IOPS',
-                    'Write IOPS',
-                    'Utilization',
-                    'Latency',
-                  ]}
-                  rows={latest.data.disks.map((disk) => [
-                    disk.device,
-                    formatBytes(disk.readBytes),
-                    formatBytes(disk.writeBytes),
-                    formatNumber(disk.readOps),
-                    formatNumber(disk.writeOps),
-                    formatPercent(disk.utilizationPct),
-                    disk.latencyMs !== null ? `${disk.latencyMs.toFixed(2)} ms` : '—',
-                  ])}
-                />
-              ) : (
-                <EmptyState
-                  title="No disk counters"
-                  description="Disk I/O is sampled every 5 seconds."
-                />
-              )}
-            </CardContent>
-          </Card>
+          <StorageTab
+            storageRows={storageRows}
+            diskRows={diskRows}
+            latest={latest.data}
+            smoothing={storageSmoothing}
+            smoothingStrength={chartPreferences.strength}
+            customRangeValid={customRangeValid}
+            chartWindowMs={chartWindowMs}
+            customDomain={customDomain}
+          />
         </TabsContent>
 
         <TabsContent value="network">
-          <ChartCard title="Throughput">
-            <MetricChart
-              data={networkRows}
-              series={[
-                { key: 'rx', label: 'Download', color: 'var(--chart-2)' },
-                { key: 'tx', label: 'Upload', color: 'var(--chart-1)' },
-              ]}
-              yLabel="Bytes/s"
-              ariaLabel="Network history"
-              smoothing={networkSmoothing}
-              smoothingStrength={chartPreferences.strength}
-              xWindowMs={customRangeValid ? undefined : chartWindowMs}
-              xDomain={customDomain}
-              height={260}
-            />
-          </ChartCard>
-          <Card className="mt-2">
-            <CardHeader className="pb-1">
-              <CardTitle className="text-xs">Interfaces</CardTitle>
-            </CardHeader>
-            <CardContent className="p-0">
-              {machine.interfaces.length ? (
-                <Table
-                  headers={[
-                    'Interface',
-                    'Classification',
-                    'State',
-                    'Speed',
-                    'Addresses',
-                    'Accounting',
-                  ]}
-                  rows={machine.interfaces.map((iface) => [
-                    iface.name,
-                    <Badge key={iface.id} variant="secondary">
-                      {iface.classification}
-                    </Badge>,
-                    iface.linkUp === null ? (
-                      '—'
-                    ) : iface.linkUp ? (
-                      <span key="up" className="inline-flex items-center gap-1">
-                        <StatusDot status="online" />
-                        Up
-                      </span>
-                    ) : (
-                      <span key="down" className="inline-flex items-center gap-1">
-                        <StatusDot status="offline" />
-                        Down
-                      </span>
-                    ),
-                    iface.speedMbps ? `${iface.speedMbps} Mbps` : '—',
-                    iface.addresses.join(', ') || '—',
-                    iface.accounting ? (
-                      <Badge key="a" variant="success">
-                        authoritative
-                      </Badge>
-                    ) : (
-                      ''
-                    ),
-                  ])}
-                />
-              ) : (
-                <EmptyState title="No interfaces reported" />
-              )}
-            </CardContent>
-          </Card>
-          <Card className="mt-2">
-            <CardHeader className="pb-1">
-              <CardTitle className="text-xs">Latest counters</CardTitle>
-            </CardHeader>
-            <CardContent className="p-0">
-              {latest.data?.network.length ? (
-                <Table
-                  headers={[
-                    'Interface',
-                    'Received',
-                    'Transmitted',
-                    'RX errors',
-                    'TX errors',
-                    'Dropped',
-                    'Rate',
-                  ]}
-                  rows={latest.data.network.map((iface) => [
-                    iface.interface,
-                    formatBytes(iface.rxBytes),
-                    formatBytes(iface.txBytes),
-                    formatNumber(iface.rxErrors),
-                    formatNumber(iface.txErrors),
-                    formatNumber(iface.rxDropped + iface.txDropped),
-                    `${formatBytesPerSecond(iface.rxBps)} ↓ / ${formatBytesPerSecond(iface.txBps)} ↑`,
-                  ])}
-                />
-              ) : null}
-            </CardContent>
-          </Card>
+          <NetworkTab
+            machine={machine}
+            networkRows={networkRows}
+            latest={latest.data}
+            smoothing={networkSmoothing}
+            smoothingStrength={chartPreferences.strength}
+            customRangeValid={customRangeValid}
+            chartWindowMs={chartWindowMs}
+            customDomain={customDomain}
+          />
         </TabsContent>
 
         <TabsContent value="speedtest">
@@ -812,100 +412,7 @@ function MachineDetailPage() {
         </TabsContent>
 
         <TabsContent value="hardware">
-          <div className="grid gap-2 md:grid-cols-2">
-            <Card>
-              <CardHeader className="pb-1">
-                <CardTitle className="text-xs">CPU</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-1.5 p-3 pt-1 text-xs">
-                <Info label="Model" value={machine.inventory?.hardware.cpuModel ?? '—'} />
-                <Info
-                  label="Physical cores"
-                  value={machine.inventory?.hardware.physicalCores ?? '—'}
-                />
-                <Info
-                  label="Logical cores"
-                  value={machine.inventory?.hardware.logicalCores ?? '—'}
-                />
-                <Info
-                  label="Total memory"
-                  value={formatBytes(machine.inventory?.hardware.totalMemoryBytes)}
-                />
-                <Info
-                  label="Virtualization"
-                  value={machine.inventory?.hardware.virtualization ?? '—'}
-                />
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader className="pb-1">
-                <CardTitle className="text-xs">System board</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-1.5 p-3 pt-1 text-xs">
-                <Info
-                  label="Motherboard"
-                  value={joinHardware(machine.inventory?.hardware.motherboard)}
-                />
-                <Info label="BIOS" value={joinHardware(machine.inventory?.hardware.bios)} />
-                <Info label="Kernel" value={machine.kernel ?? '—'} />
-                <Info label="Boot time" value={formatDate(machine.inventory?.system.bootTime)} />
-                <Info label="Timezone" value={machine.inventory?.system.timezone ?? '—'} />
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader className="pb-1">
-                <CardTitle className="text-xs">Storage devices</CardTitle>
-              </CardHeader>
-              <CardContent className="p-0">
-                {(machine.inventory?.hardware.storageDevices ?? []).length ? (
-                  <Table
-                    headers={['Device', 'Model', 'Size', 'Rotational', 'SMART']}
-                    rows={(machine.inventory?.hardware.storageDevices ?? []).map((device) => [
-                      device.name,
-                      device.model ?? '—',
-                      formatBytes(device.sizeBytes),
-                      device.rotational === null ? '—' : device.rotational ? 'HDD' : 'SSD',
-                      device.smartHealthy === null
-                        ? 'unavailable'
-                        : device.smartHealthy
-                          ? 'healthy'
-                          : 'failing',
-                    ])}
-                  />
-                ) : (
-                  <EmptyState title="No storage inventory" />
-                )}
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader className="pb-1">
-                <CardTitle className="text-xs">GPUs and sensors</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-2 p-3 pt-1 text-xs">
-                {(machine.inventory?.hardware.gpus ?? []).length ? (
-                  (machine.inventory?.hardware.gpus ?? []).map((gpu) => (
-                    <div key={gpu.name}>
-                      <div className="font-medium">{gpu.name}</div>
-                      <div className="text-muted-foreground">
-                        {formatBytes(gpu.memoryBytes)} · {gpu.driver ?? 'unknown driver'}
-                      </div>
-                    </div>
-                  ))
-                ) : (
-                  <p className="text-muted-foreground">No GPU detected.</p>
-                )}
-                <div>
-                  <span className="text-muted-foreground">Thermal sensors:</span>{' '}
-                  {(machine.inventory?.hardware.thermalSensors ?? []).join(', ') || 'none'}
-                </div>
-                {machine.inventory ? (
-                  <div className="text-[10px] text-muted-foreground">
-                    Inventory collected {formatDate(machine.inventory.collectedAt)}
-                  </div>
-                ) : null}
-              </CardContent>
-            </Card>
-          </div>
+          <HardwareTab machine={machine} />
         </TabsContent>
 
         <TabsContent value="containers">

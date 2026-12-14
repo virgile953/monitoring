@@ -13,6 +13,7 @@ import { AppShell } from '@/components/layout/app-shell'
 import { Button } from '@/components/ui/button'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { LiveProvider } from '@/hooks/use-live'
+import { queryKeys } from '@/lib/api'
 
 export interface RouterContext {
   queryClient: QueryClient
@@ -91,7 +92,7 @@ function RootComponent() {
 // Keeps the query client available for shell-level session data without prop drilling.
 export function useSessionQuery() {
   return useQuery({
-    queryKey: ['session'],
+    queryKey: queryKeys.session,
     queryFn: async () => {
       const response = await fetch('/api/v1/auth/me', { credentials: 'same-origin' })
       if (!response.ok) return null

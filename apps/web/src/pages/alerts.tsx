@@ -108,7 +108,7 @@ function Incidents() {
   const [search, setSearch] = useState('')
   const [detail, setDetail] = useState<IncidentDTO | null>(null)
   const query = useQuery({
-    queryKey: ['incidents', status],
+    queryKey: queryKeys.incidents(status),
     queryFn: () =>
       api.get<IncidentDTO[]>(
         `/incidents?limit=200${status === 'active' ? '' : `&status=${status}`}`,
@@ -119,7 +119,7 @@ function Incidents() {
     mutationFn: ({ id, action }: { id: string; action: 'acknowledge' | 'resolve' }) =>
       api.post<IncidentDTO>(`/incidents/${id}/${action}`),
     onSuccess: (incident) => {
-      void queryClient.invalidateQueries({ queryKey: ['incidents'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.incidents() })
       void queryClient.invalidateQueries({ queryKey: queryKeys.overview })
       setDetail(incident)
       toast.success(`Incident ${incident.status}`)

@@ -80,6 +80,14 @@ export const queryKeys = {
     ['machine', id, 'processes', pid, startedAt] as const,
   networkUsage: (id: string, range: string) => ['machine', id, 'network-usage', range] as const,
   speedtests: (id: string) => ['machine', id, 'speedtests'] as const,
+  speedtestServers: ['speedtest-servers'] as const,
+  speedtestPreview: (machineId: string) => ['speedtest-preview', machineId] as const,
+  speedtestProbes: (serverId: string | null) => ['speedtest-probes', serverId] as const,
+  speedtestResults: (serverId: string | null) => ['speedtest-server-results', serverId] as const,
+  speedtestMachineDefaults: (machineId: string) =>
+    ['speedtest-machine-defaults', machineId] as const,
+  provisioningJob: (jobId: string | null) => ['provisioning-job', jobId] as const,
+  systemMode: ['system', 'mode'] as const,
   interfaces: (id: string) => ['machine', id, 'interfaces'] as const,
   incidents: (status?: string) => ['incidents', status ?? 'all'] as const,
   incident: (id: string) => ['incident', id] as const,
@@ -104,6 +112,7 @@ export const queryKeys = {
   operations: (machineId?: string) => ['operations', machineId ?? 'all'] as const,
   fleet: ['agent-releases', 'fleet'] as const,
   rollouts: ['rollouts'] as const,
+  latency: ['latency'] as const,
   latencyMatrix: (transport: string) => ['latency', 'matrix', transport] as const,
   latencyTargets: ['latency', 'targets'] as const,
 }

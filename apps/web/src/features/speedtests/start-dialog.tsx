@@ -5,13 +5,7 @@ import type {
   SpeedtestServerDTO,
   SpeedtestSettingsDTO,
 } from '@monitoring/protocol'
-import {
-  formatSpeedtestCapacity,
-  parsePortExpression,
-  SPEEDTEST_IP_VERSIONS,
-  SPEEDTEST_SERVER_SELECTION_STRATEGIES,
-  SPEEDTEST_TRANSPORTS,
-} from '@monitoring/protocol'
+import { formatSpeedtestCapacity, parsePortExpression } from '@monitoring/protocol'
 import { formatBytes } from '@monitoring/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDownIcon, PlayIcon, ServerIcon } from 'lucide-react'
@@ -26,17 +20,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { ACTIVE_STATUSES, sourceUnavailableReason } from '@/features/speedtests/format'
-import { NumberInput } from '@/features/speedtests/settings-fields'
+import { SpeedtestAdvancedOptions } from '@/features/speedtests/start-dialog-options'
+import { validateSpeedtestStart } from '@/features/speedtests/start-validation'
 import { api, type MachineListResponse, queryKeys } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
@@ -107,7 +93,7 @@ export function SpeedtestStartDialog({
     refetchInterval: open ? 15_000 : false,
   })
   const servers = useQuery({
-    queryKey: ['speedtest-servers'],
+    queryKey: queryKeys.speedtestServers,
     queryFn: () => api.get<SpeedtestServerDTO[]>('/speedtest/servers'),
     enabled: open,
   })
@@ -161,7 +147,7 @@ export function SpeedtestStartDialog({
   )
   const previewBody = initialized ? overrides : {}
   const preview = useQuery({
-    queryKey: ['speedtest-preview', sourceId, previewBody],
+    queryKey: [...queryKeys.speedtestPreview(sourceId), previewBody],
     queryFn: () =>
       api.post<SpeedtestPreviewDTO>(`/machines/${sourceId}/speedtests/preview`, previewBody),
     enabled: open && Boolean(sourceId),
@@ -214,46 +200,25 @@ export function SpeedtestStartDialog({
     customPorts,
     preview.data?.settings.maxExpandedPorts ?? 128,
   )
-  const numericLimitsError = (() => {
-    if (!preview.data) return null
-    const limits = preview.data.settings
-    const values = [
-      ['Download duration', Number(downloadDuration), 1, limits.maxDurationSeconds],
-      ['Upload duration', Number(uploadDuration), 1, limits.maxDurationSeconds],
-      ['Warm-up', Number(warmup), 0, 60],
-      ['Streams', Number(streams), 1, limits.maxStreams],
-      ['Reporting interval', Number(reportingInterval), 100, 5000],
-      ['Connection timeout', Number(connectionTimeout), 500, 30000],
-    ] as const
-    for (const [label, value, minimum, maximum] of values) {
-      if (!Number.isInteger(value) || value < minimum || value > maximum) {
-        return `${label} must be a whole number between ${minimum} and ${maximum}`
-      }
-    }
-    if (Number(warmup) > Math.min(Number(downloadDuration), Number(uploadDuration)) - 1) {
-      return 'Warm-up must be shorter than the shortest measured direction'
-    }
-    return null
-  })()
-  const validationError =
-    numericLimitsError ??
-    (provider === 'custom' && !customHost.trim()
-      ? 'Enter a custom hostname or IP address'
-      : provider === 'custom' && !customParsed.valid
-        ? (customParsed.error ?? 'Invalid custom ports')
-        : parsedPorts && !parsedPorts.valid
-          ? (parsedPorts.error ?? 'Invalid port expression')
-          : provider === 'external-iperf3' && serverSelection === 'manual' && !serverId
-            ? 'Select a server or use automatic selection'
-            : preview.error
-              ? preview.error.message
-              : preview.data?.reason && !preview.data.canStart
-                ? preview.data.reason
-                : sourceReason
-                  ? `${source?.displayName ?? 'The selected machine'} cannot run a speedtest: ${sourceReason}`
-                  : sourceActive
-                    ? 'A speedtest is already running on the selected machine'
-                    : null)
+  const validationError = validateSpeedtestStart({
+    preview: preview.data,
+    previewError: preview.error?.message ?? null,
+    provider,
+    customHost,
+    customParsed,
+    parsedPorts,
+    serverSelection,
+    serverId,
+    sourceName: source?.displayName ?? null,
+    sourceReason,
+    sourceActive,
+    downloadDuration,
+    uploadDuration,
+    warmup,
+    streams,
+    reportingInterval,
+    connectionTimeout,
+  })
   const needsConfirmation = Boolean(preview.data?.highBandwidth)
   const canSubmit =
     initialized &&
@@ -360,267 +325,46 @@ export function SpeedtestStartDialog({
           </button>
 
           {advancedOpen ? (
-            <div
-              id="speedtest-advanced-options"
-              data-testid="speedtest-advanced"
-              className="mt-2 space-y-3 rounded-md border border-border/60 p-3"
-            >
-              <div className="grid gap-2 sm:grid-cols-2">
-                <div className="space-y-1">
-                  <Label htmlFor="speedtest-provider">Provider</Label>
-                  <Select
-                    value={provider}
-                    onValueChange={(value) =>
-                      setProvider(value as 'external-iperf3' | 'internal-http' | 'custom')
-                    }
-                  >
-                    <SelectTrigger
-                      id="speedtest-provider"
-                      data-testid="speedtest-provider"
-                      className="w-full"
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="external-iperf3">External iPerf3 registry</SelectItem>
-                      <SelectItem value="internal-http">Internal HTTP (alternative)</SelectItem>
-                      <SelectItem value="custom">Custom iPerf3 target</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="speedtest-source">Source machine</Label>
-                  <Select value={sourceId} onValueChange={setSourceId}>
-                    <SelectTrigger
-                      id="speedtest-source"
-                      data-testid="speedtest-source"
-                      className="w-full"
-                    >
-                      <SelectValue placeholder="Select a machine" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {machines.map((candidate) => {
-                        const reason = sourceUnavailableReason(candidate)
-                        return (
-                          <SelectItem
-                            key={candidate.id}
-                            value={candidate.id}
-                            disabled={reason !== null}
-                            textValue={candidate.displayName}
-                          >
-                            {candidate.displayName} · {candidate.status}
-                            {reason ? ` · ${reason}` : ''}
-                          </SelectItem>
-                        )
-                      })}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-
-              {provider === 'external-iperf3' ? (
-                <>
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    <div className="space-y-1">
-                      <Label>Server selection</Label>
-                      <Select
-                        value={serverSelection}
-                        onValueChange={(value) =>
-                          setServerSelection(value as SpeedtestSettingsDTO['serverSelection'])
-                        }
-                      >
-                        <SelectTrigger data-testid="speedtest-server-selection" className="w-full">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {SPEEDTEST_SERVER_SELECTION_STRATEGIES.map((strategy) => (
-                            <SelectItem key={strategy} value={strategy}>
-                              {strategy === 'automatic'
-                                ? 'Automatic (balanced, recommended)'
-                                : strategy.replaceAll('-', ' ')}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="space-y-1">
-                      <Label>Server</Label>
-                      <Select
-                        value={serverId || 'none'}
-                        onValueChange={(value) => setServerId(value === 'none' ? '' : value)}
-                        disabled={serverSelection !== 'manual'}
-                      >
-                        <SelectTrigger data-testid="speedtest-server" className="w-full">
-                          <SelectValue placeholder="Automatic" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="none">Automatic</SelectItem>
-                          {(servers.data ?? []).map((server) => (
-                            <SelectItem
-                              key={server.id}
-                              value={server.id}
-                              disabled={!server.enabled}
-                              textValue={server.name}
-                            >
-                              {server.name} · {server.host} ·{' '}
-                              {formatSpeedtestCapacity(server.capacityMbps)}
-                              {server.enabled ? '' : ' · disabled'}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="speedtest-ports">Port override (optional)</Label>
-                    <Input
-                      id="speedtest-ports"
-                      data-testid="speedtest-port"
-                      placeholder="For example 5202,5207,5204-5209"
-                      value={portExpression}
-                      onChange={(event) => setPortExpression(event.target.value)}
-                    />
-                    <p className="text-[10px] text-muted-foreground">
-                      {parsedPorts
-                        ? parsedPorts.valid
-                          ? `${parsedPorts.count} valid ports, deduplicated automatically`
-                          : parsedPorts.error
-                        : 'Leave blank to use every port published by the selected server.'}
-                    </p>
-                  </div>
-                </>
-              ) : null}
-
-              {provider === 'custom' ? (
-                <div className="grid gap-2 sm:grid-cols-2">
-                  <div className="space-y-1">
-                    <Label htmlFor="speedtest-custom-host">Custom hostname / IP</Label>
-                    <Input
-                      id="speedtest-custom-host"
-                      value={customHost}
-                      placeholder="speed.example.net"
-                      onChange={(event) => setCustomHost(event.target.value)}
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="speedtest-custom-ports">Ports</Label>
-                    <Input
-                      id="speedtest-custom-ports"
-                      value={customPorts}
-                      onChange={(event) => setCustomPorts(event.target.value)}
-                    />
-                    <p className="text-[10px] text-muted-foreground">
-                      {customParsed.valid
-                        ? `${customParsed.count} valid ports`
-                        : customParsed.error}
-                    </p>
-                  </div>
-                </div>
-              ) : null}
-
-              {provider === 'internal-http' ? (
-                <p className="rounded-md border border-border/60 bg-muted/20 px-2 py-1.5 text-[11px] text-muted-foreground">
-                  Internal HTTP measures the agent ↔ monitoring server path with the configured
-                  download/upload caps. It remains available for compatibility and does not use the
-                  external registry.
-                </p>
-              ) : null}
-
-              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                <div className="space-y-1">
-                  <Label>Transport</Label>
-                  <Select
-                    value={transport}
-                    onValueChange={(value) => setTransport(value as 'tcp' | 'udp')}
-                  >
-                    <SelectTrigger className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {SPEEDTEST_TRANSPORTS.map((value) => (
-                        <SelectItem key={value} value={value}>
-                          {value.toUpperCase()}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1">
-                  <Label>Direction</Label>
-                  <Select
-                    value={direction}
-                    onValueChange={(value) => setDirection(value as 'both' | 'download' | 'upload')}
-                  >
-                    <SelectTrigger className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="both">Download and upload</SelectItem>
-                      <SelectItem value="download">Download only</SelectItem>
-                      <SelectItem value="upload">Upload only</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1">
-                  <Label>IP version</Label>
-                  <Select
-                    value={ipVersion}
-                    onValueChange={(value) => setIpVersion(value as 'auto' | '4' | '6')}
-                  >
-                    <SelectTrigger className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {SPEEDTEST_IP_VERSIONS.map((value) => (
-                        <SelectItem key={value} value={value}>
-                          {value === 'auto' ? 'Automatic' : `IPv${value}`}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <NumberInput
-                  label="Download seconds"
-                  testId="speedtest-download-duration"
-                  value={downloadDuration}
-                  onChange={setDownloadDuration}
-                />
-                <NumberInput
-                  label="Upload seconds"
-                  testId="speedtest-upload-duration"
-                  value={uploadDuration}
-                  onChange={setUploadDuration}
-                />
-                <NumberInput label="Warm-up seconds" value={warmup} onChange={setWarmup} />
-                <NumberInput label="Streams" value={streams} onChange={setStreams} />
-                <NumberInput
-                  label="Reporting interval (ms)"
-                  value={reportingInterval}
-                  onChange={setReportingInterval}
-                />
-                <NumberInput
-                  label="Connection timeout (ms)"
-                  value={connectionTimeout}
-                  onChange={setConnectionTimeout}
-                />
-                <div className="space-y-1">
-                  <Label htmlFor="speedtest-interface">Network interface</Label>
-                  <Input
-                    id="speedtest-interface"
-                    value={interfaceName}
-                    placeholder="auto"
-                    onChange={(event) => setInterfaceName(event.target.value)}
-                  />
-                </div>
-              </div>
-
-              {transport === 'udp' ? (
-                <p className="text-[10px] text-amber-600 dark:text-amber-400">
-                  UDP is rate-limited by the global maximum aggregate bitrate; it never runs at line
-                  rate. The server must support UDP.
-                </p>
-              ) : null}
-            </div>
+            <SpeedtestAdvancedOptions
+              provider={provider}
+              setProvider={setProvider}
+              sourceId={sourceId}
+              setSourceId={setSourceId}
+              machines={machines}
+              serverSelection={serverSelection}
+              setServerSelection={setServerSelection}
+              serverId={serverId}
+              setServerId={setServerId}
+              servers={servers.data ?? []}
+              portExpression={portExpression}
+              setPortExpression={setPortExpression}
+              parsedPorts={parsedPorts}
+              customHost={customHost}
+              setCustomHost={setCustomHost}
+              customPorts={customPorts}
+              setCustomPorts={setCustomPorts}
+              customParsed={customParsed}
+              transport={transport}
+              setTransport={setTransport}
+              direction={direction}
+              setDirection={setDirection}
+              ipVersion={ipVersion}
+              setIpVersion={setIpVersion}
+              downloadDuration={downloadDuration}
+              setDownloadDuration={setDownloadDuration}
+              uploadDuration={uploadDuration}
+              setUploadDuration={setUploadDuration}
+              warmup={warmup}
+              setWarmup={setWarmup}
+              streams={streams}
+              setStreams={setStreams}
+              reportingInterval={reportingInterval}
+              setReportingInterval={setReportingInterval}
+              connectionTimeout={connectionTimeout}
+              setConnectionTimeout={setConnectionTimeout}
+              interfaceName={interfaceName}
+              setInterfaceName={setInterfaceName}
+            />
           ) : null}
         </div>
 

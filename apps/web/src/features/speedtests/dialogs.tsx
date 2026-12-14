@@ -48,13 +48,13 @@ export function MachineDefaultsDialog({
     enabled: open,
   })
   const defaults = useQuery({
-    queryKey: ['speedtest-machine-defaults', machine.id],
+    queryKey: queryKeys.speedtestMachineDefaults(machine.id),
     queryFn: () =>
       api.get<SpeedtestMachineDefaultsDTO>(`/machines/${machine.id}/speedtest-defaults`),
     enabled: open,
   })
   const servers = useQuery({
-    queryKey: ['speedtest-servers'],
+    queryKey: queryKeys.speedtestServers,
     queryFn: () => api.get<SpeedtestServerDTO[]>('/speedtest/servers'),
     enabled: open,
   })
@@ -71,7 +71,7 @@ export function MachineDefaultsDialog({
     onSuccess: () => {
       toast.success('Machine speedtest defaults saved')
       void queryClient.invalidateQueries({
-        queryKey: ['speedtest-machine-defaults', machine.id],
+        queryKey: queryKeys.speedtestMachineDefaults(machine.id),
       })
       onOpenChange(false)
     },

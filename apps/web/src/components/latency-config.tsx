@@ -39,7 +39,7 @@ export function LatencyPanel({ matrix }: { matrix: LatencyMatrixDTO }) {
   const addresses = target?.ipAddresses ?? []
 
   const refresh = () => {
-    queryClient.invalidateQueries({ queryKey: ['latency'] })
+    queryClient.invalidateQueries({ queryKey: queryKeys.latency })
   }
   const add = useMutation({
     mutationFn: () =>

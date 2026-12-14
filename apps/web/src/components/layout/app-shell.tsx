@@ -101,7 +101,7 @@ export function AppShell() {
   const queryClient = useQueryClient()
   const session = useSessionQuery()
   const mode = useQuery({
-    queryKey: ['system', 'mode'],
+    queryKey: queryKeys.systemMode,
     queryFn: () => api.get<{ demoMode: boolean; simulatorEnabled: boolean }>('/system/mode'),
     staleTime: Number.POSITIVE_INFINITY,
   })

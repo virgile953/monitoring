@@ -11,6 +11,7 @@ import {
   useSyncExternalStore,
 } from 'react'
 import { queryKeys } from '@/lib/api'
+import { pushLivePoint } from '@/lib/live-buffer'
 import { type LivePoint, livePointFromTelemetry } from '@/lib/live-point'
 
 export type ConnectionStatus = 'connecting' | 'connected' | 'disconnected'
@@ -30,18 +31,9 @@ function setStatus(next: ConnectionStatus): void {
 }
 
 function pushPoint(machineId: string, point: LivePoint): void {
-  const buffer = buffers.get(machineId) ?? []
-  const last = buffer[buffer.length - 1]
-  if (last && point.t === last.t) {
-    const next = buffer.slice(0, -1)
-    next.push(point)
-    buffers.set(machineId, next)
-    for (const listener of listeners.get(machineId) ?? []) listener()
-    return
-  }
-  if (last && point.t < last.t) return
-  const next = buffer.length >= 240 ? buffer.slice(-239) : buffer.slice()
-  next.push(point)
+  const current = buffers.get(machineId) ?? []
+  const next = pushLivePoint(current, point)
+  if (next === current) return
   buffers.set(machineId, next)
   for (const listener of listeners.get(machineId) ?? []) listener()
 }
@@ -147,18 +139,21 @@ export function LiveProvider({ children }: { children: ReactNode }): ReactNode {
             void queryClient.invalidateQueries({ queryKey: queryKeys.machines })
             void queryClient.invalidateQueries({ queryKey: queryKeys.overview })
             void queryClient.invalidateQueries({ queryKey: queryKeys.incidents() })
-            void queryClient.invalidateQueries({ queryKey: ['machine'] })
             break
           }
           case 'machine.updated':
             void queryClient.invalidateQueries({ queryKey: queryKeys.machines })
             void queryClient.invalidateQueries({ queryKey: queryKeys.overview })
-            void queryClient.invalidateQueries({ queryKey: ['machine', message.machine.id] })
+            void queryClient.invalidateQueries({ queryKey: queryKeys.machine(message.machine.id) })
             break
           case 'incident.updated':
             void queryClient.invalidateQueries({ queryKey: queryKeys.incidents() })
             void queryClient.invalidateQueries({ queryKey: queryKeys.overview })
-            void queryClient.invalidateQueries({ queryKey: ['machine'] })
+            if (message.incident.machineId) {
+              void queryClient.invalidateQueries({
+                queryKey: queryKeys.machine(message.incident.machineId),
+              })
+            }
             break
           case 'event':
             void queryClient.invalidateQueries({ queryKey: queryKeys.events })

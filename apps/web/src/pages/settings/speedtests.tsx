@@ -1,55 +1,25 @@
 import type {
   AppSettingsDTO,
-  MachineSummary,
-  SpeedtestDTO,
   SpeedtestServerDTO,
   SpeedtestServerInput,
   SpeedtestSettingsDTO,
 } from '@monitoring/protocol'
 import {
-  formatSpeedtestCapacity,
-  parsePortExpression,
   SPEEDTEST_IP_VERSIONS,
   SPEEDTEST_PORT_STRATEGIES,
   SPEEDTEST_PROVIDER_TYPES,
-  SPEEDTEST_SERVER_CLASSIFICATIONS,
-  SPEEDTEST_SERVER_IP_VERSIONS,
   SPEEDTEST_SERVER_SELECTION_STRATEGIES,
   SPEEDTEST_TRANSPORTS,
-  speedtestServerLocation,
 } from '@monitoring/protocol'
-import { formatBytes, formatRelativeTime } from '@monitoring/shared'
+import { formatBytes } from '@monitoring/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createRoute } from '@tanstack/react-router'
-import {
-  ArrowDownIcon,
-  ArrowUpIcon,
-  CopyIcon,
-  GripVerticalIcon,
-  PencilIcon,
-  PlusIcon,
-  RefreshCwIcon,
-  RotateCcwIcon,
-  ServerIcon,
-  Trash2Icon,
-  WifiIcon,
-} from 'lucide-react'
-import { type DragEvent, useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { ErrorState, LoadingState, PageHeader } from '@/components/page'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import {
   Select,
   SelectContent,
@@ -57,16 +27,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Switch } from '@/components/ui/switch'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
+import { RegistryCard } from '@/features/speedtests/settings/registry-card'
+import {
+  ConnectivityDialog,
+  ResetDialog,
+  ResultsDialog,
+} from '@/features/speedtests/settings/registry-dialogs'
+import { ServerDialog } from '@/features/speedtests/settings/server-dialog'
 import {
   ByteField,
   Field,
@@ -86,16 +54,6 @@ export const speedtestSettingsRoute = createRoute({
   component: SpeedtestSettingsPage,
 })
 
-interface SpeedtestProbeResult {
-  id: string
-  machineId: string
-  status: string
-  result: Record<string, unknown> | null
-  error: string | null
-  createdAt: number
-  completedAt: number | null
-}
-
 function SpeedtestSettingsPage() {
   const queryClient = useQueryClient()
   const settingsQuery = useQuery({
@@ -103,7 +61,7 @@ function SpeedtestSettingsPage() {
     queryFn: () => api.get<AppSettingsDTO>('/settings'),
   })
   const serversQuery = useQuery({
-    queryKey: ['speedtest-servers'],
+    queryKey: queryKeys.speedtestServers,
     queryFn: () => api.get<SpeedtestServerDTO[]>('/speedtest/servers'),
   })
   const machinesQuery = useQuery({
@@ -140,7 +98,7 @@ function SpeedtestSettingsPage() {
       setServerForm(null)
       setEditingServerId(null)
       toast.success('Server saved')
-      void queryClient.invalidateQueries({ queryKey: ['speedtest-servers'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.speedtestServers })
     },
     onError: (error) => toast.error(error instanceof Error ? error.message : 'Save failed'),
   })
@@ -148,7 +106,7 @@ function SpeedtestSettingsPage() {
     mutationFn: (id: string) => api.delete(`/speedtest/servers/${id}`),
     onSuccess: () => {
       toast.success('Server deleted')
-      void queryClient.invalidateQueries({ queryKey: ['speedtest-servers'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.speedtestServers })
       void queryClient.invalidateQueries({ queryKey: queryKeys.settings })
     },
     onError: (error) => toast.error(error instanceof Error ? error.message : 'Delete failed'),
@@ -156,27 +114,27 @@ function SpeedtestSettingsPage() {
   const toggleServer = useMutation({
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
       api.patch(`/speedtest/servers/${id}/enabled`, { enabled }),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['speedtest-servers'] }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: queryKeys.speedtestServers }),
     onError: (error) => toast.error(error instanceof Error ? error.message : 'Update failed'),
   })
   const duplicateServer = useMutation({
     mutationFn: (id: string) => api.post<SpeedtestServerDTO>(`/speedtest/servers/${id}/duplicate`),
     onSuccess: () => {
       toast.success('Server duplicated')
-      void queryClient.invalidateQueries({ queryKey: ['speedtest-servers'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.speedtestServers })
     },
     onError: (error) => toast.error(error instanceof Error ? error.message : 'Duplicate failed'),
   })
   const reorder = useMutation({
     mutationFn: (ids: string[]) => api.patch('/speedtest/servers/reorder', { ids }),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['speedtest-servers'] }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: queryKeys.speedtestServers }),
     onError: (error) => toast.error(error instanceof Error ? error.message : 'Reorder failed'),
   })
   const restore = useMutation({
     mutationFn: () => api.post<{ inserted: number }>('/speedtest/servers/restore-builtins'),
     onSuccess: (result) => {
       toast.success(`${result.inserted} built-in server(s) restored`)
-      void queryClient.invalidateQueries({ queryKey: ['speedtest-servers'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.speedtestServers })
       void queryClient.invalidateQueries({ queryKey: queryKeys.settings })
     },
     onError: (error) => toast.error(error instanceof Error ? error.message : 'Restore failed'),
@@ -187,7 +145,7 @@ function SpeedtestSettingsPage() {
     onSuccess: (result) => {
       setResetOpen(false)
       toast.success(`Registry reset to ${result.servers} factory servers`)
-      void queryClient.invalidateQueries({ queryKey: ['speedtest-servers'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.speedtestServers })
       void queryClient.invalidateQueries({ queryKey: queryKeys.settings })
     },
     onError: (error) => toast.error(error instanceof Error ? error.message : 'Reset failed'),
@@ -676,785 +634,5 @@ function SpeedtestSettingsPage() {
         }}
       />
     </div>
-  )
-}
-
-function RegistryCard({
-  servers,
-  onAdd,
-  onEdit,
-  onDelete,
-  onDuplicate,
-  onToggle,
-  onReorder,
-  onRestore,
-  onReset,
-  onConnect,
-  onResults,
-}: {
-  servers: SpeedtestServerDTO[]
-  onAdd: () => void
-  onEdit: (server: SpeedtestServerDTO) => void
-  onDelete: (server: SpeedtestServerDTO) => void
-  onDuplicate: (server: SpeedtestServerDTO) => void
-  onToggle: (server: SpeedtestServerDTO) => void
-  onReorder: (ids: string[]) => void
-  onRestore: () => void
-  onReset: () => void
-  onConnect: (server: SpeedtestServerDTO) => void
-  onResults: (server: SpeedtestServerDTO) => void
-}) {
-  const [country, setCountry] = useState('all')
-  const [transport, setTransport] = useState('all')
-  const [minBandwidth, setMinBandwidth] = useState('')
-  const [enabled, setEnabled] = useState('all')
-  const [dragged, setDragged] = useState<string | null>(null)
-
-  const countries = useMemo(
-    () => [...new Set(servers.map((server) => server.country))].sort(),
-    [servers],
-  )
-  const filtered = servers.filter((server) => {
-    if (country !== 'all' && server.country !== country) return false
-    if (transport !== 'all' && !server.transports.includes(transport as 'tcp' | 'udp')) return false
-    if (minBandwidth && (server.capacityMbps ?? 0) < Number(minBandwidth) * 1000) return false
-    if (enabled !== 'all' && server.enabled !== (enabled === 'enabled')) return false
-    return true
-  })
-
-  function drop(event: DragEvent<HTMLTableRowElement>, targetId: string) {
-    event.preventDefault()
-    if (!dragged || dragged === targetId) return
-    const ids = servers.map((server) => server.id)
-    const from = ids.indexOf(dragged)
-    const to = ids.indexOf(targetId)
-    if (from < 0 || to < 0) return
-    ids.splice(from, 1)
-    ids.splice(to, 0, dragged)
-    setDragged(null)
-    onReorder(ids)
-  }
-
-  function move(id: string, direction: -1 | 1) {
-    const ids = servers.map((server) => server.id)
-    const index = ids.indexOf(id)
-    const target = index + direction
-    if (index < 0 || target < 0 || target >= ids.length) return
-    ids.splice(index, 1)
-    ids.splice(target, 0, id)
-    onReorder(ids)
-  }
-
-  return (
-    <Card className="mt-3">
-      <CardHeader className="flex-row flex-wrap items-start justify-between gap-2 pb-2">
-        <div>
-          <CardTitle className="flex items-center gap-1.5 text-sm">
-            <ServerIcon className="size-4" /> External server registry
-          </CardTitle>
-          <CardDescription>
-            Admin-managed iperf3 servers. Priority and drag/drop order drive automatic selection;
-            advertised capacity is informational only.
-          </CardDescription>
-        </div>
-        <div className="flex flex-wrap gap-1">
-          <Button size="sm" variant="outline" onClick={onRestore}>
-            <RotateCcwIcon /> Restore built-ins
-          </Button>
-          <Button size="sm" variant="outline" onClick={onReset}>
-            <RefreshCwIcon /> Reset registry
-          </Button>
-          <Button size="sm" onClick={onAdd}>
-            <PlusIcon /> Add server
-          </Button>
-        </div>
-      </CardHeader>
-      <CardContent className="space-y-2 p-3 pt-0">
-        <div className="flex flex-wrap gap-2">
-          <Select value={country} onValueChange={setCountry}>
-            <SelectTrigger size="sm">
-              <SelectValue placeholder="Country" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All countries</SelectItem>
-              {countries.map((value) => (
-                <SelectItem key={value} value={value}>
-                  {value}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Select value={transport} onValueChange={setTransport}>
-            <SelectTrigger size="sm">
-              <SelectValue placeholder="Protocol" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All protocols</SelectItem>
-              <SelectItem value="tcp">TCP</SelectItem>
-              <SelectItem value="udp">UDP</SelectItem>
-            </SelectContent>
-          </Select>
-          <Select value={enabled} onValueChange={setEnabled}>
-            <SelectTrigger size="sm">
-              <SelectValue placeholder="Status" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All statuses</SelectItem>
-              <SelectItem value="enabled">Enabled</SelectItem>
-              <SelectItem value="disabled">Disabled</SelectItem>
-            </SelectContent>
-          </Select>
-          <Input
-            className="h-8 w-40 text-xs"
-            placeholder="Min Gbps"
-            type="number"
-            min={0}
-            value={minBandwidth}
-            onChange={(event) => setMinBandwidth(event.target.value)}
-          />
-        </div>
-        <div className="overflow-x-auto rounded-md border">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="w-8" />
-                <TableHead>#</TableHead>
-                <TableHead>Name</TableHead>
-                <TableHead>Hostname</TableHead>
-                <TableHead>Ports</TableHead>
-                <TableHead>Provider</TableHead>
-                <TableHead>Location</TableHead>
-                <TableHead>Advertised</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Enabled</TableHead>
-                <TableHead className="text-right">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {filtered.map((server) => (
-                <TableRow
-                  key={server.id}
-                  draggable
-                  onDragStart={() => setDragged(server.id)}
-                  onDragOver={(event) => event.preventDefault()}
-                  onDrop={(event) => drop(event, server.id)}
-                >
-                  <TableCell className="cursor-grab text-muted-foreground">
-                    <GripVerticalIcon className="size-3.5" />
-                  </TableCell>
-                  <TableCell className="tabular">{server.priority}</TableCell>
-                  <TableCell>
-                    <div className="font-medium">{server.name}</div>
-                    <div className="text-[10px] text-muted-foreground">
-                      {server.classification} {server.builtin ? '· built-in' : ''}
-                    </div>
-                  </TableCell>
-                  <TableCell className="font-mono text-[10px]">{server.host}</TableCell>
-                  <TableCell
-                    className="max-w-36 truncate font-mono text-[10px]"
-                    title={server.portExpression}
-                  >
-                    {server.portExpression}
-                    <span className="ml-1 text-muted-foreground">({server.ports.length})</span>
-                  </TableCell>
-                  <TableCell>
-                    <div className="text-[9px] text-muted-foreground">{server.provider}</div>
-                    <div className="flex gap-1">
-                      {server.transports.map((value) => (
-                        <Badge key={value} variant="outline">
-                          {value.toUpperCase()}
-                        </Badge>
-                      ))}
-                    </div>
-                  </TableCell>
-                  <TableCell className="text-[10px]">{speedtestServerLocation(server)}</TableCell>
-                  <TableCell className="tabular text-[10px]">
-                    {formatSpeedtestCapacity(server.capacityMbps)}
-                  </TableCell>
-                  <TableCell>
-                    <Badge variant={server.enabled ? 'success' : 'outline'}>
-                      {server.enabled ? 'enabled' : 'disabled'}
-                    </Badge>
-                  </TableCell>
-                  <TableCell>
-                    <Switch checked={server.enabled} onCheckedChange={() => onToggle(server)} />
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <div className="flex justify-end gap-0.5">
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        title="Move up"
-                        onClick={() => move(server.id, -1)}
-                      >
-                        <ArrowUpIcon />
-                      </Button>
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        title="Move down"
-                        onClick={() => move(server.id, 1)}
-                      >
-                        <ArrowDownIcon />
-                      </Button>
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        title="Test connectivity"
-                        onClick={() => onConnect(server)}
-                      >
-                        <WifiIcon />
-                      </Button>
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        title="Recent results"
-                        onClick={() => onResults(server)}
-                      >
-                        <RefreshCwIcon />
-                      </Button>
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        title="Duplicate"
-                        onClick={() => onDuplicate(server)}
-                      >
-                        <CopyIcon />
-                      </Button>
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        title="Edit"
-                        onClick={() => onEdit(server)}
-                      >
-                        <PencilIcon />
-                      </Button>
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        title="Delete"
-                        onClick={() => onDelete(server)}
-                      >
-                        <Trash2Icon />
-                      </Button>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-          {!filtered.length ? (
-            <p className="p-3 text-xs text-muted-foreground">No server matches these filters.</p>
-          ) : null}
-        </div>
-      </CardContent>
-    </Card>
-  )
-}
-
-function ServerDialog({
-  value,
-  editing,
-  maxExpandedPorts,
-  pending,
-  onChange,
-  onClose,
-  onSave,
-}: {
-  value: SpeedtestServerInput | null
-  editing: boolean
-  maxExpandedPorts: number
-  pending: boolean
-  onChange: (value: SpeedtestServerInput | null) => void
-  onClose: () => void
-  onSave: (value: SpeedtestServerInput) => void
-}) {
-  if (!value) return null
-  const parsed = parsePortExpression(value.portExpression, maxExpandedPorts)
-  const valid =
-    value.id.trim().length > 0 &&
-    value.name.trim().length > 0 &&
-    value.host.trim().length > 0 &&
-    parsed.valid &&
-    value.transports.length > 0 &&
-    (!value.transports.includes('udp') || Boolean(value.maxBitrateMbps)) &&
-    value.ipVersions.length > 0 &&
-    value.directions.length > 0
-  const update = <K extends keyof SpeedtestServerInput>(key: K, next: SpeedtestServerInput[K]) =>
-    onChange({ ...value, [key]: next })
-
-  return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>{editing ? 'Edit server' : 'Add server'}</DialogTitle>
-          <DialogDescription>
-            Only external iperf3 servers are registered. Unknown capabilities must stay blank rather
-            than being assumed unlimited.
-          </DialogDescription>
-        </DialogHeader>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Stable id">
-            <Input
-              data-testid="server-form-id"
-              value={value.id}
-              disabled={editing}
-              placeholder="my-server"
-              onChange={(event) => update('id', event.target.value)}
-            />
-          </Field>
-          <Field label="Display name">
-            <Input
-              data-testid="server-form-name"
-              value={value.name}
-              onChange={(event) => update('name', event.target.value)}
-            />
-          </Field>
-          <Field label="Hostname / IP">
-            <Input
-              data-testid="server-form-host"
-              value={value.host}
-              onChange={(event) => update('host', event.target.value)}
-            />
-          </Field>
-          <Field
-            label="Port expression"
-            hint={parsed.valid ? `${parsed.count} valid ports` : (parsed.error ?? undefined)}
-          >
-            <Input
-              data-testid="server-form-ports"
-              value={value.portExpression}
-              onChange={(event) => update('portExpression', event.target.value)}
-            />
-          </Field>
-          <div className="space-y-1">
-            <Label className="text-[11px]">Transports</Label>
-            <div className="flex gap-2">
-              {SPEEDTEST_TRANSPORTS.map((transport) => (
-                <label
-                  key={transport}
-                  className="flex items-center gap-1 rounded border px-2 py-1 text-xs"
-                >
-                  <input
-                    type="checkbox"
-                    checked={value.transports.includes(transport)}
-                    onChange={(event) =>
-                      update(
-                        'transports',
-                        event.target.checked
-                          ? [...value.transports, transport]
-                          : value.transports.filter((entry) => entry !== transport),
-                      )
-                    }
-                  />
-                  {transport.toUpperCase()}
-                </label>
-              ))}
-            </div>
-          </div>
-          <div className="space-y-1">
-            <Label className="text-[11px]">IP versions</Label>
-            <div className="flex gap-2">
-              {SPEEDTEST_SERVER_IP_VERSIONS.map((version) => (
-                <label
-                  key={version}
-                  className="flex items-center gap-1 rounded border px-2 py-1 text-xs"
-                >
-                  <input
-                    type="checkbox"
-                    checked={value.ipVersions.includes(version)}
-                    onChange={(event) =>
-                      update(
-                        'ipVersions',
-                        event.target.checked
-                          ? [...value.ipVersions, version]
-                          : value.ipVersions.filter((entry) => entry !== version),
-                      )
-                    }
-                  />
-                  IPv{version}
-                </label>
-              ))}
-            </div>
-          </div>
-          <div className="space-y-1">
-            <Label className="text-[11px]">Directions</Label>
-            <div className="flex gap-2">
-              {(['download', 'upload'] as const).map((direction) => (
-                <label
-                  key={direction}
-                  className="flex items-center gap-1 rounded border px-2 py-1 text-xs"
-                >
-                  <input
-                    type="checkbox"
-                    checked={value.directions.includes(direction)}
-                    onChange={(event) =>
-                      update(
-                        'directions',
-                        event.target.checked
-                          ? [...value.directions, direction]
-                          : value.directions.filter((entry) => entry !== direction),
-                      )
-                    }
-                  />
-                  {direction}
-                </label>
-              ))}
-            </div>
-          </div>
-          <Field label="Country code">
-            <Input
-              value={value.country}
-              maxLength={2}
-              onChange={(event) => update('country', event.target.value.toUpperCase())}
-            />
-          </Field>
-          <Field label="City">
-            <Input
-              value={value.city ?? ''}
-              onChange={(event) => update('city', event.target.value || null)}
-            />
-          </Field>
-          <Field label="Region">
-            <Input
-              value={value.region ?? ''}
-              onChange={(event) => update('region', event.target.value || null)}
-            />
-          </Field>
-          <Field label="Advertised capacity (Mbps)" hint="Blank means unknown, not unlimited.">
-            <Input
-              type="number"
-              value={value.capacityMbps ?? ''}
-              onChange={(event) =>
-                update(
-                  'capacityMbps',
-                  event.target.value === '' ? null : Number(event.target.value),
-                )
-              }
-            />
-          </Field>
-          <Field label="Max duration (s)" hint="Blank means unknown; global limits still apply.">
-            <Input
-              type="number"
-              value={value.maxDurationSeconds ?? ''}
-              onChange={(event) =>
-                update(
-                  'maxDurationSeconds',
-                  event.target.value === '' ? null : Number(event.target.value),
-                )
-              }
-            />
-          </Field>
-          <Field label="Max streams" hint="Blank means unknown; global limits still apply.">
-            <Input
-              type="number"
-              value={value.maxStreams ?? ''}
-              onChange={(event) =>
-                update('maxStreams', event.target.value === '' ? null : Number(event.target.value))
-              }
-            />
-          </Field>
-          <Field label="Max bitrate (Mbps)" hint="Required for UDP servers.">
-            <Input
-              type="number"
-              value={value.maxBitrateMbps ?? ''}
-              onChange={(event) =>
-                update(
-                  'maxBitrateMbps',
-                  event.target.value === '' ? null : Number(event.target.value),
-                )
-              }
-            />
-          </Field>
-          <Field label="Priority">
-            <Input
-              type="number"
-              value={value.priority}
-              onChange={(event) => update('priority', Number(event.target.value))}
-            />
-          </Field>
-          <Field label="Classification">
-            <Select
-              value={value.classification}
-              onValueChange={(next) =>
-                update('classification', next as SpeedtestServerInput['classification'])
-              }
-            >
-              <SelectTrigger className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {SPEEDTEST_SERVER_CLASSIFICATIONS.map((classification) => (
-                  <SelectItem key={classification} value={classification}>
-                    {classification}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>
-          <Field label="Documentation URL">
-            <Input
-              value={value.documentationUrl ?? ''}
-              onChange={(event) => update('documentationUrl', event.target.value || null)}
-            />
-          </Field>
-          <div className="space-y-1 sm:col-span-2">
-            <Label className="text-[11px]">Notes</Label>
-            <Textarea
-              className="min-h-16 text-xs"
-              value={value.notes ?? ''}
-              onChange={(event) => update('notes', event.target.value || null)}
-            />
-          </div>
-          <div className="flex items-center justify-between rounded-md border px-3 py-2 sm:col-span-2">
-            <span className="text-xs">Enabled</span>
-            <Switch
-              checked={value.enabled}
-              onCheckedChange={(checked) => update('enabled', checked)}
-            />
-          </div>
-        </div>
-        <DialogFooter>
-          <Button variant="outline" size="sm" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            size="sm"
-            data-testid="server-form-save"
-            disabled={!valid || pending}
-            onClick={() => onSave(value)}
-          >
-            {pending ? 'Saving…' : 'Save server'}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-function ResetDialog({
-  open,
-  pending,
-  onOpenChange,
-  onConfirm,
-}: {
-  open: boolean
-  pending: boolean
-  onOpenChange: (open: boolean) => void
-  onConfirm: () => void
-}) {
-  const [confirmation, setConfirmation] = useState('')
-  useEffect(() => {
-    if (open) setConfirmation('')
-  }, [open])
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md">
-        <DialogHeader>
-          <DialogTitle>Reset the server registry?</DialogTitle>
-          <DialogDescription>
-            This deletes every custom server and restores the factory list. Existing speedtest
-            history keeps its configuration snapshot. Type RESET to continue.
-          </DialogDescription>
-        </DialogHeader>
-        <Input value={confirmation} onChange={(event) => setConfirmation(event.target.value)} />
-        <DialogFooter>
-          <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
-            Cancel
-          </Button>
-          <Button
-            size="sm"
-            variant="destructive"
-            disabled={confirmation !== 'RESET' || pending}
-            onClick={onConfirm}
-          >
-            {pending ? 'Resetting…' : 'Reset registry'}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-function ConnectivityDialog({
-  server,
-  machines,
-  onOpenChange,
-}: {
-  server: SpeedtestServerDTO | null
-  machines: MachineSummary[]
-  onOpenChange: (open: boolean) => void
-}) {
-  const queryClient = useQueryClient()
-  const [machineId, setMachineId] = useState(machines[0]?.id ?? '')
-  const probes = useQuery({
-    queryKey: ['speedtest-probes', server?.id],
-    queryFn: () => api.get<SpeedtestProbeResult[]>(`/speedtest/servers/${server?.id}/probes`),
-    enabled: Boolean(server),
-    refetchInterval: 3000,
-  })
-  const probe = useMutation({
-    mutationFn: () => api.post(`/speedtest/servers/${server?.id}/probe`, { machineId }),
-    onSuccess: () => {
-      toast.success('Connectivity test queued')
-      void queryClient.invalidateQueries({ queryKey: ['speedtest-probes', server?.id] })
-    },
-    onError: (error) => toast.error(error instanceof Error ? error.message : 'Probe failed'),
-  })
-  if (!server) return null
-  return (
-    <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg">
-        <DialogHeader>
-          <DialogTitle>Test {server.name} connectivity</DialogTitle>
-          <DialogDescription>
-            TCP reachability from an agent. iperf3 availability still requires an actual
-            negotiation, so a connected port is not a guarantee.
-          </DialogDescription>
-        </DialogHeader>
-        <div className="flex gap-2">
-          <Select value={machineId} onValueChange={setMachineId}>
-            <SelectTrigger className="w-full">
-              <SelectValue placeholder="Select an agent" />
-            </SelectTrigger>
-            <SelectContent>
-              {machines.map((machine) => (
-                <SelectItem
-                  key={machine.id}
-                  value={machine.id}
-                  disabled={machine.status !== 'online'}
-                >
-                  {machine.displayName} · {machine.status}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Button size="sm" disabled={!machineId || probe.isPending} onClick={() => probe.mutate()}>
-            Test
-          </Button>
-        </div>
-        <div className="max-h-64 space-y-2 overflow-y-auto">
-          {probes.data?.length ? (
-            probes.data.map((entry) => (
-              <div key={entry.id} className="rounded-md border p-2 text-[11px]">
-                <div className="flex justify-between">
-                  <span className="font-medium">{formatRelativeTime(entry.createdAt)}</span>
-                  <Badge variant={entry.status === 'completed' ? 'success' : 'warning'}>
-                    {entry.status}
-                  </Badge>
-                </div>
-                {Array.isArray(entry.result?.results) ? (
-                  <div className="mt-1 space-y-0.5">
-                    {(
-                      (entry.result?.results ?? []) as Array<{
-                        port: number
-                        connected: boolean
-                        latencyMs?: number
-                        code?: string
-                      }>
-                    ).map((result) => (
-                      <div key={result.port} className="flex justify-between font-mono">
-                        <span>{result.port}</span>
-                        <span
-                          className={result.connected ? 'text-emerald-500' : 'text-destructive'}
-                        >
-                          {result.connected
-                            ? `connected · ${result.latencyMs?.toFixed(1)} ms`
-                            : (result.code ?? 'failed')}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                ) : null}
-                {entry.error ? <p className="text-destructive">{entry.error}</p> : null}
-              </div>
-            ))
-          ) : (
-            <p className="text-xs text-muted-foreground">No connectivity probe yet.</p>
-          )}
-        </div>
-        <DialogFooter>
-          <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
-            Close
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-function ResultsDialog({
-  server,
-  onOpenChange,
-}: {
-  server: SpeedtestServerDTO | null
-  onOpenChange: (open: boolean) => void
-}) {
-  const results = useQuery({
-    queryKey: ['speedtest-server-results', server?.id],
-    queryFn: () => api.get<SpeedtestDTO[]>(`/speedtest/servers/${server?.id}/results?limit=10`),
-    enabled: Boolean(server),
-  })
-  if (!server) return null
-  return (
-    <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>Recent results · {server.name}</DialogTitle>
-          <DialogDescription>Newest tests that recorded this server.</DialogDescription>
-        </DialogHeader>
-        {results.isLoading ? (
-          <p className="text-xs text-muted-foreground">Loading…</p>
-        ) : results.data?.length ? (
-          <div className="max-h-80 overflow-y-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>When</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Latency</TableHead>
-                  <TableHead>Down</TableHead>
-                  <TableHead>Up</TableHead>
-                  <TableHead>Ports</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {results.data.map((test) => (
-                  <TableRow key={test.id}>
-                    <TableCell className="text-[10px]">
-                      {formatRelativeTime(test.createdAt)}
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={test.status === 'completed' ? 'success' : 'outline'}>
-                        {test.status}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="tabular">
-                      {test.latencyMs !== null ? `${test.latencyMs.toFixed(1)} ms` : '—'}
-                    </TableCell>
-                    <TableCell className="tabular">
-                      {test.downloadMbps !== null ? `${test.downloadMbps.toFixed(1)}` : '—'}
-                    </TableCell>
-                    <TableCell className="tabular">
-                      {test.uploadMbps !== null ? `${test.uploadMbps.toFixed(1)}` : '—'}
-                    </TableCell>
-                    <TableCell className="font-mono text-[10px]">
-                      {test.downloadPort ?? '—'} / {test.uploadPort ?? '—'}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-        ) : (
-          <p className="text-xs text-muted-foreground">No results recorded for this server.</p>
-        )}
-        <DialogFooter>
-          <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
-            Close
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   )
 }
