@@ -173,7 +173,7 @@ function buildImage(tag: string, version: string): void {
         ? '976b442'
         : 'HEAD'
     if (!ref || !/^[a-zA-Z0-9][a-zA-Z0-9_./-]*$/.test(ref)) throw new Error('Invalid revision')
-    const commit = run(['git', 'rev-parse', '--verify', ref + '^{commit}']).trim()
+    const commit = run(['git', 'rev-parse', '--verify', `${ref}^{commit}`]).trim()
     const tree = path.join(workDir, previous ? 'previous' : 'current')
     run(['git', 'worktree', 'add', '--detach', tree, commit])
     trees.push(tree)

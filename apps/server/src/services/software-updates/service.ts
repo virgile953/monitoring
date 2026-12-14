@@ -477,7 +477,10 @@ export class SoftwareUpdatesService {
                   a.sizeBytes === r.sizeBytes,
               ),
           )
-          if (artifact && this.releases.isArtifactVerified(artifact))
+          if (
+            artifact &&
+            (this.releases.isArtifactVerified(artifact) || this.releases.verifyArtifact(artifact))
+          )
             return sshConfigured &&
               !activeJob &&
               this.config.provisioningEnabled &&
