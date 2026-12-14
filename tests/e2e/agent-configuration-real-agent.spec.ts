@@ -97,6 +97,7 @@ test('real compiled Go agent applies, preserves and re-applies configuration acr
   const agentLog: string[] = []
   let child: ReturnType<typeof spawn> | null = null
   let profileId: string | null = null
+  let machineId: string | null = null
   const start = (executable: string) => {
     child = spawn(executable, ['--config', agentConfigPath], { cwd: workDir })
     child.stdout?.on('data', (chunk) => agentLog.push(String(chunk)))
@@ -124,7 +125,7 @@ test('real compiled Go agent applies, preserves and re-applies configuration acr
         return null
       }
     })
-    const machineId = enrolled.machineId as string
+    machineId = enrolled.machineId as string
     const originalLocalConfig = readFileSync(agentConfigPath, 'utf8')
 
     const profileResponse = await page.request.post('/api/v1/agent-configuration/profiles', {
@@ -239,6 +240,31 @@ test('real compiled Go agent applies, preserves and re-applies configuration acr
           data: { strategy: 'global' },
         })
         .catch(() => null)
+    }
+    if (machineId) {
+      const cleanup = spawnSync(
+        'bun',
+        [
+          '-e',
+          `import { Database } from 'bun:sqlite';
+const db = new Database(process.env.DB_PATH);
+db.exec('PRAGMA foreign_keys = ON');
+db.exec('PRAGMA busy_timeout = 5000');
+db.query('DELETE FROM machines WHERE id = ?').run(process.env.MACHINE_ID);
+db.close();`,
+        ],
+        {
+          env: {
+            ...process.env,
+            DB_PATH: '/tmp/monitoring-playwright/monitoring.sqlite',
+            MACHINE_ID: machineId,
+          },
+          encoding: 'utf8',
+        },
+      )
+      if (cleanup.status !== 0) {
+        console.error(`real agent machine cleanup failed: ${cleanup.stderr}`)
+      }
     }
     rmSync(workDir, { recursive: true, force: true })
   }
