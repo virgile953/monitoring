@@ -45,6 +45,15 @@ func TestLiveIntervalReconfiguration(t *testing.T) {
 		t.Fatalf("expected live interval 8000, got %d", got)
 	}
 
+	// Repeating the same values must be idempotent and must not restart loops.
+	runtime.applyServerConfig(protocol.CollectorConfig{
+		Intervals:         map[string]int{"cpu": 8000},
+		EnabledCollectors: &enabled,
+	})
+	if got := runtime.loopsGeneration.Load(); got != final {
+		t.Fatalf("equivalent update restarted loops: %d -> %d", final, got)
+	}
+
 	// A zero interval is not a valid live update and must leave both the
 	// configuration and the running loops untouched.
 	runtime.applyServerConfig(protocol.CollectorConfig{

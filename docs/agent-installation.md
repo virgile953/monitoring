@@ -51,9 +51,13 @@ accepted before approval.
 4. Buffers telemetry locally when the server is unreachable and replays it on reconnect, within the
    configured buffer limit.
 
-The server can send live configuration updates for collector intervals, enabled collectors,
-monitored services and accounting interfaces. Invalid updates are ignored and the last valid
-configuration stays active.
+The agent applies live configuration updates for collector intervals, enabled collectors,
+monitored services and accounting interfaces. Non-positive interval entries are ignored
+individually, an absent list keeps the local value, an explicit empty list replaces it, and
+an update containing only invalid intervals is rejected so the last valid configuration
+stays active. The current server release sends an empty config in `hello_ok` and does not
+push further updates; the agent-side path is ready and contract-tested for a future
+settings publisher.
 
 ## Verify the installation
 

@@ -41,6 +41,10 @@ type Runtime struct {
 	loopsMu         sync.Mutex
 	loopsCancel     context.CancelFunc
 	loopsGeneration atomic.Int64
+	loopsWG         sync.WaitGroup
+	// loopProbe is a test instrumentation seam. When set, it may replace a
+	// scheduled task by name; production leaves it nil.
+	loopProbe func(name string) func(context.Context) error
 
 	sendMu       sync.Mutex
 	flushMu      sync.Mutex
@@ -203,6 +207,7 @@ func (runtime *Runtime) Stop(reason string) {
 			runtime.loopsCancel = nil
 		}
 		runtime.loopsMu.Unlock()
+		runtime.loopsWG.Wait()
 		if runtime.cancel != nil {
 			runtime.cancel()
 		}

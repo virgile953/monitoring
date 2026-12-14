@@ -68,17 +68,26 @@ the security boundary.
 The agent-side implementation applies configuration without restarting:
 
 - Collector intervals: positive values are merged; zero or negative values are ignored
-  and leave the previous interval in place.
-- Enabled collectors: the list is replaced, not merged.
-- Monitored services and accounting interfaces: replaced.
-- Docker and update collection: toggled independently.
+  individually and leave the previous interval in place. A message containing only invalid
+  intervals is rejected as a whole.
+- Enabled collectors: a present list is replaced, not merged. An explicit empty list
+  disables the optional collectors; an absent list leaves the local list unchanged.
+- Monitored services and accounting interfaces: a present list replaces the local value,
+  including an explicit empty list.
+- Docker and update collection: a present boolean toggles the feature independently.
 
-Each accepted update cancels the previous collection loops and starts a new generation.
-Old loops exit on their next tick, so repeated updates do not accumulate collectors.
-Heartbeat, snapshot and latency loops are restarted too. Invalid updates leave both the
-configuration and the running loops untouched.
+An update is compared semantically with the running configuration. Equal intervals,
+equivalent list contents in any order, and equal booleans are a no-op: they do not write
+new configuration and do not restart collection. Duplicate list entries remain
+significant. Unknown collector names are retained but have no effect, which keeps newer
+server updates compatible with older agents.
 
-A restart is not required for interval changes when the server sends a config message.
+When an update does change something, the previous collection generation is cancelled and
+waited for before the new generation starts. A running stateful collector therefore cannot
+overlap its replacement. Old loops also exit on their next tick, so repeated updates do not
+accumulate collectors. Heartbeat, snapshot and latency loops are restarted together with
+the collectors. A shutdown waits for the same loop group to finish.
+
 The current server does not emit live updates after `hello_ok`; the transport and agent
 path are contract-tested, and a settings publisher is future work. A restart is required
 when the local configuration file itself changes (server URL, credentials, data

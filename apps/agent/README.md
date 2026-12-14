@@ -130,7 +130,8 @@ POST {httpBase}/api/v1/agents/enroll
 with `token`, optional `machineId`, hostname, OS/kernel/arch, `agentVersion`, `protocolVersion: 1`,
 a compact hardware summary and `bootId: null`. The returned `machineId`/`credential` are saved to
 the same path before the WebSocket starts. An enrollment response `config` is ignored, matching the
-legacy Bun agent; live configuration arrives in `hello_ok`/`config`.
+legacy Bun agent; the agent applies `hello_ok`/`config` messages when the server sends them. The
+current server sends an empty `hello_ok` config and has no live settings publisher yet.
 
 ## Protocol parity
 

@@ -182,15 +182,23 @@ the meaning of an existing field in place.
 The Go agent applies `config` messages without restarting:
 
 - Collector intervals: positive values are merged; zero or negative values are ignored
-  and leave the previous interval in place.
-- Enabled collectors: the list is replaced, not merged.
-- Monitored services and accounting interfaces: replaced.
-- Docker and update collection: toggled independently.
+  individually and leave the previous interval in place. A message containing only invalid
+  intervals is rejected as a whole.
+- Enabled collectors: a present list is replaced, not merged. An explicit empty list
+  disables optional collectors; an absent list leaves the local list unchanged.
+- Monitored services and accounting interfaces: a present list replaces the local value,
+  including an explicit empty list.
+- Docker and update collection: a present boolean toggles the feature independently.
 
-Each accepted update cancels the previous collection loops and starts a new generation.
-Old loops exit on their next tick, so repeated updates do not accumulate collectors.
-Heartbeat, snapshot and latency loops are restarted too. Invalid updates leave both the
-configuration and the running loops untouched.
+Updates are compared semantically with the running configuration. Equal intervals,
+equivalent lists in any order, and equal booleans do not restart collection; duplicate
+list entries remain significant. Unknown collector names are retained but have no effect.
+
+When an update does change something, the previous collection generation is cancelled and
+waited for before the new generation starts, so a stateful collector cannot run
+concurrently with its replacement. Old loops also exit on their next tick, so repeated
+updates do not accumulate collectors. Heartbeat, snapshot and latency loops are restarted
+together with the collectors.
 
 The current server does not emit live `config` updates after the session starts. It sends
 an empty config in `hello_ok` and the agent keeps its local defaults. The transport and

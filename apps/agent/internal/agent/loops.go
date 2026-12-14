@@ -14,17 +14,34 @@ func (runtime *Runtime) startLoops() {
 		return
 	}
 	runtime.loopsMu.Lock()
+	defer runtime.loopsMu.Unlock()
+	if runtime.stopping.Load() {
+		return
+	}
 	if runtime.loopsCancel != nil {
 		runtime.loopsCancel()
+		// Wait for the previous generation to leave before starting a new
+		// one, so a stateful collector is never run concurrently with its
+		// replacement.
+		runtime.loopsWG.Wait()
+		runtime.loopsCancel = nil
 	}
 	ctx, cancel := context.WithCancel(runtime.rootCtx)
 	runtime.loopsCancel = cancel
 	generation := runtime.loopsGeneration.Add(1)
-	runtime.loopsMu.Unlock()
 
 	cfg := runtime.cfg.Load()
 	launch := func(name string, interval time.Duration, immediate bool, task func(context.Context) error) {
-		go runtime.runPeriodic(ctx, generation, name, interval, immediate, task)
+		if runtime.loopProbe != nil {
+			if replacement := runtime.loopProbe(name); replacement != nil {
+				task = replacement
+			}
+		}
+		runtime.loopsWG.Add(1)
+		go func() {
+			defer runtime.loopsWG.Done()
+			runtime.runPeriodic(ctx, generation, name, interval, immediate, task)
+		}()
 	}
 
 	launch("heartbeat", shared.HeartbeatInterval(cfg.Intervals), true, func(context.Context) error {
