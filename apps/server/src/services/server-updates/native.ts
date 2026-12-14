@@ -172,24 +172,30 @@ export function nativeAdapter(
     },
     stop: () => control('stop'),
     backup(id) {
-      check(this.compatible())
+      if (!this.compatible()) throw Error('Database schema changed before backup')
       const path = join(state, `${id}.sqlite`)
       database(source, (db) => {
-        check(
-          !db
+        if (
+          db
             .query(
               "select 1 from provisioning_jobs where status in ('running','queued','retrying') limit 1",
             )
-            .get(),
+            .get()
         )
-        db.query('VACUUM INTO ?').run(path)
+          throw Error('Active provisioning jobs block update')
+        try {
+          db.query('VACUUM INTO ?').run(path)
+        } catch (error) {
+          throw Error(`Backup failed: ${error instanceof Error ? error.message : String(error)}`)
+        }
       })
-      database(path, (db) =>
-        check(
-          (db.query('pragma integrity_check').get() as { integrity_check: string })
-            .integrity_check === 'ok' && schema(db) === baseline,
-        ),
-      )
+      database(path, (db) => {
+        const integrity = (
+          db.query('pragma integrity_check').get() as { integrity_check: string } | null
+        )?.integrity_check
+        if (integrity !== 'ok') throw Error('Backup integrity check failed')
+        if (schema(db) !== baseline) throw Error('Backup schema mismatch')
+      })
     },
     activate(version) {
       check(plan && [plan.from, plan.target].includes(version))

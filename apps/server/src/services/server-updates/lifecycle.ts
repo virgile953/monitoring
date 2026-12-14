@@ -157,19 +157,38 @@ export class Lifecycle {
       await this.adapter.start(plan.target)
       if (!this.adapter.compatible()) throw Error('Migration changed')
       mark('completed')
-    } catch {
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
       if (!stopping) {
+        console.error(
+          JSON.stringify({
+            msg: 'rackonte.update.failed',
+            id: row.id,
+            stage: 'preparing',
+            error: message,
+          }),
+        )
         mark('failed')
         return
       }
       try {
         mark('recovering')
+        console.error(
+          JSON.stringify({ msg: 'rackonte.update.recovering', id: row.id, error: message }),
+        )
         await this.adapter.stop()
         if (!this.adapter.compatible()) throw Error('Restore review required')
         this.adapter.activate(row.previous)
         await this.adapter.start(row.previous)
         mark('recovered')
-      } catch {
+      } catch (recoveryError) {
+        console.error(
+          JSON.stringify({
+            msg: 'rackonte.update.intervention',
+            id: row.id,
+            error: recoveryError instanceof Error ? recoveryError.message : String(recoveryError),
+          }),
+        )
         mark('intervention')
       }
     } finally {
