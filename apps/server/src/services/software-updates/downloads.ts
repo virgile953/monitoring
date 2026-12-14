@@ -175,6 +175,21 @@ export class ArtifactCacheService {
         continue
       }
       const valid = this.verifyFile(row.cachePath, row.checksum, row.sizeBytes)
+      if (valid.ok && row.component === 'agent' && !row.operatorSupplied) {
+        const broken = this.db
+          .select()
+          .from(agentReleases)
+          .where(
+            and(
+              eq(agentReleases.version, row.version),
+              eq(agentReleases.arch, row.architecture),
+              eq(agentReleases.checksum, row.checksum),
+              eq(agentReleases.artifactPath, ''),
+            ),
+          )
+          .get()
+        if (broken) this.onAgentArtifactReady?.(row)
+      }
       if (!valid.ok) {
         this.db
           .update(artifactDownloads)
@@ -660,7 +675,7 @@ export class ArtifactCacheService {
     const activeRollouts = this.db
       .select()
       .from(rollouts)
-      .where(inArray(rollouts.status, ['running', 'paused', 'queued']))
+      .where(inArray(rollouts.status, ['running', 'paused', 'queued', 'preparing']))
       .all()
     for (const rollout of activeRollouts) {
       if (!rollout.releaseId) continue
@@ -682,7 +697,7 @@ export class ArtifactCacheService {
       const activeJobs = this.db
         .select()
         .from(provisioningJobs)
-        .where(inArray(provisioningJobs.status, ['queued', 'retrying', 'running']))
+        .where(inArray(provisioningJobs.status, ['queued', 'retrying', 'running', 'paused']))
         .all()
       for (const job of activeJobs) {
         if (!job.releaseId) continue

@@ -436,7 +436,12 @@ export function AgentUpdatesTable({
                     <tbody>
                       {preview.targets.map((target) => (
                         <tr key={target.machineId} className="border-t">
-                          <td className="px-2 py-1.5">{target.displayName}</td>
+                          <td className="px-2 py-1.5">
+                            {target.displayName}
+                            <div className="text-muted-foreground">
+                              {target.os} · {target.architecture}
+                            </div>
+                          </td>
                           <td className="px-2 py-1.5 font-mono">
                             {target.installedVersion ?? '—'} → {preview.version}
                           </td>
@@ -500,7 +505,7 @@ export function AgentUpdatesTable({
                   )}
                 </div>
                 <div>
-                  <div className="font-medium">Available rollback targets</div>
+                  <div className="font-medium">Verified pre-update artifacts</div>
                   {preview.rollbackTargets.length === 0 ? (
                     <p className="text-muted-foreground">
                       No older verified cached artifact is currently available.

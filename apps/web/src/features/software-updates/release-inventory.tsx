@@ -147,7 +147,7 @@ export function ReleaseInventory({
                     <th className="px-2 py-2">Architectures</th>
                     <th className="px-2 py-2">Download / cache</th>
                     <th className="px-2 py-2">Verification</th>
-                    <th className="px-2 py-2">Rollback</th>
+                    <th className="px-2 py-2">Machine rollback</th>
                     <th className="px-2 py-2">Actions</th>
                   </tr>
                 </thead>
@@ -205,7 +205,7 @@ export function ReleaseInventory({
                         </td>
                         <td className="px-2 py-2">
                           {release.rollbackAvailable ? (
-                            <Badge variant="outline">Available</Badge>
+                            <Badge variant="outline">Available on at least one machine</Badge>
                           ) : (
                             <span className="text-muted-foreground">—</span>
                           )}

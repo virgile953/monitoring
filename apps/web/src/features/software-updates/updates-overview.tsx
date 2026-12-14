@@ -65,7 +65,7 @@ export function UpdatesOverview({
         </Alert>
       ) : null}
 
-      <div className="grid gap-3 md:grid-cols-2 [&>div]:min-w-0">
+      <div className="grid gap-3 lg:grid-cols-2 [&>div]:min-w-0">
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">

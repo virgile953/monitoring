@@ -4,6 +4,7 @@ import {
   channelAccepts,
   compareSemVer,
   isPrerelease,
+  isSemVer,
   parseSemVer,
   type ReleaseChannel,
 } from '@monitoring/shared/semver.ts'
@@ -46,15 +47,20 @@ export function resolveServerAvailability(input: {
     (entry) =>
       entry.component === 'server' &&
       channelAccepts(input.channel, entry.channel) &&
-      entry.platforms.includes('linux'),
+      entry.platforms.includes('linux') &&
+      entry.artifacts.some(
+        (a) => a.platform === 'linux' && a.architecture === normalizeArchitecture(process.arch),
+      ) &&
+      (!entry.protocolRange ||
+        (entry.protocolRange.minimum <= 1 && entry.protocolRange.maximum >= 1)),
   )
   if (!candidate) {
     return {
       state: 'artifact_unavailable',
       release: null,
       availableVersion: null,
-      compatible: true,
-      reasons: [],
+      compatible: false,
+      reasons: ['No server release information for this channel'],
     }
   }
   const relation = compareSemVer(candidate.version, input.installedVersion)
@@ -123,7 +129,7 @@ export function resolveAgentAvailability(input: AgentInput): ResolvedAvailabilit
   return newest ?? resolveSingle({ ...input, entries: [] })
 }
 function resolveSingle(input: AgentInput): ResolvedAvailability {
-  if (!input.installedVersion || !parseSemVer(input.installedVersion)) {
+  if (!input.installedVersion || !isSemVer(input.installedVersion)) {
     return {
       state: 'manual_installation_required',
       release: null,

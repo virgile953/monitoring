@@ -17,6 +17,7 @@ import { getServerBuildInfo } from '../../build-info.ts'
 import type { AppConfig } from '../../config.ts'
 import type { Logger } from '../../logger.ts'
 import type { AuditService } from '../audit.ts'
+import type { ProvisioningService } from '../provisioning.ts'
 import type { AgentReleaseService } from '../releases.ts'
 import {
   type ArtifactAvailability,
@@ -44,6 +45,7 @@ export class SoftwareUpdatesService {
     private readonly releases: AgentReleaseService,
     private readonly audit: AuditService,
     private readonly logger: Logger,
+    private readonly provisioning: ProvisioningService,
     options: { createCacheDirectories?: boolean } = {},
   ) {
     this.settings = new SoftwareUpdateSettingsService(db, config, logger)
@@ -53,7 +55,17 @@ export class SoftwareUpdatesService {
       logger,
       (row) => {
         const entry = this.findCatalogEntry(row.component, row.version)
-        if (!entry) return
+        if (
+          !entry ||
+          !row.cachePath ||
+          !entry.artifacts.some(
+            (a) =>
+              a.architecture === row.architecture &&
+              a.checksum === row.checksum &&
+              a.sizeBytes === row.sizeBytes,
+          )
+        )
+          return
         const architecture = row.architecture
         if (architecture !== 'amd64' && architecture !== 'arm64') return
         this.releases.registerVerifiedArtifact({
@@ -66,7 +78,7 @@ export class SoftwareUpdatesService {
           notes: entry.notes,
           channel: entry.channel,
           artifactFile: row.artifactName,
-          artifactPath: row.cachePath ?? '',
+          artifactPath: row.cachePath,
         })
       },
       {
@@ -158,6 +170,7 @@ export class SoftwareUpdatesService {
     entry: ReleaseCatalogEntry,
     architecture: 'amd64' | 'arm64',
     downloads: ArtifactDownloadDTO[],
+    inventory: (typeof agentReleases.$inferSelect)[],
   ): ArtifactAvailability {
     const artifact = entry.artifacts.find((item) => item.architecture === architecture)
     if (!artifact) return 'absent'
@@ -169,17 +182,13 @@ export class SoftwareUpdatesService {
         item.checksum === artifact.checksum,
     )
     if (row?.status !== 'ready') {
-      const local = this.db
-        .select()
-        .from(agentReleases)
-        .all()
-        .find(
-          (r) =>
-            r.version === entry.version &&
-            r.arch === architecture &&
-            r.checksum === artifact.checksum &&
-            r.sizeBytes === artifact.sizeBytes,
-        )
+      const local = inventory.find(
+        (r) =>
+          r.version === entry.version &&
+          r.arch === architecture &&
+          r.checksum === artifact.checksum &&
+          r.sizeBytes === artifact.sizeBytes,
+      )
       if (local && this.releases.isArtifactVerified(local)) return 'ready'
     }
     if (!row) return 'not_downloaded'
@@ -198,7 +207,6 @@ export class SoftwareUpdatesService {
     sourceName: string,
     installedServerVersion: string,
     serverChannel: ReleaseChannel,
-    rollbackTargets: Set<string>,
   ): SoftwareUpdateReleaseDTO {
     const artifacts = entry.artifacts.map((artifact) => {
       const match = downloads.find(
@@ -271,7 +279,7 @@ export class SoftwareUpdatesService {
       rollbackNotes: entry.rollbackNotes,
       verifiedAt: Math.max(0, ...artifacts.map((item) => item.updatedAt)),
       artifacts,
-      rollbackAvailable: entry.component === 'agent' && rollbackTargets.has(entry.version),
+      rollbackAvailable: false,
       compatibility: {
         serverState,
         agentState: null,
@@ -289,17 +297,10 @@ export class SoftwareUpdatesService {
     const sourceName = this.config.demoMode
       ? 'Demonstration synthetic releases'
       : settings.sourceName
-    const rollbackTargets = new Set<string>()
+
     const releases = entries
       .map((entry) =>
-        this.releaseDto(
-          entry,
-          downloads,
-          sourceName,
-          buildInfo.version,
-          settings.serverChannel,
-          rollbackTargets,
-        ),
+        this.releaseDto(entry, downloads, sourceName, buildInfo.version, settings.serverChannel),
       )
       .sort((a, b) => {
         if (a.component !== b.component) return a.component === 'server' ? -1 : 1
@@ -359,7 +360,7 @@ export class SoftwareUpdatesService {
     const activeJobs = this.db
       .select()
       .from(provisioningJobs)
-      .where(inArray(provisioningJobs.status, ['queued', 'retrying', 'running']))
+      .where(inArray(provisioningJobs.status, ['queued', 'retrying', 'running', 'paused']))
       .all()
     const recentJobs = this.db
       .select()
@@ -378,7 +379,7 @@ export class SoftwareUpdatesService {
         installedServerVersion: buildInfo.version,
         entries,
         artifactAvailability: (entry, architecture) =>
-          this.artifactAvailability(entry, architecture, downloads),
+          this.artifactAvailability(entry, architecture, downloads, verifiedReleases),
       })
       const architecture = normalizeArchitecture(machine.architecture)
       const artifactRow = resolution.release
@@ -401,7 +402,14 @@ export class SoftwareUpdatesService {
           machine.sshHost &&
           machine.sshUsername &&
           machine.sshCredentialRef &&
-          machine.sshHostKeyFingerprint,
+          machine.sshHostKeyFingerprint &&
+          machine.sshPort &&
+          this.provisioning.isAllowedHost(machine.sshHost) &&
+          this.provisioning.isFingerprintApproved(
+            machine.sshHost,
+            machine.sshPort,
+            machine.sshHostKeyFingerprint,
+          ),
       )
       const artifactReady = Boolean(
         matchingRelease &&
@@ -504,6 +512,13 @@ export class SoftwareUpdatesService {
         artifactDownloadStatus: artifactRow?.status ?? null,
       }
     })
+    for (const release of releases)
+      release.rollbackAvailable =
+        release.component === 'agent' &&
+        agentRows.some(
+          (row) =>
+            row.installedVersion === release.version && row.rollbackStatus === 'Rollback available',
+        )
     const outdated = agentRows.filter((row) => {
       if (!row.installedVersion || !row.availableVersion) return false
       try {
@@ -796,7 +811,7 @@ export class SoftwareUpdatesService {
     const activeJobs = this.db
       .select()
       .from(provisioningJobs)
-      .where(inArray(provisioningJobs.status, ['queued', 'retrying', 'running']))
+      .where(inArray(provisioningJobs.status, ['queued', 'retrying', 'running', 'paused']))
       .all()
     const recentJobs = this.db
       .select()
@@ -814,7 +829,7 @@ export class SoftwareUpdatesService {
         installedServerVersion: buildInfo.version,
         entries: [entry],
         artifactAvailability: (release, architecture) =>
-          this.artifactAvailability(release, architecture, downloads),
+          this.artifactAvailability(release, architecture, downloads, verifiedReleases),
       })
       const architecture = normalizeArchitecture(machine.architecture)
       const artifactRow = downloads.find(
@@ -835,7 +850,14 @@ export class SoftwareUpdatesService {
           machine.sshHost &&
           machine.sshUsername &&
           machine.sshCredentialRef &&
-          machine.sshHostKeyFingerprint,
+          machine.sshHostKeyFingerprint &&
+          machine.sshPort &&
+          this.provisioning.isAllowedHost(machine.sshHost) &&
+          this.provisioning.isFingerprintApproved(
+            machine.sshHost,
+            machine.sshPort,
+            machine.sshHostKeyFingerprint,
+          ),
       )
       const artifactReady = Boolean(
         matchingRelease &&
@@ -905,8 +927,17 @@ export class SoftwareUpdatesService {
         .sort((a, b) => a.id.localeCompare(b.id)),
     })
     const generatedAt = Date.now()
+    const architectures = new Set(targets.map((t) => normalizeArchitecture(t.architecture)))
     const requiredArtifacts = downloads.filter(
-      (item) => item.component === 'agent' && item.version === entry.version,
+      (item) =>
+        item.component === 'agent' &&
+        item.version === entry.version &&
+        entry.artifacts.some(
+          (a) =>
+            architectures.has(a.architecture) &&
+            a.architecture === item.architecture &&
+            a.checksum === item.checksum,
+        ),
     )
     const rollbackTargets = downloads
       .filter(
@@ -914,6 +945,18 @@ export class SoftwareUpdatesService {
           item.component === 'agent' &&
           item.status === 'ready' &&
           item.filePresent &&
+          targets.some(
+            (t) =>
+              t.installedVersion === item.version &&
+              normalizeArchitecture(t.architecture) === item.architecture,
+          ) &&
+          verifiedReleases.some(
+            (r) =>
+              r.version === item.version &&
+              r.arch === item.architecture &&
+              r.checksum === item.checksum &&
+              (this.releases.isArtifactVerified(r) || this.releases.verifyArtifact(r)),
+          ) &&
           compareSemVer(entry.version, item.version) > 0,
       )
       .map((item) => ({
