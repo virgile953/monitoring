@@ -1,3 +1,4 @@
+import type { SoftwareUpdateOverviewDTO } from '@monitoring/protocol'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, Outlet, useNavigate } from '@tanstack/react-router'
 import {
@@ -73,6 +74,7 @@ const groups = [
       { label: 'Notifications', to: '/settings/notifications', icon: SendIcon },
       { label: 'Data retention', to: '/settings/retention', icon: DatabaseIcon },
       { label: 'Backups', to: '/settings/backups', icon: ArchiveIcon },
+      { label: 'Software updates', to: '/settings/software-updates', icon: PackageIcon },
     ],
   },
 ] as const
@@ -106,6 +108,35 @@ export function AppShell() {
     queryFn: () => api.get<{ demoMode: boolean; simulatorEnabled: boolean }>('/system/mode'),
     staleTime: Number.POSITIVE_INFINITY,
   })
+  const updates = useQuery({
+    queryKey: queryKeys.softwareUpdates.overview,
+    queryFn: () => api.get<SoftwareUpdateOverviewDTO>('/software-updates/overview'),
+    staleTime: 300_000,
+    refetchInterval: 600_000,
+    refetchOnWindowFocus: false,
+  })
+  const updateIndicator = (() => {
+    const value = updates.data
+    if (!value) return null
+    if (value.discovery.lastError) {
+      return { label: 'Update discovery unavailable', tone: 'danger' as const, count: 0 }
+    }
+    if (value.cache.failedArtifacts > 0) {
+      return { label: 'Release verification failure', tone: 'danger' as const, count: 0 }
+    }
+    const serverAvailable = value.serverUpdate.state === 'update_available'
+    const agentCount = value.agents.updateAvailable + value.agents.manualIntervention
+    if (!serverAvailable && agentCount === 0) return null
+    const parts: string[] = []
+    if (serverAvailable) parts.push('Server update available')
+    if (agentCount > 0)
+      parts.push(`${agentCount} agent update${agentCount === 1 ? '' : 's'} available`)
+    return {
+      label: parts.join(' · '),
+      tone: serverAvailable ? ('warning' as const) : ('info' as const),
+      count: (serverAvailable ? 1 : 0) + agentCount,
+    }
+  })()
   const { status } = useLive()
   const { theme, setTheme } = useTheme()
   const [collapsed, setCollapsed] = useState(
@@ -302,7 +333,9 @@ export function AppShell() {
             </Button>
           )}
           {!collapsed ? (
-            <div className="px-2 text-[10px] text-muted-foreground">Protocol v1 · v0.1.0</div>
+            <div className="px-2 text-[10px] text-muted-foreground">
+              Protocol v1 · v{updates.data?.buildInfo.version ?? '0.1.0'}
+            </div>
           ) : null}
         </div>
       </aside>
@@ -336,6 +369,33 @@ export function AppShell() {
               Search
               <kbd className="rounded border px-1 font-mono text-[9px]">⌘K</kbd>
             </button>
+            {updateIndicator ? (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Link
+                    to="/settings/software-updates"
+                    aria-label={updateIndicator.label}
+                    className={cn(
+                      'mr-1 flex h-7 items-center gap-1.5 rounded-md border px-2 text-[10px] transition-colors hover:bg-accent',
+                      updateIndicator.tone === 'danger'
+                        ? 'border-destructive/50 text-destructive'
+                        : updateIndicator.tone === 'warning'
+                          ? 'border-amber-500/50 text-amber-700 dark:text-amber-300'
+                          : 'text-muted-foreground',
+                    )}
+                  >
+                    <PackageIcon className="size-3.5" />
+                    <span className="hidden sm:inline">Updates</span>
+                    {updateIndicator.count > 0 ? (
+                      <span className="rounded bg-current/10 px-1 font-mono">
+                        {updateIndicator.count}
+                      </span>
+                    ) : null}
+                  </Link>
+                </TooltipTrigger>
+                <TooltipContent>{updateIndicator.label}</TooltipContent>
+              </Tooltip>
+            ) : null}
             <div
               className={cn(
                 'mr-1 flex items-center gap-1.5 rounded-md border px-2 py-1 text-[10px]',

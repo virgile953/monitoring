@@ -1,0 +1,299 @@
+import type { ServerUpdateSummaryDTO, SoftwareUpdateReleaseDTO } from '@monitoring/protocol'
+import { formatBytes, formatDate } from '@monitoring/shared'
+import { AlertTriangleIcon, CopyIcon, ExternalLinkIcon } from 'lucide-react'
+import { toast } from 'sonner'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { UpdateStatusBadge } from './update-status-badge'
+
+function CodeBlock({ children }: { children: string }) {
+  return (
+    <div className="relative">
+      <pre className="overflow-x-auto rounded-md border bg-muted/40 p-3 pr-10 font-mono text-[11px] leading-relaxed">
+        {children}
+      </pre>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        className="absolute right-1 top-1"
+        aria-label="Copy upgrade commands"
+        onClick={() => {
+          void navigator.clipboard?.writeText(children).then(() => toast.success('Commands copied'))
+        }}
+      >
+        <CopyIcon className="size-3.5" />
+      </Button>
+    </div>
+  )
+}
+
+export function UpgradeInstructions({
+  server,
+  release,
+}: {
+  server: ServerUpdateSummaryDTO
+  release: SoftwareUpdateReleaseDTO | null
+}) {
+  const version = server.availableVersion ?? '<target-version>'
+  const method = server.installationMethod
+  if (method === 'docker-compose') {
+    return (
+      <div className="space-y-2 text-xs">
+        <p className="font-medium">Docker Compose upgrade procedure</p>
+        <CodeBlock>{`# 1. Back up the SQLite database from the Backups page first.
+# 2. Pin the target image and version in your deployment environment.
+export MONITORING_IMAGE="<registry-or-local-image>"
+export MONITORING_VERSION="${version}"
+docker compose pull
+docker compose up -d
+docker compose ps
+# Optional provisioner / backup worker profiles:
+docker compose --profile provisioning --profile backup up -d`}</CodeBlock>
+        <p className="text-muted-foreground">
+          Persistent database, backups and the verified artifact cache stay in named volumes.
+          Operator-supplied artifacts are mounted read-only at /opt/monitoring/artifacts/agent.
+          Database migrations run at application startup. Roll back by restoring the pre-upgrade
+          backup before starting an older image if a newer migration ran.
+        </p>
+      </div>
+    )
+  }
+  if (method === 'dokploy') {
+    return (
+      <div className="space-y-2 text-xs">
+        <p className="font-medium">Dokploy upgrade procedure</p>
+        <CodeBlock>{`Target image: <registry-or-local-image>:${version}
+# In Dokploy: open the monitoring application, update the image tag to ${version},
+# keep the persistent volume at /var/lib/monitoring and the read-only artifact
+# mount at /opt/monitoring/artifacts/agent, then redeploy the application.`}</CodeBlock>
+        <p className="text-muted-foreground">
+          The dashboard never executes Dokploy commands and does not require Dokploy credentials or
+          Docker socket access. Back up the database first; migrations run when the new container
+          starts. Rollback requires restoring the backup when the schema changed.
+        </p>
+        {server.deploymentAdminUrl ? (
+          <Button asChild size="sm" variant="outline">
+            <a href={server.deploymentAdminUrl} target="_blank" rel="noreferrer">
+              <ExternalLinkIcon /> Open deployment administration
+            </a>
+          </Button>
+        ) : (
+          <p className="text-[11px] text-muted-foreground">
+            No deployment administration URL is configured (DEPLOYMENT_ADMIN_URL).
+          </p>
+        )}
+      </div>
+    )
+  }
+  if (method === 'native-linux') {
+    const artifact =
+      release?.artifacts.find((item) => item.architecture === 'amd64') ?? release?.artifacts[0]
+    return (
+      <div className="space-y-2 text-xs">
+        <p className="font-medium">Native Linux upgrade procedure</p>
+        {artifact ? (
+          <div className="rounded-md border p-2 text-[11px]">
+            <div>
+              Archive: <code className="font-mono">{artifact.artifactName}</code> ·{' '}
+              {formatBytes(artifact.sizeBytes)}
+            </div>
+            <div className="break-all font-mono text-[10px]">sha256 {artifact.checksum}</div>
+          </div>
+        ) : (
+          <p className="text-muted-foreground">
+            No verified native archive is attached to this release yet.
+          </p>
+        )}
+        <CodeBlock>{`# 1. Create a backup from the dashboard Backups page.
+# 2. Download the verified archive (or import a signed release offline).
+sha256sum -c checksums.txt
+tar -xzf monitoring-server-linux-amd64.tar.gz
+# 3. Stop the service, replace the application directory, keeping DATA_DIR,
+# DATABASE_PATH, BACKUP_DIR, ARTIFACT_CACHE_DIR and the read-only artifacts mount.
+sudo systemctl stop monitoring
+sudo systemctl start monitoring
+sudo systemctl status monitoring`}</CodeBlock>
+        <p className="text-muted-foreground">
+          Native archives are runtime-dependent and require Bun &gt;= 1.3 on the host; they are not
+          standalone executables. Migrations run at startup. Restore the pre-upgrade backup before
+          starting an older server after a database migration.
+        </p>
+      </div>
+    )
+  }
+  return (
+    <div className="space-y-2 text-xs">
+      <Alert>
+        <AlertTriangleIcon />
+        <AlertTitle>
+          Installation method {method === 'development' ? 'is development' : 'is unknown'}
+        </AlertTitle>
+        <AlertDescription>
+          Production upgrade actions are not presented as available. Use your operational deployment
+          procedure, pin {version}, back up the database, preserve persistent storage, and review
+          migration and rollback notes before replacing the server.
+        </AlertDescription>
+      </Alert>
+      <CodeBlock>{`# Generic development/unknown procedure
+# 1. Back up the database.
+# 2. Build or pull the target ${version} image/archive.
+# 3. Stop the old process, start the new one, verify /api/v1/ready and sign in again.`}</CodeBlock>
+    </div>
+  )
+}
+
+export function ServerUpdateCard({
+  server,
+  isAdmin,
+}: {
+  server: ServerUpdateSummaryDTO
+  isAdmin: boolean
+}) {
+  const release = server.availableRelease
+  return (
+    <div className="space-y-3">
+      <Card>
+        <CardHeader className="flex-row items-start justify-between gap-2">
+          <div>
+            <CardTitle className="text-sm">Monitoring server</CardTitle>
+            <CardDescription>
+              Installed release, compatibility and installation-specific upgrade guidance. The
+              dashboard never replaces the server automatically.
+            </CardDescription>
+          </div>
+          <UpdateStatusBadge state={server.state} />
+        </CardHeader>
+        <CardContent className="grid gap-3 text-xs md:grid-cols-2 xl:grid-cols-4">
+          <Detail
+            label="Installed version"
+            value={<span className="font-mono">{server.installedVersion}</span>}
+          />
+          <Detail
+            label="Available version"
+            value={<span className="font-mono">{server.availableVersion ?? '—'}</span>}
+          />
+          <Detail label="Installation method" value={server.installationMethod} />
+          <Detail label="Release channel" value={server.installedChannel} />
+          <Detail
+            label="Build commit"
+            value={<span className="font-mono">{server.gitCommit ?? 'unknown'}</span>}
+          />
+          <Detail label="Build timestamp" value={server.buildTimestamp ?? 'development build'} />
+          <Detail
+            label="API / protocol"
+            value={`${server.apiVersion} · agent protocol v${server.agentProtocol.current}`}
+          />
+          <Detail
+            label="Database migration"
+            value={
+              <span>
+                <span className="font-mono">{server.databaseMigration}</span>
+                {server.targetDatabaseMigration &&
+                server.targetDatabaseMigration !== server.databaseMigration ? (
+                  <span className="ml-1 text-amber-600 dark:text-amber-400">
+                    → {server.targetDatabaseMigration}
+                  </span>
+                ) : null}
+              </span>
+            }
+          />
+        </CardContent>
+      </Card>
+
+      {server.backupRecommended ? (
+        <Alert>
+          <AlertTriangleIcon />
+          <AlertTitle>Backup recommended before upgrading</AlertTitle>
+          <AlertDescription>
+            Create and verify a SQLite backup before replacing the server. Application rollback
+            requires restoring the backup if a newer migration has been applied.
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      {server.reasons.length > 0 ? (
+        <Alert>
+          <AlertTitle>Compatibility notes</AlertTitle>
+          <AlertDescription>
+            <ul className="list-disc pl-4">
+              {server.reasons.map((reason) => (
+                <li key={reason}>{reason}</li>
+              ))}
+            </ul>
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      <div className="grid gap-3 lg:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-sm">Release notes &amp; operator actions</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3 text-xs">
+            {release ? (
+              <div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Badge variant="outline">{release.channel}</Badge>
+                  <span className="text-muted-foreground">
+                    Published {formatDate(release.publishedAt)}
+                  </span>
+                </div>
+                <div className="mt-2 whitespace-pre-wrap rounded-md border bg-muted/30 p-2 text-[11px]">
+                  {release.notes?.trim() || 'No release notes provided.'}
+                </div>
+              </div>
+            ) : (
+              <p className="text-muted-foreground">No compatible server release is available.</p>
+            )}
+            {server.operatorActions.length > 0 ? (
+              <div>
+                <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                  Required operator actions
+                </div>
+                <ul className="mt-1 list-disc space-y-1 pl-4">
+                  {server.operatorActions.map((action) => (
+                    <li key={action}>{action}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            {server.rollbackNotes ? (
+              <div>
+                <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                  Rollback considerations
+                </div>
+                <p className="mt-1 whitespace-pre-wrap text-muted-foreground">
+                  {server.rollbackNotes}
+                </p>
+              </div>
+            ) : null}
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-sm">Installation-specific instructions</CardTitle>
+            <CardDescription>
+              {isAdmin
+                ? 'Review and copy these commands manually; nothing executes from the dashboard.'
+                : 'Read-only administrator guidance.'}
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <UpgradeInstructions server={server} release={release} />
+          </CardContent>
+        </Card>
+      </div>
+    </div>
+  )
+}
+
+function Detail({ label, value }: { label: string; value: React.ReactNode }) {
+  return (
+    <div>
+      <div className="text-[10px] uppercase tracking-wider text-muted-foreground">{label}</div>
+      <div className="mt-0.5 break-words">{value}</div>
+    </div>
+  )
+}

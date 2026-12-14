@@ -71,6 +71,15 @@ export function SettingsTabs({ active }: { active: string }) {
       >
         Backups
       </Link>
+      <Link
+        to="/settings/software-updates"
+        className={cn(
+          'rounded-md px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground',
+          active === 'software-updates' && 'bg-muted text-foreground',
+        )}
+      >
+        Software updates
+      </Link>
     </div>
   )
 }

@@ -26,6 +26,7 @@ import {
   settingsMonitoringRoute,
   settingsRetentionRoute,
 } from '@/pages/settings/sections'
+import { softwareUpdatesRoute } from '@/pages/settings/software-updates'
 import { speedtestSettingsRoute } from '@/pages/settings/speedtests'
 import { rootRoute } from '@/routes/root'
 
@@ -48,6 +49,7 @@ export const routeTree = rootRoute.addChildren([
   quotasRoute,
   notificationsRoute,
   backupsRoute,
+  softwareUpdatesRoute,
   settingsAgentConfigurationRoute,
   settingsAgentConfigurationGlobalRoute,
   settingsAgentConfigurationProfilesRoute,

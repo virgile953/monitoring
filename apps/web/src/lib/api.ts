@@ -121,6 +121,12 @@ export const queryKeys = {
   quotas: ['quotas'] as const,
   monitors: ['monitors'] as const,
   releases: ['agent-releases'] as const,
+  softwareUpdates: {
+    all: ['software-updates'] as const,
+    overview: ['software-updates', 'overview'] as const,
+    releases: ['software-updates', 'releases'] as const,
+    settings: ['software-updates', 'settings'] as const,
+  },
   tokens: ['enrollment-tokens'] as const,
   hostKeys: ['host-keys'] as const,
   provisioningOptions: ['provisioning-options'] as const,
