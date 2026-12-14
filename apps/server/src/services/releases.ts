@@ -1,5 +1,5 @@
 import { createHash, randomUUID, verify } from 'node:crypto'
-import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
+import { type BigIntStats, existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { basename, join, resolve, sep } from 'node:path'
 import { agentReleases, machines, provisioningJobs } from '@monitoring/database'
@@ -104,7 +104,34 @@ function validateEntryMetadata(raw: unknown): { entry?: ReleaseManifestEntry; re
   }
 }
 
+interface ArtifactVerificationRecord {
+  fingerprint: string
+  checksum: string
+  sizeBytes: number
+  verified: boolean
+}
+
+function artifactFingerprint(
+  artifactPath: string,
+): { stats: BigIntStats; fingerprint: string } | null {
+  try {
+    const stats = lstatSync(artifactPath, { bigint: true })
+    if (!stats.isFile() || stats.isSymbolicLink()) return null
+    return {
+      stats,
+      fingerprint: `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeNs}:${stats.ctimeNs}`,
+    }
+  } catch {
+    return null
+  }
+}
+
 export class AgentReleaseService {
+  // Verification is expensive for large agent binaries. syncFromArtifacts verifies
+  // artifacts once and records a stat fingerprint; hot read paths such as list()
+  // only trust the cached result while the file metadata is unchanged.
+  private readonly verificationCache = new Map<string, ArtifactVerificationRecord>()
+
   constructor(
     private readonly db: import('@monitoring/database').AppDatabase,
     private readonly artifactRoot: string,
@@ -167,29 +194,27 @@ export class AgentReleaseService {
         })
         continue
       }
-      let stats: ReturnType<typeof lstatSync>
-      try {
-        stats = lstatSync(artifactPath)
-      } catch {
+      const before = artifactFingerprint(artifactPath)
+      if (!before) {
         this.logger.warn('agent_release_artifact_missing', {
           version: entry.version,
           arch: entry.arch,
         })
         continue
       }
-      if (!stats.isFile() || stats.isSymbolicLink()) {
+      if (!before.stats.isFile() || before.stats.isSymbolicLink()) {
         this.logger.error('agent_release_artifact_not_regular_file', {
           version: entry.version,
           arch: entry.arch,
         })
         continue
       }
-      if (stats.size !== entry.sizeBytes) {
+      if (before.stats.size !== BigInt(entry.sizeBytes)) {
         this.logger.error('agent_release_artifact_size_mismatch', {
           version: entry.version,
           arch: entry.arch,
           expected: entry.sizeBytes,
-          actual: stats.size,
+          actual: Number(before.stats.size),
         })
         continue
       }
@@ -202,6 +227,20 @@ export class AgentReleaseService {
         })
         continue
       }
+      const after = artifactFingerprint(artifactPath)
+      if (!after || after.fingerprint !== before.fingerprint) {
+        this.logger.error('agent_release_artifact_changed', {
+          version: entry.version,
+          arch: entry.arch,
+        })
+        continue
+      }
+      this.verificationCache.set(artifactPath, {
+        fingerprint: after.fingerprint,
+        checksum: entry.checksum,
+        sizeBytes: entry.sizeBytes,
+        verified: true,
+      })
       validEntries.push({
         ...entry,
         notes: entry.notes ?? null,
@@ -272,16 +311,53 @@ export class AgentReleaseService {
 
   verifyArtifact(release: { artifactPath: string; checksum: string; sizeBytes: number }): boolean {
     try {
-      const stats = lstatSync(release.artifactPath)
-      if (!stats.isFile() || stats.isSymbolicLink() || stats.size !== release.sizeBytes) {
+      const before = artifactFingerprint(release.artifactPath)
+      if (!before || before.stats.size !== BigInt(release.sizeBytes)) {
+        this.verificationCache.delete(release.artifactPath)
         return false
       }
       const data = readFileSync(release.artifactPath)
-      if (data.byteLength !== release.sizeBytes) return false
-      return createHash('sha256').update(data).digest('hex') === release.checksum
+      const verified =
+        data.byteLength === release.sizeBytes &&
+        createHash('sha256').update(data).digest('hex') === release.checksum
+      const after = artifactFingerprint(release.artifactPath)
+      if (!after || after.fingerprint !== before.fingerprint) {
+        this.verificationCache.delete(release.artifactPath)
+        return false
+      }
+      this.verificationCache.set(release.artifactPath, {
+        fingerprint: after.fingerprint,
+        checksum: release.checksum,
+        sizeBytes: release.sizeBytes,
+        verified,
+      })
+      return verified
     } catch {
+      this.verificationCache.delete(release.artifactPath)
       return false
     }
+  }
+
+  private isArtifactVerified(release: {
+    artifactPath: string
+    checksum: string
+    sizeBytes: number
+  }): boolean {
+    const cached = this.verificationCache.get(release.artifactPath)
+    if (
+      !cached ||
+      !cached.verified ||
+      cached.checksum !== release.checksum ||
+      cached.sizeBytes !== release.sizeBytes
+    ) {
+      return false
+    }
+    const current = artifactFingerprint(release.artifactPath)
+    return Boolean(
+      current &&
+        current.fingerprint === cached.fingerprint &&
+        current.stats.size === BigInt(release.sizeBytes),
+    )
   }
 
   private verifyManifest(manifest: ReleaseManifest): boolean {
@@ -358,7 +434,7 @@ export class AgentReleaseService {
         channel: release.channel,
         createdAt: release.createdAt,
         installedMachines: installed,
-        verified: this.verifyArtifact(release),
+        verified: this.isArtifactVerified(release),
         outdatedMachines:
           latest?.id === release.id
             ? fleet.filter(

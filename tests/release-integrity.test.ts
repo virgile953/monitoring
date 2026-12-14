@@ -110,6 +110,13 @@ describe('agent release integrity', () => {
     writeFileSync(path.join(signed.artifactsDir, signed.artifactName), tampered)
     expect(service.verifyArtifact(rows[0]!)).toBe(false)
     expect(service.list()[0]?.verified).toBe(false)
+
+    // list() does not synchronously re-hash large artifacts; restoring the bytes
+    // still invalidates the cached fingerprint until an explicit verification.
+    writeFileSync(path.join(signed.artifactsDir, signed.artifactName), signed.artifactBytes)
+    expect(service.list()[0]?.verified).toBe(false)
+    expect(service.verifyArtifact(rows[0]!)).toBe(true)
+    expect(service.list()[0]?.verified).toBe(true)
   })
 
   test('rejects manifests signed by an unexpected identity, unsigned manifests or malformed signatures', async () => {
