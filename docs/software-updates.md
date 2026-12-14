@@ -27,7 +27,7 @@ normally; official distribution is not configured in Phase 8A/8B and reports
 Settings: discovery enabled, offline mode, active source, source URL/name, server/agent channels
 (`stable` or `beta`), automatic checks, check interval (5–10080 minutes), automatic verified
 artifact download, cache retention (1–20 releases per component/architecture). Defaults: automatic
-agent installation disabled, automatic server replacement unsupported, automatic checks disabled,
+agent installation disabled, assisted native deployment opt-in, automatic checks disabled,
 automatic downloads disabled, retention 3. Built-in environment precedence:
 `UPDATE_SOURCE_URL` forces the HTTP source, `UPDATE_OFFLINE` forces offline; these show as
 environment overrides. Trusted signing keys are operator-controlled through
@@ -118,3 +118,22 @@ channels/offline, filtering/preview/canary rollout, viewer and fresh-session bou
 mode. `bun run release:rehearse` runs the complete isolated local release rehearsal. Release
 catalog/artifact format and offline source details are in [update-sources.md](update-sources.md),
 and server/agent upgrade procedures are in [upgrading.md](upgrading.md).
+
+## Mixed Linux fleets
+
+Select a target version, preview the selected machines, review each platform and release,
+choose an eligible canary and confirm. Only eligible machines receive jobs. The server
+recalculates the fingerprint with installed version, release identity, artifact checksums,
+architecture, eligibility and active work. A change requires a new preview. Each job persists
+its architecture-specific inventory ID. The rollout has one canary across all architectures.
+With stop-on-failure enabled, workers cannot lease a second target before canary success.
+A failed job pauses continuation. Review agent health before retrying failed jobs. Cancellation
+leaves completed work intact. If assembly is interrupted, cancel incomplete work before
+re-previewing. Per-machine job results remain in Agent versions.
+
+The compatible recommendation can be older than the newest channel release. Review its server
+and protocol blockers. A cached older file is inventory only. Machine rollback requires a
+reported previous version, matching platform and protocol, a verified artifact and management
+eligibility. Preserve operator-supplied signed manifests and the artifacts they reference.
+
+See [server updates](server-updates.md) for native scheduling, recovery and provider limitations.

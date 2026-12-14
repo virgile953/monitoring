@@ -249,3 +249,5 @@ password is invalid. `bun run setup` checks the same rules before creating a loc
 Environment source/offline settings take precedence over dashboard-managed update preferences and
 are reported as overrides; trusted signing keys are never editable in the dashboard. Changing update
 preferences never starts a deployment. See [update-sources.md](update-sources.md) for source behavior and [versioning.md](versioning.md) for build metadata.
+
+See [Rackonte server updates](server-updates.md) for the optional native coordinator, approval policy, backup ownership and recovery limits.

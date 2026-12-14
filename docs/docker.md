@@ -204,3 +204,5 @@ Cross-compilation is not a runtime test: architecture-specific runtime verificat
 (CI builds multi-arch without publishing; local `test:docker`/`test:docker:upgrade` exercise the
 container runtime on the local architecture). See [upgrading.md](upgrading.md) and
 [rollback.md](rollback.md) for upgrade and rollback behavior.
+
+See [Rackonte server updates](server-updates.md) for the optional native coordinator, approval policy, backup ownership and recovery limits.

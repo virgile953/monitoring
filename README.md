@@ -2,6 +2,7 @@
 
 Every server has a story.
 
+See [existing installation migration](docs/migrating-to-rackonte.md) and [optional native updates](docs/server-updates.md).
 Self-hosted infrastructure monitoring and fleet management.
 One Bun process serves the REST API, two WebSocket endpoints and the compiled React frontend;
 SQLite is the only datastore. Agents are standalone Go executables that push telemetry outbound

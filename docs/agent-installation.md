@@ -170,3 +170,5 @@ for manual installation without acquiring remote management capabilities. Offlin
 import signed releases from the read-only operator artifact directory. See
 [software-updates.md](software-updates.md), [update-sources.md](update-sources.md) and
 [upgrading.md](upgrading.md).
+
+See [Rackonte migration](migrating-to-rackonte.md) for the service aliases and retained agent identity paths.

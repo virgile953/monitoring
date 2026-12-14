@@ -197,3 +197,7 @@ protocol docs when wire behavior changes and record benchmark methodology and
 limitations rather than only headline numbers.
 Complexity reports support review; they are not a target to game by splitting
 files mechanically.
+
+## Rackonte native updates
+
+Keep installation control in the independent coordinator. Use the temporary process adapter in release:rehearse for lifecycle tests. Never invoke systemd against the development host. See docs/server-updates.md.

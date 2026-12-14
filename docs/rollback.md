@@ -34,3 +34,5 @@ and current signed agent manifests remain verified by the legacy signature bytes
 (`JSON.stringify(releases)`); the release catalog uses an independent versioned signed envelope.
 Supported private deployments can keep using operator-owned signing keys and local/private release
 sources without official project infrastructure.
+
+See [Rackonte server updates](server-updates.md) for the optional native coordinator, approval policy, backup ownership and recovery limits.

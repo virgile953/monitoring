@@ -98,3 +98,5 @@ before starting the older server image/archive. Do not start an older server aut
 an incompatible newer schema. Agent rollback uses retained signed artifacts and the existing rollout
 rollback controls where supported; the verified cache protects active and known rollback artifacts
 from removal. See [rollback.md](rollback.md).
+
+See [Rackonte server updates](server-updates.md) for the optional native coordinator, approval policy, backup ownership and recovery limits.

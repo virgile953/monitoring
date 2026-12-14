@@ -107,3 +107,5 @@ The central service cannot reliably alert on its own outage. Maintain an indepen
 such as an existing Uptime Kuma instance, against the public/private health endpoint and dashboard.
 That external service is optional to the application runtime but required for credible
 self-monitoring.
+
+See [Rackonte server updates](server-updates.md) for the optional native coordinator, approval policy, backup ownership and recovery limits.

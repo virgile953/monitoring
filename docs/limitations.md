@@ -125,7 +125,7 @@ enabled or presented as complete.
   release source and production signing identity are not published configured services in Phase
   8A/8B; they are explicitly reserved for Phase 8C. Placeholder registry strings are documentation
   placeholders only.
-- The dashboard never self-updates the server, does not mount the Docker socket, does not execute
+- The optional coordinator supports approved native releases only. The dashboard does not mount the Docker socket, does not execute
   Dokploy commands or store Dokploy credentials, and provides installation-specific manual guidance
   plus verified artifact preparation instead.
 - Automatic agent installation is disabled by default and automatic unattended fleet updates are not

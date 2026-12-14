@@ -96,3 +96,21 @@ manually triggered (or verification on PR/push) and never publish. They use ephe
 default, upload review artifacts for a bounded retention period, require no production secrets and
 use read-only `contents` permissions. Production publication, official signing keys, official
 container registry namespace and official release source remain Phase 8C maintainer decisions.
+
+## Rackonte verification
+
+- `bun run test:docker:recreate` checks two labelled builds of the same checkout.
+- `bun run test:docker:upgrade --previous 976b442 --current HEAD` builds detached trees.
+  The fixture expects health version 0.1.0, followed by 0.1.1 and twelve migrations.
+  The previous source lacks build-info and the download cache. Its data volume, backup,
+  credentials, telemetry, configuration and operator releases cross the migration.
+- `bun run release:rehearse` uses private temporary keys and loopback. A test adapter records
+  agent job completion only after a compiled agent authenticates, reports the expected version,
+  sends telemetry and synchronizes its configuration. The rollback starts the previous local
+  agent. SSH is never invoked. Native recovery uses the same compiled source packaged under
+  fixture versions, process control in a temporary directory, and a deliberately failing process.
+  It does not validate production systemd permissions or a historical native migration.
+- The manual server workflow exports an OCI archive with BuildKit SBOM attestations for each
+  platform. OS package visibility depends on scanner support and available package metadata.
+  This complements the existing application SPDX files. A separate QEMU step executes Go protocol
+  tests under ARM64 emulation. Cross-compilation alone provides no runtime coverage.
