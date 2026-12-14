@@ -63,6 +63,24 @@ export interface DashboardSpeedtestUpdate {
   test: SpeedtestDTO
 }
 
+export interface DashboardAgentConfigurationUpdate {
+  type: 'agent-configuration.updated'
+  machineId: string | null
+  change:
+    | 'desired'
+    | 'delivered'
+    | 'applied'
+    | 'limited'
+    | 'rejected'
+    | 'reverted'
+    | 'capability'
+    | 'local'
+    | 'retrying'
+    | 'out-of-sync'
+  status?: string
+  revision?: number
+}
+
 export interface DashboardPong {
   type: 'pong'
   serverTime: number
@@ -83,6 +101,7 @@ export type ServerToDashboardMessage =
   | DashboardProvisioningUpdate
   | DashboardLatencyUpdate
   | DashboardSpeedtestUpdate
+  | DashboardAgentConfigurationUpdate
   | DashboardEvent
   | DashboardPong
   | DashboardError

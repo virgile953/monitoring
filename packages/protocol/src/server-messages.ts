@@ -1,4 +1,5 @@
 import type { z } from 'zod'
+import type { MonitoringConfigSnapshot } from './agent-configuration.ts'
 import {
   type AgentCommandKind,
   type LatencyPlanTarget,
@@ -38,8 +39,15 @@ export function serverAck(ackSeq: number, serverTime: number): ServerAck {
   return ServerAckSchema.parse({ type: 'ack', ackSeq, serverTime })
 }
 
-export function serverConfig(config: CollectorConfig): ServerConfigMessage {
-  return ServerConfigMessageSchema.parse({ type: 'config', config })
+export function serverConfig(
+  config: CollectorConfig,
+  monitoringConfig?: MonitoringConfigSnapshot,
+): ServerConfigMessage {
+  return ServerConfigMessageSchema.parse({
+    type: 'config',
+    config,
+    ...(monitoringConfig ? { monitoringConfig } : {}),
+  })
 }
 
 export function serverError(code: ServerErrorCode, message: string, fatal: boolean): ServerError {

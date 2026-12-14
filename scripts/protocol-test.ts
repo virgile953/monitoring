@@ -87,6 +87,82 @@ const serverMessages = {
     dockerEnabled: true,
     updatesEnabled: false,
   }),
+  'hello_ok_monitoring_config.json': serverHello({
+    protocolVersion: 1,
+    serverTime: fixtureTime,
+    machineId: 'machine-0001',
+    config: {},
+    monitoringConfig: {
+      schemaVersion: 1,
+      mode: 'managed',
+      revision: 7,
+      generation: '11111111-1111-4111-8111-111111111111',
+      digest: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+      config: {
+        intervals: {
+          cpu: 5000,
+          memory: 5000,
+          network: 5000,
+          diskio: 5000,
+          filesystem: 30000,
+          docker: 15000,
+          systemd: 30000,
+          temperature: 15000,
+          hardware: 86400000,
+          updates: 21600000,
+          heartbeat: 10000,
+          gpu: 15000,
+          tailscale: 60000,
+          processes: 5000,
+        },
+        enabledCollectors: ['cpu', 'memory', 'network'],
+        monitoredServices: ['ssh.service'],
+        accountingInterfaces: ['eth0'],
+      },
+    },
+  }),
+  'config_monitoring_config.json': serverConfig(
+    {},
+    {
+      schemaVersion: 1,
+      mode: 'managed',
+      revision: 8,
+      generation: '11111111-1111-4111-8111-111111111111',
+      digest: 'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789',
+      config: {
+        intervals: {
+          cpu: 6000,
+          memory: 6000,
+          network: 5000,
+          diskio: 5000,
+          filesystem: 30000,
+          docker: 15000,
+          systemd: 30000,
+          temperature: 15000,
+          hardware: 86400000,
+          updates: 21600000,
+          heartbeat: 10000,
+          gpu: 15000,
+          tailscale: 60000,
+          processes: 5000,
+        },
+        enabledCollectors: ['cpu', 'memory'],
+        monitoredServices: [],
+        accountingInterfaces: [],
+      },
+    },
+  ),
+  'config_monitoring_config_local.json': serverConfig(
+    {},
+    {
+      schemaVersion: 1,
+      mode: 'local',
+      revision: 9,
+      generation: '11111111-1111-4111-8111-111111111111',
+      digest: '1111111111111111111111111111111111111111111111111111111111111111',
+      config: null,
+    },
+  ),
   'error.json': serverError('rate_limited', 'slow down', false),
   'revoked.json': serverRevoked('credential rotated'),
   'command_refresh_inventory.json': serverCommand({
@@ -247,6 +323,15 @@ try {
 
   validate(join(output, 'ws'), AgentMessageSchema)
   validate(join(output, 'http'), EnrollmentRequestSchema)
+  const goCatalog = readJson(join(output, 'agent-configuration-catalog.json'))
+  const fixtureCatalog = readJson(
+    join(root, 'packages', 'protocol', 'fixtures', 'agent-configuration-catalog.json'),
+  )
+  if (!Bun.deepEquals(goCatalog, fixtureCatalog)) {
+    throw new Error(
+      'Go collector catalog drifted from packages/protocol/src/agent-configuration.ts fixture',
+    )
+  }
   validate(serverOut, ServerToAgentMessageSchema)
   validate(join(serverFixtures, 'ws'), ServerToAgentMessageSchema)
   validate(join(serverFixtures, 'http'), {

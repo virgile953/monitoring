@@ -408,6 +408,66 @@ func TestProtocolFixtures(t *testing.T) {
 		},
 	}
 
+	monitoringConfig := &protocol.MonitoringConfigSnapshot{
+		SchemaVersion: protocol.MonitoringConfigSchemaVersion,
+		Mode:          "managed",
+		Revision:      3,
+		Generation:    "11111111-1111-4111-8111-111111111111",
+		Digest:        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		Config: &protocol.MonitoringConfig{
+			Intervals:            protocol.DefaultMonitoringIntervals(),
+			EnabledCollectors:    []string{protocol.CollectorCPU, protocol.CollectorMemory},
+			MonitoredServices:    []string{"ssh.service"},
+			AccountingInterfaces: []string{"eth0"},
+		},
+	}
+	messages["config_applied.json"] = protocol.ConfigAppliedMessage{
+		Type:                "config_applied",
+		Seq:                 12,
+		BootID:              bootID,
+		SessionID:           sessionID,
+		SchemaVersion:       protocol.MonitoringConfigSchemaVersion,
+		Revision:            3,
+		Generation:          monitoringConfig.Generation,
+		Digest:              monitoringConfig.Digest,
+		AppliedAt:           now,
+		Status:              "applied",
+		ReasonCode:          "applied",
+		Limitations:         []protocol.ConfigLimitation{},
+		EffectiveConfig:     monitoringConfig.Config,
+		SupportedCollectors: []string{protocol.CollectorCPU, protocol.CollectorMemory},
+		ActiveCollectors:    []string{protocol.CollectorCPU},
+	}
+	messages["config_applied_limited.json"] = protocol.ConfigAppliedMessage{
+		Type:                "config_applied",
+		Seq:                 13,
+		BootID:              bootID,
+		SessionID:           sessionID,
+		SchemaVersion:       protocol.MonitoringConfigSchemaVersion,
+		Revision:            4,
+		Generation:          monitoringConfig.Generation,
+		Digest:              monitoringConfig.Digest,
+		AppliedAt:           now,
+		Status:              "limited",
+		ReasonCode:          "local_restriction",
+		Limitations:         []protocol.ConfigLimitation{{Code: "collector_blocked_by_local_restriction", Collector: protocol.CollectorDocker}},
+		EffectiveConfig:     monitoringConfig.Config,
+		SupportedCollectors: []string{protocol.CollectorCPU, protocol.CollectorMemory, protocol.CollectorDocker},
+		ActiveCollectors:    []string{protocol.CollectorCPU},
+	}
+	messages["config_applied_rejected.json"] = protocol.ConfigAppliedMessage{
+		Type:          "config_applied",
+		Seq:           14,
+		BootID:        bootID,
+		SessionID:     sessionID,
+		SchemaVersion: protocol.MonitoringConfigSchemaVersion,
+		Revision:      5,
+		Generation:    monitoringConfig.Generation,
+		Digest:        monitoringConfig.Digest,
+		AppliedAt:     now,
+		Status:        "rejected",
+		ReasonCode:    "stale_revision",
+	}
 	for name, message := range messages {
 		data, err := protocol.Marshal(message)
 		if err != nil {
@@ -416,6 +476,13 @@ func TestProtocolFixtures(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(agentDir, name), append(data, '\n'), 0o644); err != nil {
 			t.Fatalf("write %s: %v", name, err)
 		}
+	}
+	catalogData, err := protocol.Marshal(protocol.SnapshotCatalog())
+	if err != nil {
+		t.Fatalf("marshal catalog: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(out, "agent-configuration-catalog.json"), append(catalogData, '\n'), 0o644); err != nil {
+		t.Fatalf("write catalog: %v", err)
 	}
 
 	enrollment := protocol.EnrollmentRequest{
@@ -538,6 +605,24 @@ func TestDecodeTypeScriptServerMessages(t *testing.T) {
 			}
 			if config.MonitoredServices == nil || len(*config.MonitoredServices) != 0 {
 				t.Errorf("explicit empty services were not preserved: %#v", config.MonitoredServices)
+			}
+		case "hello_ok_monitoring_config.json":
+			hello := value.(*protocol.ServerHello)
+			if hello.MonitoringConfig == nil || hello.MonitoringConfig.Mode != "managed" || hello.MonitoringConfig.Revision != 7 || hello.MonitoringConfig.Config == nil {
+				t.Errorf("hello monitoring config = %#v", hello.MonitoringConfig)
+			}
+			if hello.MonitoringConfig.Config.Intervals[protocol.CollectorCPU] != 5000 {
+				t.Errorf("hello monitoring intervals = %#v", hello.MonitoringConfig.Config.Intervals)
+			}
+		case "config_monitoring_config.json":
+			message := value.(*protocol.ServerConfig)
+			if message.MonitoringConfig == nil || message.MonitoringConfig.Mode != "managed" || message.MonitoringConfig.Revision != 8 || message.MonitoringConfig.Config == nil || len(message.MonitoringConfig.Config.EnabledCollectors) != 2 {
+				t.Errorf("config monitoring snapshot = %#v", message.MonitoringConfig)
+			}
+		case "config_monitoring_config_local.json":
+			message := value.(*protocol.ServerConfig)
+			if message.MonitoringConfig == nil || message.MonitoringConfig.Mode != "local" || message.MonitoringConfig.Config != nil || message.MonitoringConfig.Revision != 9 {
+				t.Errorf("local monitoring snapshot = %#v", message.MonitoringConfig)
 			}
 		case "error.json":
 			message := value.(*protocol.ServerError)

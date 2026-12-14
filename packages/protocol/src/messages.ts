@@ -1,5 +1,9 @@
 import { z } from 'zod'
 import {
+  ConfigAppliedMessageSchema,
+  MonitoringConfigSnapshotSchema,
+} from './agent-configuration.ts'
+import {
   AgentCommandResultMessageSchema,
   LatencyReportMessageSchema,
   ServerCommandSchema,
@@ -152,6 +156,7 @@ export const AgentMessageSchema = z.discriminatedUnion('type', [
   AgentCommandResultMessageSchema,
   LatencyReportMessageSchema,
   SpeedtestProgressMessageSchema,
+  ConfigAppliedMessageSchema,
 ])
 export type AgentMessage = z.infer<typeof AgentMessageSchema>
 
@@ -161,6 +166,7 @@ export const ServerHelloSchema = z.object({
   serverTime: z.number().int().nonnegative(),
   machineId: z.string(),
   config: CollectorConfigSchema,
+  monitoringConfig: MonitoringConfigSnapshotSchema.optional(),
 })
 export type ServerHello = z.infer<typeof ServerHelloSchema>
 
@@ -174,6 +180,7 @@ export type ServerAck = z.infer<typeof ServerAckSchema>
 export const ServerConfigMessageSchema = z.object({
   type: z.literal('config'),
   config: CollectorConfigSchema,
+  monitoringConfig: MonitoringConfigSnapshotSchema.optional(),
 })
 export type ServerConfigMessage = z.infer<typeof ServerConfigMessageSchema>
 

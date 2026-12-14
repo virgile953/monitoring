@@ -609,11 +609,12 @@ type CollectorConfig struct {
 
 // ServerHello is the server's response to an announcement.
 type ServerHello struct {
-	Type            string          `json:"type"`
-	ProtocolVersion int             `json:"protocolVersion"`
-	ServerTime      int64           `json:"serverTime"`
-	MachineID       string          `json:"machineId"`
-	Config          CollectorConfig `json:"config"`
+	Type             string                    `json:"type"`
+	ProtocolVersion  int                       `json:"protocolVersion"`
+	ServerTime       int64                     `json:"serverTime"`
+	MachineID        string                    `json:"machineId"`
+	Config           CollectorConfig           `json:"config"`
+	MonitoringConfig *MonitoringConfigSnapshot `json:"monitoringConfig,omitempty"`
 }
 
 // ServerAck acknowledges a sequence number.
@@ -625,8 +626,9 @@ type ServerAck struct {
 
 // ServerConfig is a live configuration update.
 type ServerConfig struct {
-	Type   string          `json:"type"`
-	Config CollectorConfig `json:"config"`
+	Type             string                    `json:"type"`
+	Config           CollectorConfig           `json:"config"`
+	MonitoringConfig *MonitoringConfigSnapshot `json:"monitoringConfig,omitempty"`
 }
 
 // ServerError reports a server-side protocol error.
