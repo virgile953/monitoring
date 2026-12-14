@@ -21,8 +21,10 @@ import {
   resolveDeploymentEligibility,
   resolveServerAvailability,
 } from '../apps/server/src/services/software-updates/compatibility.ts'
+import { ArtifactCacheService } from '../apps/server/src/services/software-updates/downloads.ts'
 import {
   agentReleases,
+  appSettings,
   artifactDownloads,
   machines,
   provisioningJobs,
@@ -825,6 +827,72 @@ describe('release discovery, verified cache and existing deployment integration'
     unlinkSync(filePath)
     newServices.reconcileCache()
     expect(newServices.get(artifact.id)?.status).toBe('failed')
+  })
+
+  test('persists artifact verification fingerprints across cache service restarts', async () => {
+    const identity = createTestSigningIdentity()
+    const context = contextWithKey(identity, { demoMode: false })
+    const artifactsDir = context.services.config.artifactsDir
+    mkdirSync(artifactsDir, { recursive: true })
+    const bytes = Buffer.from('cached operator artifact '.repeat(50))
+    const artifactName = 'monitoring-agent-0.9.0-linux-amd64'
+    writeFileSync(path.join(artifactsDir, artifactName), bytes)
+    const entry = makeAgentEntry({
+      version: '0.9.0',
+      channel: 'stable',
+      architecture: 'amd64',
+      artifacts: { amd64: bytes },
+    })
+    entry.artifacts = [
+      {
+        ...entry.artifacts[0]!,
+        name: artifactName,
+        checksum: createHash('sha256').update(bytes).digest('hex'),
+        sizeBytes: bytes.byteLength,
+        artifactFile: artifactName,
+      },
+    ]
+    const first = new ArtifactCacheService(
+      context.runtime.db,
+      context.services.config,
+      createLogger('error'),
+    )
+    const registered = first.registerCatalogEntry({
+      sourceId: 'local',
+      entry,
+      baseUrl: null,
+      operatorArtifactRoot: artifactsDir,
+    })
+    expect(registered[0]?.status).toBe('ready')
+    const stored = context.runtime.db
+      .select()
+      .from(appSettings)
+      .where(eq(appSettings.key, 'internal.artifactVerificationCache'))
+      .get()
+    expect(stored).toBeTruthy()
+
+    let externalCalls = 0
+    const second = new ArtifactCacheService(
+      context.runtime.db,
+      context.services.config,
+      createLogger('error'),
+      undefined,
+      {
+        createDirectories: false,
+        isArtifactVerified: () => {
+          externalCalls += 1
+          return true
+        },
+      },
+    )
+    const reverified = second.registerCatalogEntry({
+      sourceId: 'local',
+      entry,
+      baseUrl: null,
+      operatorArtifactRoot: artifactsDir,
+    })
+    expect(reverified[0]?.status).toBe('ready')
+    expect(externalCalls).toBe(0)
   })
 
   test('retains bounded cache releases while protecting pins, rollback targets and operator-supplied artifacts', async () => {
