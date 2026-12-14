@@ -1,0 +1,122 @@
+name: monitoring
+
+# Production distribution configuration. It runs prebuilt images and does not
+# require the source repository or a local build context. Set MONITORING_IMAGE
+# to a locally built or private registry image and MONITORING_VERSION to the
+# pinned release version (for example 0.1.0). No official public image is
+# implied by this template.
+x-monitoring-image: &monitoring-image
+  image: "${MONITORING_IMAGE:?Set MONITORING_IMAGE to a locally built or private registry image}:${MONITORING_VERSION:?Set MONITORING_VERSION to a pinned release version}"
+  pull_policy: "${MONITORING_PULL_POLICY:-missing}"
+
+services:
+  app:
+    <<: *monitoring-image
+    restart: unless-stopped
+    init: true
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      APP_BIND_HOST: 0.0.0.0
+      AGENT_BIND_HOST: 0.0.0.0
+      DATA_DIR: /var/lib/monitoring
+      DATABASE_PATH: /var/lib/monitoring/monitoring.sqlite
+      BACKUP_DIR: /var/lib/monitoring/backups
+      ARTIFACT_CACHE_DIR: /var/lib/monitoring/artifact-cache
+      AGENT_ARTIFACTS_DIR: /opt/monitoring/artifacts/agent
+      STATIC_DIR: /app/apps/web/dist
+      INSTALLATION_METHOD: "${INSTALLATION_METHOD:-docker-compose}"
+      ALLOW_INSECURE_HTTP: "${ALLOW_INSECURE_HTTP:-false}"
+    ports:
+      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:3001:3001"
+    volumes:
+      - monitoring-data:/var/lib/monitoring
+      - monitoring-artifact-cache:/var/lib/monitoring/artifact-cache
+      - ./artifacts/agent:/opt/monitoring/artifacts/agent:ro
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "bun",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/v1/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "1.0"
+    stop_grace_period: 30s
+
+  provisioner:
+    <<: *monitoring-image
+    profiles: ["provisioning"]
+    restart: unless-stopped
+    init: true
+    depends_on:
+      app:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      DATA_DIR: /var/lib/monitoring
+      DATABASE_PATH: /var/lib/monitoring/monitoring.sqlite
+      ARTIFACT_CACHE_DIR: /var/lib/monitoring/artifact-cache
+      AGENT_ARTIFACTS_DIR: /opt/monitoring/artifacts/agent
+      PROVISIONING_ARTIFACTS_DIR: /opt/monitoring/artifacts/agent
+      PROVISIONING_KEY_DIR: /run/ssh-keys
+    command: ["bun", "apps/server/dist/provisioner.js"]
+    volumes:
+      - monitoring-data:/var/lib/monitoring
+      - monitoring-artifact-cache:/var/lib/monitoring/artifact-cache:ro
+      - ./artifacts/agent:/opt/monitoring/artifacts/agent:ro
+      - "${PROVISIONING_KEY_DIR:-/etc/monitoring/ssh-keys}:/run/ssh-keys:ro"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    networks: [default]
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.5"
+
+  backup-worker:
+    <<: *monitoring-image
+    profiles: ["backup"]
+    restart: unless-stopped
+    init: true
+    depends_on:
+      app:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      DATA_DIR: /var/lib/monitoring
+      DATABASE_PATH: /var/lib/monitoring/monitoring.sqlite
+      BACKUP_DIR: /var/lib/monitoring/backups
+    command: ["bun", "apps/server/dist/backup-worker.js"]
+    volumes:
+      - monitoring-data:/var/lib/monitoring
+      - monitoring-backups:/var/lib/monitoring/backups
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.5"
+
+volumes:
+  monitoring-data:
+  monitoring-artifact-cache:
+  monitoring-backups:
