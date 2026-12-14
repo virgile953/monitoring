@@ -76,6 +76,15 @@ listens on port 3000 and the agent ingress on 3001. Public registration is disab
 Install for production: start with [docs/installation.md](docs/installation.md). The supported
 paths are Docker Compose and native Linux with systemd, and each has a complete walkthrough.
 
+## Release and distribution
+
+Server and agent versions are independent (`version.json`). Local packaging, signed release
+catalogs, checksums, SPDX SBOMs, production container template and native archives are implemented
+without requiring official infrastructure. No official images or releases have been published yet;
+official source publication is reserved for Phase 8C. See [docs/releases.md](docs/releases.md),
+[docs/release-engineering.md](docs/release-engineering.md), [docs/upgrading.md](docs/upgrading.md)
+and [docs/software-updates.md](docs/software-updates.md).
+
 ## Commands
 
 ```bash
@@ -97,6 +106,12 @@ bun run check:full       # check plus race detector and Playwright
 bun run db:generate      # generate a Drizzle migration from schema changes
 bun run db:migrate       # apply pending migrations
 bun run agent:build      # Go agent release for linux amd64 + arm64
+bun run release:build    # signed server + agent release set into isolated output
+bun run release:dry-run  # preflight + ephemeral-test-key build and verification (no publication)
+bun run release:verify   # verify checksums, signatures, metadata, SBOM and completeness
+bun run release:rehearse # complete isolated local release/update rehearsal
+bun run test:release     # release engineering and versioning tests
+bun run test:docker:upgrade # two-version Docker upgrade preservation smoke test
 bun run agent:dev        # run the agent against a local server
 bun run seed:simulator   # seed a development database with simulated machines
 ```
@@ -158,6 +173,13 @@ redistributing the project.
 - [Operations runbook](docs/operations.md)
 - [Agent protocol](docs/agent-protocol.md)
 - [Agent compatibility policy](docs/agent-compatibility.md)
+- [Versioning](docs/versioning.md)
+- [Releases](docs/releases.md)
+- [Release engineering](docs/release-engineering.md)
+- [Software updates](docs/software-updates.md)
+- [Update sources and offline operation](docs/update-sources.md)
+- [Upgrading](docs/upgrading.md)
+- [Rollback](docs/rollback.md)
 - [Security](docs/security.md)
 - [Backups and recovery](docs/backups.md)
 - [Benchmarks](docs/benchmarks.md)

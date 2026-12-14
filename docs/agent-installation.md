@@ -158,3 +158,15 @@ To re-enroll after a purge, create a new token.
 
 Do not disable TLS verification or weaken the unit's sandbox to work around a connection problem.
 Fix the origin, certificate or firewall instead.
+
+## Release discovery and verified updates
+
+Agents continue to install and update through the existing enrollment/signed-release mechanism.
+Operators can additionally configure a local operator artifact directory or a configured signed
+HTTP release catalog in **Settings → Software updates** to discover compatible releases, download
+and verify artifacts into the persistent cache, preview eligible machines and start the existing
+rollout workflow. Monitoring-only installations can inspect versions and obtain verified artifacts
+for manual installation without acquiring remote management capabilities. Offline installations can
+import signed releases from the read-only operator artifact directory. See
+[software-updates.md](software-updates.md), [update-sources.md](update-sources.md) and
+[upgrading.md](upgrading.md).

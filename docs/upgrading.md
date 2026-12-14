@@ -1,0 +1,102 @@
+# Upgrading servers and agents
+
+## Before upgrading
+
+1. Open **Settings → Backups** and create and verify a SQLite backup. Database migrations are
+   additive and run at server startup but rollback of an older server against a newer schema is not
+   supported.
+2. Check **Settings → Software updates** for the installed version, latest compatible version for the
+   selected channel, release notes, database migration implications, required operator actions,
+   installation-specific instructions and rollback requirements.
+3. Read [releases.md](releases.md) and ensure the target image/archive is from a trusted signed release
+   source. Official public artifacts are unavailable until Phase 8C; use locally built/private images
+   and operator-signed releases for now.
+
+## Docker Compose upgrade
+
+Use `deploy/docker/compose.production.yaml` with prebuilt images (no source build required). Pin the
+target image/version in the deployment environment, keep persistent named volumes for database,
+backups and verified artifact cache, and keep operator artifacts mounted read-only:
+
+```bash
+# 1. Create and verify a backup in the dashboard (Backups page).
+export MONITORING_IMAGE="<registry-or-local-image>"
+export MONITORING_VERSION="<target-version>"
+docker compose -f deploy/docker/compose.production.yaml pull
+docker compose -f deploy/docker/compose.production.yaml up -d
+docker compose -f deploy/docker/compose.production.yaml ps
+# Optional worker profiles:
+docker compose -f deploy/docker/compose.production.yaml --profile provisioning --profile backup up -d
+```
+
+The dashboard listener and agent ingress stay separate listeners; the optional provisioning worker
+uses the same versioned application image with a separate process/entrypoint and read-only artifact
+access. Do not mount the Docker socket or run privileged containers. Migrations run at server
+startup and readiness is reported by `/api/v1/ready`. Worker startup should follow database
+migrations; workers are optional and ordinary monitoring needs no SSH keys. Verify `/api/v1/ready`,
+authentication, machine identities, configuration revisions, release inventory and artifact cache
+after replacement. The local development workflow (`deploy/docker/compose.yaml`, image
+`monitoring:local`, local build context) remains supported.
+
+## Dokploy upgrade
+
+Dokploy remains a deployment-platform wrapper around a container image and persistent volume.
+Update the application image tag to the target version in Dokploy, keep the persistent volume at
+`/var/lib/monitoring` and the read-only operator artifact mount at
+`/opt/monitoring/artifacts/agent`, create a backup first, then trigger redeploy using Dokploy's
+existing UI/API. If configured, `DEPLOYMENT_ADMIN_URL` provides a direct link from the Software
+updates server panel; the monitoring dashboard never executes Dokploy commands, stores Dokploy
+credentials or needs a Docker socket. Native archives are not used for Dokploy; use the container
+image.
+
+## Native Linux upgrade
+
+Native deployment uses a runtime-dependent prebuilt archive (requires Bun >= 1.3; not a standalone
+executable). Obtain a verified archive and metadata, validate checksums/signatures, back up the
+database, stop the service, replace the application directory while preserving `DATA_DIR`,
+`DATABASE_PATH`, `BACKUP_DIR`, `ARTIFACT_CACHE_DIR`, configuration/env and read-only artifacts, then
+start and verify:
+
+```bash
+sha256sum -c checksums.txt
+tar -xzf monitoring-server-linux-amd64.tar.gz
+sudo systemctl stop monitoring
+# Replace application files only; keep persistent data, env and artifact directories.
+sudo systemctl start monitoring
+sudo systemctl status monitoring
+curl -fsS http://127.0.0.1:3000/api/v1/ready
+```
+
+Run the provisioning and backup workers as their own services/processes using the same release
+version; keep migrations ordered before worker startup.
+
+## Agent updates
+
+Existing signed release inventory, per-machine update/reinstall/rollback and canary-first rollout
+through SSH provisioning remain the execution mechanism. Software updates adds discovery,
+compatibility, artifact preparation and preview entry points. A machine can be updated through:
+
+- **Software updates → Agents**: filter/select eligible machines, review the authoritative preview
+  (target versions, architecture distribution, eligible/offline/unsupported/manual/up-to-date
+  machines, required verified artifacts, rollback targets), choose a canary, start the existing
+  rollout workflow and follow progress in **Agent versions → Rollouts**.
+- **Agent versions**: existing release/fleet/rollout views for single or multiple machines, pause/
+  resume/cancel/retry-failed and supported rollback.
+- **Manual update**: machines without SSH management (or monitoring-only installations) remain
+  visible with accurate reasons; download a compatible verified artifact and update manually using
+  the existing agent installation procedure. The dashboard does not implement privileged agent
+  self-update or automatic unattended fleet updates by default.
+
+Successful update verification uses the existing authenticated agent session and fresh telemetry;
+artifact transfer/service restart alone is not success. Machine identity, enrollment credentials,
+local configuration, centrally managed configuration/revision state, local restrictions and buffering
+are preserved. Offline/disconnect/worker-restart/server-restart/missing-artifact/verification-failure
+outcomes stay explicit and observable; destructive retries are not automatic.
+
+## Rollback
+
+Application rollback after a newer schema migration requires restoring the pre-upgrade SQLite backup
+before starting the older server image/archive. Do not start an older server automatically against
+an incompatible newer schema. Agent rollback uses retained signed artifacts and the existing rollout
+rollback controls where supported; the verified cache protects active and known rollback artifacts
+from removal. See [rollback.md](rollback.md).

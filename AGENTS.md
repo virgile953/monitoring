@@ -128,6 +128,24 @@ agents receive the legacy empty `config` object and keep local settings. See
   features, and use `bun run benchmark:configuration` for configuration-specific
   performance claims. Keep expensive benchmarks/soak separate from `bun run check`.
 
+## Release engineering and software updates
+
+`version.json` owns independent server, agent, API, protocol, migration and release schema versions;
+do not force an agent release for an unrelated frontend change or reset agent lineage. Preserve the
+legacy agent manifest signature bytes (`JSON.stringify(manifest.releases)`) and use the versioned
+signed release catalog envelope for new metadata. Release scripts/CI must never publish, push tags,
+push commits or require production signing keys during Phase 8A/8B. Verify artifacts before
+promotion, use atomic cache downloads and never delete operator-supplied, pinned, active rollout or
+rollback artifacts. Software updates belongs under `apps/server/src/services/software-updates/` with
+thin routes, additive migrations, centralized permissions/audit, demo guards and reuse of existing
+`AgentReleaseService`/`RolloutService`/provisioning inventory. Update route policy and inventory for
+every route. Keep docs `versioning.md`, `releases.md`, `release-engineering.md`,
+`software-updates.md`, `update-sources.md`, `upgrading.md`, `rollback.md`, `release-signing.md`,
+`docker.md`, `native-installation.md`, `configuration.md`, `permissions.md`, `architecture.md` and
+`limitations.md` consistent with behavior. Release verification: `bun run test:release`,
+`bun run release:dry-run`, `bun run release:verify`, `bun run release:rehearse`,
+`bun run test:docker:upgrade`.
+
 ## Demonstration mode
 
 `DEMO_MODE=true` runs against synthetic data. HTTP mutations are default-deny

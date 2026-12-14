@@ -311,3 +311,26 @@ configurable interval with bounded offset/jitter, reports RTT min/avg/max, jitte
 path information, and never receives credentials for another agent. The server deduplicates raw
 observations, keeps the newest current cell, rolls data up to 5m/1h/1d, and renders a directional
 matrix. Missing/stale pairs are shown as such rather than fabricated as healthy.
+
+## Release and software update architecture
+
+Release engineering is isolated in Bun/TypeScript scripts (`scripts/lib/release*.ts`,
+`scripts/lib/sbom.ts`, `scripts/release-cli.ts`, `scripts/release-rehearsal.ts`) and shares semantic
+version and catalog contracts through `packages/shared/src/semver.ts` and
+`packages/shared/src/releases.ts`. `version.json` owns independent server/agent/API/protocol/
+migration/schema versions; runtime build information is exposed at authenticated
+`/api/v1/system/build-info`. Signed agent manifests preserve the historical Ed25519 bytes; release
+catalogs use a versioned signed envelope.
+
+Software updates lives in `apps/server/src/services/software-updates/` (settings, discovery,
+catalog validation, pure compatibility resolver, verified artifact cache, service façade) with thin
+routes in `apps/server/src/modules/software-updates/routes.ts` and additive persistence migration
+`0011_software_updates`. Verified agent artifacts register into the existing canonical
+`AgentReleaseService`/`agent_releases` inventory and deployment execution reuses `RolloutService`,
+provisioning jobs, SSH management metadata, policy checks and audit. The web UI is a dedicated
+`apps/web/src/features/software-updates/` feature under `Settings → Software updates`; existing
+Agent versions/deployments views remain the operational execution/history surfaces. Container
+distribution uses one versioned image with explicit worker entrypoints, a separate writable cache
+volume and a read-only operator artifact mount, without Docker socket access or privileged mode.
+See [software-updates.md](software-updates.md), [release-engineering.md](release-engineering.md)
+and [docker.md](docker.md).

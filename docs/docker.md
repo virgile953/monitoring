@@ -174,3 +174,33 @@ bun run test:docker -- --skip-build --image=monitoring:ci
 
 The test never publishes images and never contacts monitored machines. It requires a working local
 Docker daemon. CI runs it in the container job after the normal image build.
+
+## Production distribution images and Compose template
+
+Local development still uses `deploy/docker/compose.yaml` with `monitoring:local` and the local build
+context. Production distribution uses prebuilt versioned images and
+`deploy/docker/compose.production.yaml`; it requires no source checkout, Bun, Go or frontend build on
+the operator host. Pin `MONITORING_IMAGE` and `MONITORING_VERSION` in the environment (generic
+placeholders until Phase 8C registry ownership is chosen; no public image is claimed to exist yet):
+
+```bash
+export MONITORING_IMAGE="<registry-or-local-image>"
+export MONITORING_VERSION="<version>"
+docker compose -f deploy/docker/compose.production.yaml pull
+docker compose -f deploy/docker/compose.production.yaml up -d
+```
+
+The production template persists SQLite data, backups and the verified artifact cache in named
+volumes, mounts operator-supplied signed artifacts read-only at `/opt/monitoring/artifacts/agent`,
+keeps the shell-independent runtime artifacts cache writable only for the app (read-only for the
+optional provisioner), supports operating modes and optional `provisioning`/`backup` profiles using
+the same versioned image with explicit commands, and never mounts `/var/run/docker.sock` or requires
+privileged mode. Set `INSTALLATION_METHOD=docker-compose` for installation-specific guidance.
+
+The image is built for `linux/amd64` and `linux/arm64` with OCI labels (title, version, revision,
+created, source, license only when determined) and uses the pinned reviewed base image digest by
+default (`oven/bun:1.4-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b`).
+Cross-compilation is not a runtime test: architecture-specific runtime verification is separate
+(CI builds multi-arch without publishing; local `test:docker`/`test:docker:upgrade` exercise the
+container runtime on the local architecture). See [upgrading.md](upgrading.md) and
+[rollback.md](rollback.md) for upgrade and rollback behavior.

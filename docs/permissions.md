@@ -100,3 +100,17 @@ and the failure/completion is audited.
 
 The dashboard shows the configured operating mode and enabled features (`GET /api/v1/system/mode`,
 Settings → General). There is no enterprise RBAC hierarchy; viewer/admin roles remain intentional.
+
+## Software updates permissions
+
+Version availability, release metadata/details and cache inventory are readable by authenticated
+users including viewers. Manual discovery checks and agent update previews require an administrator;
+mutating actions require an administrator and the existing fresh-session requirement where
+sensitive: release source/channel/settings changes, local signed release import, artifact download
+control/cancel/retry/pin/remove, retention enforcement and starting agent update rollouts. Removing
+operator-supplied artifacts, bypassing protected rollback artifacts or editing trusted signing keys
+from ordinary dashboard requests is rejected. Route classification is recorded for every route in
+`tests/route-policy.ts` and verified by `tests/route-inventory.test.ts`; demo mode guards and
+`assertExternalExecutionAllowed` remain at execution boundaries. Audit records cover settings/source/
+channel changes, manual checks, downloads, imports, removals, pinning, verification failures and
+rollout initiation/cancellation without logging credentials or authorization headers.

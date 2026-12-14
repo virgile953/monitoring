@@ -230,3 +230,22 @@ ownership.
 
 Startup fails with a `ConfigError` naming the variable when a URL, port, directory, log level or
 password is invalid. `bun run setup` checks the same rules before creating a local installation.
+
+## Release and software update configuration
+
+| Variable                                                                                                                                                      | Purpose                                                                                  | Default                             |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | ----------------------------------- |
+| `ARTIFACT_CACHE_DIR`                                                                                                                                          | Persistent verified artifact cache directory                                             | `DATA_DIR/artifact-cache`           |
+| `RELEASE_CATALOG_PUBLIC_KEY`                                                                                                                                  | Trusted Ed25519 public key PEM or file path for signed release catalogs                  | fallback `AGENT_SIGNING_PUBLIC_KEY` |
+| `UPDATE_SOURCE_URL`                                                                                                                                           | Environment override forcing a configured signed HTTP catalog URL                        | unset                               |
+| `UPDATE_SOURCE_NAME`                                                                                                                                          | Display name for environment-forced source                                               | hostname                            |
+| `UPDATE_OFFLINE`                                                                                                                                              | Environment override forcing offline update mode                                         | `false`                             |
+| `UPDATE_ALLOW_INSECURE_HTTP`                                                                                                                                  | Test-only override permitting HTTP release sources (production otherwise requires HTTPS) | `false`                             |
+| `OFFICIAL_RELEASE_SOURCE_URL`                                                                                                                                 | Explicit official release source (unavailable in Phase 8C until configured)              | unset                               |
+| `DEPLOYMENT_ADMIN_URL`                                                                                                                                        | Optional link for Dokploy/installation administration guidance                           | unset                               |
+| `INSTALLATION_METHOD`                                                                                                                                         | Guidance mode: `docker-compose`, `dokploy`, `native-linux`, `development`, `unknown`     | inferred dev/unknown                |
+| `MONITORING_VERSION`, `MONITORING_BUILD_COMMIT`, `MONITORING_BUILD_TIMESTAMP`, `MONITORING_BUILD_CHANNEL`, `MONITORING_RELEASE_ID`, `MONITORING_VERSION_FILE` | Build metadata populated by packaged releases; development values when absent            | `version.json` / development        |
+
+Environment source/offline settings take precedence over dashboard-managed update preferences and
+are reported as overrides; trusted signing keys are never editable in the dashboard. Changing update
+preferences never starts a deployment. See [update-sources.md](update-sources.md) for source behavior and [versioning.md](versioning.md) for build metadata.

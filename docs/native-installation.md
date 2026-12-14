@@ -189,3 +189,17 @@ sudo systemctl daemon-reload
 Keep `/var/lib/monitoring` if you may reinstall. Removing it permanently deletes the database,
 backups and agent artifacts. The application user and `/etc/monitoring/monitoring.env` can be
 removed after the data has been archived.
+
+## Prebuilt native archives
+
+Prebuilt native server archives (`monitoring-server-linux-amd64.tar.gz` and
+`monitoring-server-linux-arm64.tar.gz`) are supported distribution artifacts alongside systemd
+templates. Archives are runtime-dependent and require Bun >= 1.3 on the host; they are not standalone
+executables. They include the compiled server, provisioning worker, backup worker, compiled frontend,
+migrations, deployment templates, environment example and version metadata, but no databases,
+secrets, local environment files, private keys or backups. Verify `checksums.txt`, signatures and
+metadata with the release verification command before extracting; keep persistent `DATA_DIR`,
+`DATABASE_PATH`, `BACKUP_DIR` and `ARTIFACT_CACHE_DIR` outside the application directory. Upgrade
+procedure and rollback backup requirement are documented in [upgrading.md](upgrading.md) and
+[rollback.md](rollback.md). Official published archives are reserved for Phase 8C; build locally or
+import signed private releases until configured.

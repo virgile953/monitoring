@@ -83,3 +83,21 @@ For a privately signed build, generate an Ed25519 keypair, sign the manifest wit
 `AGENT_SIGNING_PRIVATE_KEY`, and configure the corresponding public key in the server's
 `AGENT_SIGNING_PUBLIC_KEY`. An unsigned manifest is intended only for local development
 and tests; production startup and sync will not trust it.
+
+## Release catalog signing and Phase 8A/8B test identities
+
+The existing agent release manifest signature remains unchanged: Ed25519 over the UTF-8 bytes of
+`JSON.stringify(manifest.releases)` in `manifest.json`; all supported historical manifests continue
+to verify. The new release catalog (`release-catalog.json`) is a versioned signed envelope
+(`schemaVersion: 1`, `payload`, `signature`, optional `signingKeyId`) with Ed25519 over the UTF-8
+bytes of `JSON.stringify(payload)`. Both use Node's established crypto implementation. The server
+trusts operator-configured `RELEASE_CATALOG_PUBLIC_KEY` (fallback `AGENT_SIGNING_PUBLIC_KEY`); the
+dashboard never edits signing keys. Custom forks and operator-owned identities work with explicitly
+configured public keys and local/private sources.
+
+Local dry runs, CI dry runs and `release:rehearse` generate ephemeral test-only Ed25519 keys in
+memory/temporary directories and never commit or log private key material. Test identities never
+establish production trust. Production publication, official signing identity, public verification
+key, key custody/rotation procedure and release approval process remain Phase 8C maintainer decisions;
+do not paste private keys into chat or source. See [release-engineering.md](release-engineering.md)
+and [releases.md](releases.md).

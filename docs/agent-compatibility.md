@@ -169,3 +169,12 @@ error suggesting an explicit worktree or fetching the required history.
 
 When a future release changes any of these points, this document and the contract
 fixtures must change together.
+
+## Release discovery compatibility
+
+Software update compatibility is computed independently from deployment eligibility and from agent
+protocol v1: installed/available versions, Linux platform/architecture, channel semantics, minimum
+server version, protocol range, artifact availability/verification and existing management
+eligibility are evaluated by a pure resolver. Existing previous/current agent binaries and signed
+manifests continue to verify and operate; no protocol version is incremented merely for software
+version changes. See [software-updates.md](software-updates.md) and [versioning.md](versioning.md).

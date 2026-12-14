@@ -1,0 +1,98 @@
+# Release engineering
+
+## Commands
+
+All release commands are Bun/TypeScript scripts under `scripts/` and accept isolated output
+directories (`--out` or `--output`). They never push tags, publish images or create GitHub releases.
+
+```bash
+bun run release:build [--component server|agent|all] [--version <semver>] [--channel stable|beta] --out <dir>
+bun run release:build:server --out <dir>
+bun run release:build:agent --out <dir>
+bun run release:package --component all --out <dir>
+bun run release:manifest --release <release-directory>
+bun run release:verify <release-directory> --key <public-key.pem>
+bun run release:dry-run [--component all|server|agent] [--version <semver>] [--channel stable|beta] --out <dir>
+bun run release:rehearse
+bun run test:release
+```
+
+`release:manifest` re-signs an existing catalog after explicit metadata follow-up (requires
+`RELEASE_SIGNING_PRIVATE_KEY`). `release:build` uses `RELEASE_SIGNING_PRIVATE_KEY` (or
+`RELEASE_CATALOG_PRIVATE_KEY`/`AGENT_SIGNING_PRIVATE_KEY`), and refuses an unsigned official build.
+`--ephemeral-key`/dry-run generate an in-memory test-only Ed25519 key and write a public key file for
+verification; the private key is never written to disk, printed or committed. `--allow-dirty` marks
+the output development/non-official. Existing non-empty output is never overwritten without an
+explicit `--force` limited to that directory.
+
+## Release layout
+
+```text
+dist/releases/
+├── server/<version>/
+│   ├── monitoring-server-linux-amd64.tar.gz
+│   ├── monitoring-server-linux-arm64.tar.gz
+│   ├── compose.yaml
+│   ├── env.example
+│   ├── server-manifest.json
+│   ├── release-catalog.json
+│   ├── sbom.spdx.json
+│   └── checksums.txt
+└── agent/<version>/
+    ├── monitoring-agent-linux-amd64
+    ├── monitoring-agent-linux-arm64
+    ├── manifest.json
+    ├── release-catalog.json
+    ├── sbom.spdx.json
+    └── checksums.txt
+```
+
+The agent layout preserves the existing installer/release-manifest integration
+(`manifest.json` with the historical Ed25519 signature over UTF-8 `JSON.stringify(releases)`) while
+adding the versioned signed catalog envelope. Server native archives contain compiled server,
+provisioning worker and backup-worker bundles, compiled frontend, migrations, systemd templates,
+`env.example`, launcher `bin/monitoring-server`, and `RELEASE.json`; they do not contain databases,
+`.env`, keys, credentials, backups, logs, source maps or development dependencies. Native archives
+are runtime-dependent and require Bun >= 1.3 on the host; they are not standalone executables.
+
+## Signing and integrity
+
+Ed25519 is used with Node's established crypto implementation. Signature bytes are never invented:
+the legacy agent manifest signs `JSON.stringify(manifest.releases)` exactly as before, and the new
+release catalog envelope (`schemaVersion`, `payload`, `signature`) signs the UTF-8 bytes of
+`JSON.stringify(payload)`. Verification checks the signature over the raw payload before trusting
+metadata, validates semver/channels, expected component/platform/architecture, artifact filename
+containment, size and SHA-256 checksums, SBOM presence, required files and complete release sets.
+Modifying an artifact, metadata, signature, signing identity or omitting a file causes an actionable
+verification error. Unsigned production artifacts and unsigned legacy manifests are rejected unless
+an explicit development `--allow-unsigned` is used. Operator-owned signing identities are supported:
+configure the operator public key and trust it explicitly; no official project key is required.
+
+## SBOM and reproducibility
+
+`sbom.spdx.json` is generated as SPDX-2.3 JSON covering server/runtime and frontend dependency
+manifests and Go agent module information from `go version -m` (no external tool is required; the
+generation command is built into `release:build`). The tooling is isolated in `scripts/lib/sbom.ts`
+and `scripts/lib/release-build.ts`, not shipped in the runtime server image.
+
+Reproducibility controls: frozen Bun dependencies, committed Go module checksums (`go.sum`),
+static Go builds (`CGO_ENABLED=0`, `-trimpath`, `-buildvcs=false`), deterministic file ordering,
+archive permissions and normalized mtimes, and `SOURCE_DATE_EPOCH` (or Git commit timestamp) used
+for build metadata and archive mtimes. Two isolated builds of the same commit with the same
+`SOURCE_DATE_EPOCH` produce identical checksums for the Go agent binaries, server archives and
+release metadata. The Go toolchain is expected to be the same version; variation in Bun/Node or
+Go toolchain versions, container base image digests or dependency install state can change output
+bytes and is not claimed to be byte-reproducible. Container images are reproducible only in the
+sense of pinned inputs and normalized build args; OCI configs can vary by builder timestamps unless
+the builder honors `SOURCE_DATE_EPOCH` and `--rewrite-timestamp`/provenance settings.
+
+## Preflight and CI
+
+`release:dry-run` runs protocol compatibility preflight, builds the requested components with
+temporary test identity into an isolated directory, verifies the complete set and cleans up
+temporary output unless `--keep` or an explicit output path was requested. Workflows
+`release-verify.yml`, `release-dry-run.yml`, `release-agent.yml` and `release-server.yml` are
+manually triggered (or verification on PR/push) and never publish. They use ephemeral test keys by
+default, upload review artifacts for a bounded retention period, require no production secrets and
+use read-only `contents` permissions. Production publication, official signing keys, official
+container registry namespace and official release source remain Phase 8C maintainer decisions.

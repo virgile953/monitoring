@@ -118,3 +118,27 @@ enabled or presented as complete.
   window if a much larger database must be pruned.
 - There is no Redis or multi-node ingestion tier. That is intentional for 5-20 machines; adding one
   requires a demonstrated scaling need.
+
+## Release and update limitations (Phase 8A/8B)
+
+- Official public container images, registry namespace, public GitHub releases/tags, official
+  release source and production signing identity are not published configured services in Phase
+  8A/8B; they are explicitly reserved for Phase 8C. Placeholder registry strings are documentation
+  placeholders only.
+- The dashboard never self-updates the server, does not mount the Docker socket, does not execute
+  Dokploy commands or store Dokploy credentials, and provides installation-specific manual guidance
+  plus verified artifact preparation instead.
+- Automatic agent installation is disabled by default and automatic unattended fleet updates are not
+  performed; rollouts reuse explicit administrator actions, canary support and existing provisioning
+  policy. There is no privileged agent self-updater during this phase.
+- Native Linux archives are runtime-dependent Bun >= 1.3 archives, not self-contained executables.
+- Reproducibility is verified for Go agent binaries and normalized server archives with fixed
+  toolchains and `SOURCE_DATE_EPOCH`; container image config digests and differing toolchain/base
+  versions are not claimed byte-identical. SBOM covers dependency/manifests and Go module metadata
+  without external SBOM tooling; container OS package SBOM coverage depends on the base image and is
+  not claimed as complete.
+- Windows agents, Kubernetes deployment, APT/RPM repository publication, generic remote shell and
+  unattended production publication remain out of scope.
+- No open-source license has been selected yet; Phase 8C maintainers must decide license, repository
+  namespace/visibility, security reporting channel, signing key custody/rotation and release
+  approval process before official publication.
