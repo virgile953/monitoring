@@ -415,7 +415,18 @@ export class SoftwareUpdatesService {
           machine.sshCredentialRef &&
           machine.sshHostKeyFingerprint,
       )
-      const artifactReady = Boolean(artifactRow?.status === 'ready' && artifactRow.filePresent)
+      const artifactReady = Boolean(
+        matchingRelease &&
+          matchingRelease.protocolVersion === machine.protocolVersion &&
+          resolution.release?.artifacts.some(
+            (a) =>
+              a.architecture === architecture &&
+              a.checksum === matchingRelease.checksum &&
+              a.sizeBytes === matchingRelease.sizeBytes,
+          ) &&
+          (this.releases.isArtifactVerified(matchingRelease) ||
+            this.releases.verifyArtifact(matchingRelease)),
+      )
       const eligibility = resolveDeploymentEligibility({
         operatingMode: this.config.operatingMode,
         provisioningEnabled: this.config.provisioningEnabled,
@@ -424,7 +435,7 @@ export class SoftwareUpdatesService {
         online: machine.status === 'online' || machine.status === 'degraded',
         activeJobStatus: activeJob?.status ?? null,
         artifactReady,
-        compatible: resolution.compatible,
+        compatible: resolution.compatible && resolution.state === 'update_available',
         demoMode: this.config.demoMode,
       })
       return {
@@ -782,7 +793,18 @@ export class SoftwareUpdatesService {
           machine.sshCredentialRef &&
           machine.sshHostKeyFingerprint,
       )
-      const artifactReady = Boolean(artifactRow?.status === 'ready' && artifactRow.filePresent)
+      const artifactReady = Boolean(
+        matchingRelease &&
+          matchingRelease.protocolVersion === machine.protocolVersion &&
+          resolution.release?.artifacts.some(
+            (a) =>
+              a.architecture === architecture &&
+              a.checksum === matchingRelease.checksum &&
+              a.sizeBytes === matchingRelease.sizeBytes,
+          ) &&
+          (this.releases.isArtifactVerified(matchingRelease) ||
+            this.releases.verifyArtifact(matchingRelease)),
+      )
       const eligibility = resolveDeploymentEligibility({
         operatingMode: this.config.operatingMode,
         provisioningEnabled: this.config.provisioningEnabled,
@@ -791,7 +813,7 @@ export class SoftwareUpdatesService {
         online: machine.status === 'online' || machine.status === 'degraded',
         activeJobStatus: activeJob?.status ?? null,
         artifactReady,
-        compatible: resolution.compatible,
+        compatible: resolution.compatible && resolution.state === 'update_available',
         demoMode: this.config.demoMode,
       })
       return {
@@ -825,6 +847,9 @@ export class SoftwareUpdatesService {
         .map((target) => ({
           id: target.machineId,
           installed: target.installedVersion,
+          releaseId: target.releaseId,
+          architecture: target.architecture,
+          os: target.os,
           online: target.online,
           eligible: target.deploymentEligible,
           state: target.updateState,
@@ -853,8 +878,7 @@ export class SoftwareUpdatesService {
       }))
     return {
       version: entry.version,
-      releaseInventoryId:
-        verifiedReleases.find((release) => release.version === entry.version)?.id ?? null,
+      releaseInventoryId: targets.find((target) => target.deploymentEligible)?.releaseId ?? null,
       channel: entry.channel,
       fingerprint: createHash('sha256').update(canonical).digest('hex'),
       generatedAt,

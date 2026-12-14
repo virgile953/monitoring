@@ -235,10 +235,16 @@ export function registerSoftwareUpdateRoutes(app: Hono<AppEnv>, deps: AppDepende
             409,
           )
         }
+        const releaseByMachine = new Map(
+          current.targets
+            .filter((t) => t.deploymentEligible && t.releaseId)
+            .map((t) => [t.machineId, t.releaseId!]),
+        )
         const rollout = await services.rollouts.create({
           name: body.name,
           releaseId: current.releaseInventoryId,
-          machineIds: body.machineIds ?? current.targets.map((target) => target.machineId),
+          releaseByMachine,
+          machineIds: [...releaseByMachine.keys()],
           canaryMachineId: body.canaryMachineId ?? null,
           stopOnFailure: body.stopOnFailure,
           actor: actorOf(c),

@@ -37,6 +37,7 @@ export class RolloutService {
 
   async create(input: {
     name?: string
+    releaseByMachine?: ReadonlyMap<string, string>
     releaseId: string
     machineIds: string[]
     canaryMachineId?: string | null
@@ -55,16 +56,39 @@ export class RolloutService {
       .where(eq(agentReleases.id, input.releaseId))
       .get()
     if (!release) throw new RolloutError('release_not_found', 'Agent release not found', 404)
-    const preview = this.releases.preview({
-      releaseId: input.releaseId,
-      machineIds: input.machineIds,
+    const plan = input.releaseByMachine
+    const groups = plan ? [...new Set(plan.values())] : [input.releaseId]
+    const candidates = groups.flatMap((releaseId) => {
+      const artifact = this.releases.get(releaseId)
+      if (
+        !artifact ||
+        artifact.version !== release.version ||
+        (plan && !this.releases.verifyArtifact(artifact))
+      )
+        throw new RolloutError(
+          'stale_preview',
+          'Release changed. Review the deployment again.',
+          409,
+        )
+      const preview = this.releases.preview({
+        releaseId,
+        machineIds: plan
+          ? [...plan].filter(([, id]) => id === releaseId).map(([id]) => id)
+          : input.machineIds,
+      })
+      return [...preview.eligible, ...(input.deferOffline ? preview.offline : [])]
     })
-    const eligible = new Map(
-      [...preview.eligible, ...(input.deferOffline ? preview.offline : [])].map((machine) => [
-        machine.machineId,
-        machine,
-      ]),
+    const eligible = new Map(candidates.map((machine) => [machine.machineId, machine]))
+    if (
+      plan &&
+      (eligible.size !== plan.size ||
+        candidates.some((m) => !plan.has(m.machineId) || m.agentVersion === release.version))
     )
+      throw new RolloutError(
+        'stale_preview',
+        'Target eligibility changed. Review the deployment again.',
+        409,
+      )
     if (!eligible.size) {
       throw new RolloutError(
         'no_eligible_machines',
@@ -75,7 +99,7 @@ export class RolloutService {
     const canaryId =
       input.canaryMachineId && eligible.has(input.canaryMachineId)
         ? input.canaryMachineId
-        : preview.canaryMachineId
+        : (candidates.find((m) => m.status !== 'offline')?.machineId ?? null)
     if (input.canaryMachineId && !eligible.has(input.canaryMachineId)) {
       throw new RolloutError('invalid_canary', 'The canary machine is not eligible', 422)
     }
@@ -111,11 +135,16 @@ export class RolloutService {
       for (const machine of ordered) {
         if (machine.agentVersion === release.version) continue
         jobs.push(
-          await this.provisioning.createUpdateJob(machine.machineId, release.id, input.actor, {
-            rolloutId,
-            deferredUntil: machine.status === 'offline' ? (input.deferredUntil ?? null) : null,
-            idempotencyKey: `rollout:${rolloutId}:${machine.machineId}`,
-          }),
+          await this.provisioning.createUpdateJob(
+            machine.machineId,
+            plan?.get(machine.machineId) ?? release.id,
+            input.actor,
+            {
+              rolloutId,
+              deferredUntil: machine.status === 'offline' ? (input.deferredUntil ?? null) : null,
+              idempotencyKey: `rollout:${rolloutId}:${machine.machineId}`,
+            },
+          ),
         )
       }
     } catch (error) {
