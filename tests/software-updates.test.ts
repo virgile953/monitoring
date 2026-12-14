@@ -532,6 +532,13 @@ describe('release discovery, verified cache and existing deployment integration'
       machineIds: [machine.machineId],
     })
     expect(preview.summary.eligible).toBe(1)
+    const recheck = (expiry: number) =>
+      context.services.softwareUpdates.agentUpdatePreview(
+        { version: preview.version, machineIds: [machine.machineId] },
+        expiry,
+      ).fingerprint
+    expect(recheck(preview.expiresAt)).toBe(preview.fingerprint)
+    expect(recheck(preview.expiresAt + 1)).not.toBe(preview.fingerprint)
     expect(preview.requiredArtifacts[0]?.status).toBe('ready')
     expect(preview.releaseInventoryId).toBeTruthy()
     expect(() => context.services.softwareUpdates.agentUpdatePreview({ version: '9.9.9' })).toThrow(

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHmac, randomBytes } from 'node:crypto'
 import type { AppDatabase } from '@monitoring/database'
 import { agentReleases, machines, provisioningJobs } from '@monitoring/database'
 import type {
@@ -39,6 +39,7 @@ export class SoftwareUpdatesService {
   readonly discovery: SoftwareUpdateDiscoveryService
   private timer: ReturnType<typeof setInterval> | null = null
   private started = false
+  private readonly previewKey = randomBytes(32)
 
   constructor(
     private readonly db: AppDatabase,
@@ -786,7 +787,10 @@ export class SoftwareUpdatesService {
     return result
   }
 
-  agentUpdatePreview(input: { version: string; machineIds?: string[] }): {
+  agentUpdatePreview(
+    input: { version: string; machineIds?: string[] },
+    issuedExpiry?: number,
+  ): {
     version: string
     releaseInventoryId: string | null
     channel: ReleaseChannel
@@ -924,6 +928,9 @@ export class SoftwareUpdatesService {
       }
     })
     const canonical = JSON.stringify({
+      channel: settings.agentChannel,
+      serverVersion: buildInfo.version,
+      selected: input.machineIds ? [...input.machineIds].sort() : null,
       version: entry.version,
       releaseId: entry.releaseId,
       metadata: entry,
@@ -945,6 +952,7 @@ export class SoftwareUpdatesService {
         .sort((a, b) => a.id.localeCompare(b.id)),
     })
     const generatedAt = Date.now()
+    const expiresAt = issuedExpiry ?? generatedAt + 10 * 60_000
     const architectures = new Set(targets.map((t) => normalizeArchitecture(t.architecture)))
     const requiredArtifacts = downloads.filter(
       (item) =>
@@ -986,9 +994,12 @@ export class SoftwareUpdatesService {
       version: entry.version,
       releaseInventoryId: targets.find((target) => target.deploymentEligible)?.releaseId ?? null,
       channel: entry.channel,
-      fingerprint: createHash('sha256').update(canonical).digest('hex'),
+      fingerprint: createHmac('sha256', this.previewKey)
+        .update(String(expiresAt))
+        .update(canonical)
+        .digest('hex'),
       generatedAt,
-      expiresAt: generatedAt + 10 * 60_000,
+      expiresAt,
       targets,
       summary: {
         selected: targets.length,

@@ -231,10 +231,13 @@ export function registerSoftwareUpdateRoutes(app: Hono<AppEnv>, deps: AppDepende
     async (c) => {
       try {
         const body = parseBody(applySchema, await c.req.json())
-        const current = updates.agentUpdatePreview({
-          version: body.version,
-          machineIds: body.machineIds,
-        })
+        const current = updates.agentUpdatePreview(
+          {
+            version: body.version,
+            machineIds: body.machineIds,
+          },
+          body.previewExpiresAt,
+        )
         if (body.previewExpiresAt < Date.now()) {
           throw new SoftwareUpdateError(
             'preview_expired',
