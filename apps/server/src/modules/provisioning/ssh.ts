@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { redactText } from '@monitoring/shared/redact.ts'
 
 export interface SshResult {
   code: number
@@ -26,10 +27,7 @@ export function parseCapabilityOutput(output: string): Record<string, string> {
 }
 
 export function redact(value: string): string {
-  return value
-    .replace(/enr_[A-Za-z0-9_-]+/g, 'enr_[redacted]')
-    .replace(/mch_[A-Za-z0-9_-]+/g, 'mch_[redacted]')
-    .replace(/-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----/g, '[redacted key]')
+  return redactText(value)
 }
 
 export async function runCommand(

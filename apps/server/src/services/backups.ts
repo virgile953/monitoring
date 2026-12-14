@@ -1,10 +1,11 @@
 import type { Database } from 'bun:sqlite'
-import { existsSync, mkdirSync, unlinkSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { AppDatabase } from '@monitoring/database'
 import { backups } from '@monitoring/database'
 import type { BackupDTO } from '@monitoring/protocol'
+import { redactText } from '@monitoring/shared/redact.ts'
 import { desc, eq, lt } from 'drizzle-orm'
 import type { AppConfig } from '../config.ts'
 import type { Logger } from '../logger.ts'
@@ -21,7 +22,12 @@ export class BackupService {
     private readonly incidents: IncidentService,
     private readonly logger: Logger,
   ) {
-    mkdirSync(config.backupsDir, { recursive: true })
+    mkdirSync(config.backupsDir, { recursive: true, mode: 0o700 })
+    try {
+      chmodSync(config.backupsDir, 0o700)
+    } catch {
+      // Best effort on filesystems that do not support POSIX modes.
+    }
   }
 
   start(): void {
@@ -84,7 +90,8 @@ export class BackupService {
       this.prune()
       return mapBackup(this.db.select().from(backups).where(eq(backups.id, id)).get()!)
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
+      const rawMessage = error instanceof Error ? error.message : String(error)
+      const message = redactText(rawMessage)
       this.db
         .update(backups)
         .set({ status: 'failed', error: message, verifiedAt: Date.now() })
@@ -102,7 +109,7 @@ export class BackupService {
         context: { trigger },
         cooldownSeconds: 3600,
       })
-      throw error
+      throw new Error(message)
     } finally {
       this.running = false
     }
@@ -135,7 +142,7 @@ export class BackupService {
     ])
     clearTimeout(timer)
     if (exitCode !== 0) {
-      throw new Error(stderr.trim() || `Backup worker exited with code ${exitCode}`)
+      throw new Error(redactText(stderr.trim()) || `Backup worker exited with code ${exitCode}`)
     }
     const line = stdout.trim().split('\n').filter(Boolean).at(-1)
     if (!line) throw new Error('Backup worker returned no result')
@@ -144,8 +151,15 @@ export class BackupService {
       checksum?: string
       sizeBytes?: number
     }
-    if (!result.checksum || !result.integrity || !result.sizeBytes) {
-      throw new Error('Backup worker returned an incomplete result')
+    if (
+      !result.checksum ||
+      !/^[a-f0-9]{64}$/.test(result.checksum) ||
+      !result.integrity ||
+      !result.sizeBytes ||
+      !Number.isInteger(result.sizeBytes) ||
+      result.sizeBytes <= 0
+    ) {
+      throw new Error('Backup worker returned an incomplete or invalid result')
     }
     return {
       integrity: result.integrity,

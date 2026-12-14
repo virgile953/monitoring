@@ -124,6 +124,8 @@ state. See `docs/security-architecture.md` and `docs/permissions.md`.
 - SSRF protections for notifications and synthetic monitors: metadata endpoints are blocked,
   redirects are revalidated hop by hop, and private targets require explicit monitor authorization.
 - Dependency auditing with `bun audit`; update dependencies deliberately and run the full test suite.
+- Secret ownership, storage and rotation are inventoried in [`secrets.md`](./secrets.md). Collected
+  data categories and retention are documented in [`privacy.md`](./privacy.md).
 
 Report a suspected compromise by rotating `BETTER_AUTH_SECRET`, `MACHINE_TOKEN_PEPPER` and
 `ENCRYPTION_KEY` only with a recovery plan: changing the pepper invalidates all machine credentials

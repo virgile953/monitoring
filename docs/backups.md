@@ -6,6 +6,13 @@ The SQLite database contains machine inventory, credentials (hashed), encrypted 
 secrets, historical telemetry, incidents, provisioning metadata, users/sessions and settings. Treat
 every backup as a secret.
 
+**Backups are not encrypted at rest.** They are plain SQLite snapshots protected only by filesystem
+permissions and host access controls. The backup directory is created/restricted to mode `0700` and
+new backup files are mode `0600`, but anyone who can read the file or copy it off the host can read
+the database contents. Encrypted notification settings inside the snapshot still require the
+original `ENCRYPTION_KEY` to decrypt; everything else is readable. Store copies on encrypted
+storage and restrict access accordingly.
+
 Backups are created with SQLite `VACUUM INTO`, not by copying a live database file while ignoring its
 WAL. Each snapshot is opened read-only and checked with `PRAGMA integrity_check`; a SHA-256 checksum,
 size and verification status are recorded. Integrity failure marks the backup failed and raises a
@@ -15,6 +22,8 @@ critical incident.
 - Default schedule: `BACKUP_SCHEDULE_HOURS` (24 hours); retention `BACKUP_RETENTION_DAYS`.
 - Manual backups: **Settings → Backups → Create backup**, or `POST /api/v1/backups`.
 - At least the three newest verified backups are kept even when older than retention.
+- Automatic cleanup only removes verified backups recorded in the database; unrecognized files in
+  the backup directory are never deleted.
 
 Backups are stored locally only. Optional S3-compatible offsite storage is a documented enhancement
 and is not enabled in this version. If you add it, encrypt client-side and do not make it mandatory
@@ -28,6 +37,10 @@ sqlite3 /var/lib/monitoring/backups/<file>.sqlite 'PRAGMA integrity_check;'
 ```
 
 The dashboard also shows checksum and verification status.
+
+The automated test suite restores a synthetic backup into a fresh temporary SQLite path, verifies
+`integrity_check`, and reads back machine/credential rows. The same procedure applies to a real
+backup before overwriting the production database.
 
 ## Restore after central server failure
 

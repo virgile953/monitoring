@@ -1,4 +1,4 @@
-import { redactObject } from '@monitoring/shared/redact.ts'
+import { redactObject, redactText } from '@monitoring/shared/redact.ts'
 import type { LogLevel } from './config.ts'
 
 const LEVELS: Record<LogLevel, number> = { debug: 10, info: 20, warn: 30, error: 40 }
@@ -19,7 +19,7 @@ export function createLogger(level: LogLevel, base: Record<string, unknown> = {}
     const payload = {
       ts: new Date().toISOString(),
       level: entryLevel,
-      msg: message,
+      msg: redactText(message),
       ...(redactObject({ ...base, ...fields }) as Record<string, unknown>),
     }
     const serialized = JSON.stringify(payload)

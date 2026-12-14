@@ -1,6 +1,7 @@
 import { Database } from 'bun:sqlite'
 import { createHash } from 'node:crypto'
-import { createReadStream, statSync } from 'node:fs'
+import { chmodSync, createReadStream, statSync } from 'node:fs'
+import { redactText } from '@monitoring/shared/redact.ts'
 
 const [source, destination] = process.argv.slice(2)
 if (!source || !destination) {
@@ -28,6 +29,7 @@ try {
     verify.close()
   }
   if (integrity !== 'ok') throw new Error(`Backup integrity check failed: ${integrity}`)
+  chmodSync(destination, 0o600)
 
   const hash = createHash('sha256')
   await new Promise<void>((resolve, reject) => {
@@ -44,6 +46,6 @@ try {
     }),
   )
 } catch (error) {
-  console.error(error instanceof Error ? error.message : String(error))
+  console.error(redactText(error instanceof Error ? error.message : String(error)))
   process.exit(1)
 }
