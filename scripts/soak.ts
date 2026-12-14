@@ -36,6 +36,7 @@ const RECONNECT_INTERVAL = clampInt(
   3600,
 )
 const DASHBOARD_CLIENTS = clampInt(flag('dashboards') ?? Bun.env.SOAK_DASHBOARD_CLIENTS, 1, 1, 8)
+const DRAIN_TIMEOUT_MS = clampInt(flag('drain-ms') ?? Bun.env.SOAK_DRAIN_MS, 10_000, 100, 60_000)
 const TELEMETRY_INTERVAL_MS = 1000
 const ADMIN_EMAIL = 'soak-admin@example.test'
 const ADMIN_PASSWORD = 'soak-password-0123456789'
@@ -137,11 +138,45 @@ interface AgentState {
   credential: string | null
   socket: WebSocket | null
   connected: boolean
+  reconnecting: boolean
   reconnects: number
   messagesSent: number
-  telemetrySent: number
+  samplesGenerated: number
+  samplesSent: number
+  samplesAcknowledged: number
+  skippedWhileDisconnected: number
+  expectedOmissions: number
+  pending: Set<number>
   lastSeq: number
-  timers: ReturnType<typeof setInterval>[]
+  timer: ReturnType<typeof setInterval> | null
+}
+
+function persistedByMachine(dbPath: string): {
+  byMachine: Map<string, { persisted: number; distinct: number }>
+  total: number
+  distinctTotal: number
+} {
+  const db = new Database(dbPath, { readonly: true })
+  try {
+    const rows = db
+      .query(
+        `SELECT machine_id AS machineId, count(*) AS persisted,
+                count(DISTINCT session_id || ':' || sequence) AS distinctCount
+         FROM telemetry_snapshots WHERE machine_id LIKE 'sim-soak-%' GROUP BY machine_id`,
+      )
+      .all() as Array<{ machineId: string; persisted: number; distinctCount: number }>
+    const byMachine = new Map<string, { persisted: number; distinct: number }>()
+    let total = 0
+    let distinctTotal = 0
+    for (const row of rows) {
+      byMachine.set(row.machineId, { persisted: row.persisted, distinct: row.distinctCount })
+      total += row.persisted
+      distinctTotal += row.distinctCount
+    }
+    return { byMachine, total, distinctTotal }
+  } finally {
+    db.close()
+  }
 }
 
 function telemetryMessage(state: AgentState, observedAt: number) {
@@ -197,10 +232,10 @@ function telemetryMessage(state: AgentState, observedAt: number) {
           disks: [
             {
               device: 'sda',
-              readBytes: state.telemetrySent * 4096,
-              writeBytes: state.telemetrySent * 8192,
-              readOps: state.telemetrySent * 10,
-              writeOps: state.telemetrySent * 20,
+              readBytes: state.samplesSent * 4096,
+              writeBytes: state.samplesSent * 8192,
+              readOps: state.samplesSent * 10,
+              writeOps: state.samplesSent * 20,
               readBps: 1000,
               writeBps: 2000,
               utilizationPct: 1,
@@ -210,10 +245,10 @@ function telemetryMessage(state: AgentState, observedAt: number) {
           network: [
             {
               interface: 'eth0',
-              rxBytes: state.telemetrySent * 100_000,
-              txBytes: state.telemetrySent * 50_000,
-              rxPackets: state.telemetrySent * 100,
-              txPackets: state.telemetrySent * 50,
+              rxBytes: state.samplesSent * 100_000,
+              txBytes: state.samplesSent * 50_000,
+              rxPackets: state.samplesSent * 100,
+              txPackets: state.samplesSent * 50,
               rxErrors: 0,
               txErrors: 0,
               rxDropped: 0,
@@ -303,7 +338,10 @@ async function main() {
   let cookie = ''
   let stopped = false
   let persistedTelemetry = 0
+  let persistedDistinct = 0
   let persistedMachines = 0
+  let persistedMap = new Map<string, { persisted: number; distinct: number }>()
+  let drain = { drainMs: 0, timedOut: false, pendingRemaining: 0 }
   const peak = { rssMb: 0, dbBytes: 0, walBytes: 0 }
   const samples: Array<{ at: number; rssMb: number; dbBytes: number; walBytes: number }> = []
 
@@ -328,7 +366,9 @@ async function main() {
     } as never)
     state.socket = socket
     sockets.push(socket)
+    let timer: ReturnType<typeof setInterval> | null = null
     socket.onopen = () => {
+      if (state.socket !== socket) return
       state.connected = true
       state.lastSeq += 1
       socket.send(
@@ -359,45 +399,97 @@ async function main() {
           capabilities: ['commands'],
         }),
       )
-      const timer = setInterval(() => {
-        if (!state.connected || socket.readyState !== WebSocket.OPEN) return
+      timer = setInterval(() => {
+        if (state.socket !== socket) return
+        if (!state.connected || socket.readyState !== WebSocket.OPEN) {
+          state.skippedWhileDisconnected += 1
+          return
+        }
         state.lastSeq += 1
+        state.samplesGenerated += 1
+        state.pending.add(state.lastSeq)
         socket.send(JSON.stringify(telemetryMessage(state, Date.now())))
-        state.telemetrySent += 1
+        state.samplesSent += 1
         state.messagesSent += 1
       }, TELEMETRY_INTERVAL_MS)
-      state.timers.push(timer)
+      state.timer = timer
     }
     socket.onmessage = (event) => {
+      if (state.socket !== socket) return
       wsMessages += 1
       try {
-        const message = JSON.parse(String(event.data)) as { type?: string; message?: string }
+        const message = JSON.parse(String(event.data)) as {
+          type?: string
+          message?: string
+          ackSeq?: number
+        }
         if (message.type === 'error') {
           wsErrors.push(`agent ${state.id}: ${message.message ?? 'unknown error'}`)
+        }
+        if (message.type === 'ack' && typeof message.ackSeq === 'number') {
+          if (state.pending.delete(message.ackSeq)) state.samplesAcknowledged += 1
         }
       } catch {
         wsErrors.push(`agent ${state.id}: non-JSON message`)
       }
     }
     socket.onclose = () => {
+      if (state.socket !== socket) return
       state.connected = false
-      for (const timer of state.timers) clearInterval(timer)
-      state.timers = []
+      if (timer) clearInterval(timer)
+      state.timer = null
     }
     socket.onerror = () => {
       output.push(`agent ${state.id} websocket error`)
     }
   }
 
-  function reconnectAgent(state: AgentState): void {
-    if (!state.credential) return
+  async function reconnectAgent(state: AgentState): Promise<void> {
+    if (!state.credential || state.reconnecting) return
+    state.reconnecting = true
     state.reconnects += 1
+    // Prefer draining in-flight acknowledgements so reconnect simulation remains
+    // lossless; only after a bounded wait do we close and count intentional drops.
+    const waitUntil = Date.now() + 2000
+    while (state.pending.size > 0 && Date.now() < waitUntil && !stopped) {
+      await Bun.sleep(25)
+    }
+    if (state.timer) clearInterval(state.timer)
+    state.timer = null
+    state.connected = false
+    const oldSocket = state.socket
+    state.socket = null
+    if (state.pending.size > 0) {
+      state.expectedOmissions += state.pending.size
+      state.pending.clear()
+    }
     try {
-      if (state.socket?.readyState === WebSocket.OPEN) state.socket.close()
+      if (oldSocket?.readyState === WebSocket.OPEN) oldSocket.close()
     } catch {
       // already closed
     }
-    connectAgent(state, state.credential)
+    state.reconnecting = false
+    if (!stopped) connectAgent(state, state.credential)
+  }
+
+  async function stopSendingAndDrain(): Promise<void> {
+    for (const agent of agents) {
+      if (agent.timer) clearInterval(agent.timer)
+      agent.timer = null
+    }
+    const startedDrain = Date.now()
+    const waitUntil = startedDrain + DRAIN_TIMEOUT_MS
+    while (
+      agents.some((agent) => agent.pending.size > 0 || agent.reconnecting) &&
+      Date.now() < waitUntil
+    ) {
+      await Bun.sleep(25)
+    }
+    drain = {
+      drainMs: Date.now() - startedDrain,
+      timedOut: agents.some((agent) => agent.pending.size > 0 || agent.reconnecting),
+      pendingRemaining: agents.reduce((sum, agent) => sum + agent.pending.size, 0),
+    }
   }
 
   try {
@@ -459,11 +551,17 @@ async function main() {
         credential: result.credential,
         socket: null,
         connected: false,
+        reconnecting: false,
         reconnects: 0,
         messagesSent: 0,
-        telemetrySent: 0,
+        samplesGenerated: 0,
+        samplesSent: 0,
+        samplesAcknowledged: 0,
+        skippedWhileDisconnected: 0,
+        expectedOmissions: 0,
+        pending: new Set<number>(),
         lastSeq: 0,
-        timers: [],
+        timer: null,
       }
       agents.push(state)
       connectAgent(state, result.credential)
@@ -501,12 +599,45 @@ async function main() {
     }
     for (let i = 0; i < DASHBOARD_CLIENTS; i += 1) connectDashboard()
 
-    await waitFor('agents connect', 10_000, () => agents.every((agent) => agent.connected))
-    await waitFor('first telemetry', 10_000, async () => {
-      const response = await api('/api/v1/machines')
-      const body = (await response.json()) as { machines?: Array<{ id: string }> }
-      return (body.machines?.length ?? 0) >= MACHINES
-    })
+    await waitFor('agents connect', 20_000, () => agents.every((agent) => agent.connected))
+    try {
+      await waitFor('initial telemetry per machine', 20_000, async () => {
+        if (agents.some((agent) => agent.samplesAcknowledged < 1)) return false
+        try {
+          const persisted = persistedByMachine(dbPath)
+          return agents.every((agent) => {
+            const machineId = agent.machineId
+            return Boolean(machineId && (persisted.byMachine.get(machineId)?.persisted ?? 0) >= 1)
+          })
+        } catch {
+          return false
+        }
+      })
+    } catch (error) {
+      const details = {
+        agents: agents.map((agent) => ({
+          id: agent.id,
+          machineId: agent.machineId,
+          connected: agent.connected,
+          generated: agent.samplesGenerated,
+          sent: agent.samplesSent,
+          acked: agent.samplesAcknowledged,
+          pending: agent.pending.size,
+        })),
+        wsErrors,
+        persisted: (() => {
+          try {
+            return Object.fromEntries(persistedByMachine(dbPath).byMachine)
+          } catch {
+            return {}
+          }
+        })(),
+        serverOutput: output.slice(-10),
+      }
+      throw new Error(
+        `${error instanceof Error ? error.message : String(error)}: ${JSON.stringify(details)}`,
+      )
+    }
 
     const started = Date.now()
     const deadline = started + SECONDS * 1000
@@ -532,7 +663,7 @@ async function main() {
       if (Date.now() >= nextReconnect) {
         nextReconnect += RECONNECT_INTERVAL * 1000
         const victim = agents[Math.floor(Math.random() * agents.length)]
-        if (victim) reconnectAgent(victim)
+        if (victim) void reconnectAgent(victim)
         if (tick % 2 === 0 && DashboardClients()) {
           try {
             if (dashboard?.readyState === WebSocket.OPEN) dashboard.close()
@@ -550,10 +681,12 @@ async function main() {
       samples.push({ at: Date.now(), rssMb: rss, dbBytes, walBytes })
       await Bun.sleep(1000)
     }
+    await stopSendingAndDrain()
   } finally {
     stopped = true
     for (const agent of agents) {
-      for (const timer of agent.timers) clearInterval(timer)
+      if (agent.timer) clearInterval(agent.timer)
+      agent.timer = null
       try {
         if (agent.socket?.readyState === WebSocket.OPEN) agent.socket.close()
       } catch {
@@ -576,9 +709,6 @@ async function main() {
     try {
       const db = new Database(dbPath, { readonly: true })
       try {
-        persistedTelemetry = (
-          db.query(`SELECT count(*) AS n FROM telemetry_snapshots`).get() as { n: number }
-        ).n
         persistedMachines = (
           db.query(`SELECT count(*) AS n FROM machines WHERE id LIKE 'sim-soak-%'`).get() as {
             n: number
@@ -587,6 +717,10 @@ async function main() {
       } finally {
         db.close()
       }
+      const finalPersisted = persistedByMachine(dbPath)
+      persistedTelemetry = finalPersisted.total
+      persistedDistinct = finalPersisted.distinctTotal
+      persistedMap = finalPersisted.byMachine
     } catch {
       // The server may have failed before creating the schema.
     }
@@ -595,6 +729,53 @@ async function main() {
 
   const mid = samples[Math.floor(samples.length / 2)]
   const last = samples[samples.length - 1]
+  const perMachine = agents.map((agent) => {
+    const machineId = agent.machineId ?? `agent-${agent.id}`
+    const persisted = persistedMap.get(machineId)?.persisted ?? 0
+    const distinct = persistedMap.get(machineId)?.distinct ?? 0
+    const expectedPersisted = agent.samplesSent - agent.expectedOmissions
+    return {
+      machineId,
+      generated: agent.samplesGenerated,
+      transmitted: agent.samplesSent,
+      acknowledged: agent.samplesAcknowledged,
+      persisted,
+      duplicates: persisted - distinct,
+      expectedOmissions: agent.expectedOmissions,
+      expectedPersisted,
+      unexplainedMissing: Math.max(0, expectedPersisted - persisted),
+      unexpectedExtra: Math.max(0, persisted - agent.samplesSent),
+      pending: agent.pending.size,
+      skippedWhileDisconnected: agent.skippedWhileDisconnected,
+      reconnects: agent.reconnects,
+    }
+  })
+  const totals = perMachine.reduce(
+    (sum, item) => ({
+      generated: sum.generated + item.generated,
+      transmitted: sum.transmitted + item.transmitted,
+      acknowledged: sum.acknowledged + item.acknowledged,
+      persisted: sum.persisted + item.persisted,
+      duplicates: sum.duplicates + item.duplicates,
+      expectedOmissions: sum.expectedOmissions + item.expectedOmissions,
+      expectedPersisted: sum.expectedPersisted + item.expectedPersisted,
+      unexplainedMissing: sum.unexplainedMissing + item.unexplainedMissing,
+      unexpectedExtra: sum.unexpectedExtra + item.unexpectedExtra,
+      pending: sum.pending + item.pending,
+    }),
+    {
+      generated: 0,
+      transmitted: 0,
+      acknowledged: 0,
+      persisted: 0,
+      duplicates: 0,
+      expectedOmissions: 0,
+      expectedPersisted: 0,
+      unexplainedMissing: 0,
+      unexpectedExtra: 0,
+      pending: 0,
+    },
+  )
   const summary = {
     generatedAt: new Date().toISOString(),
     workload: {
@@ -620,9 +801,20 @@ async function main() {
       dashboardReconnects,
     },
     telemetry: {
-      samplesSent: agents.reduce((sum, agent) => sum + agent.telemetrySent, 0),
+      samplesGenerated: totals.generated,
+      samplesSent: totals.transmitted,
+      samplesAcknowledged: totals.acknowledged,
       persistedRows: persistedTelemetry,
+      persistedDistinctRows: persistedDistinct,
       persistedMachines,
+      duplicates: totals.duplicates,
+      expectedOmissions: totals.expectedOmissions,
+      expectedPersisted: totals.expectedPersisted,
+      unexplainedMissing: totals.unexplainedMissing,
+      unexpectedExtra: totals.unexpectedExtra,
+      pending: totals.pending,
+      drain,
+      perMachine,
     },
     resources: {
       peakRssMb: peak.rssMb,
@@ -634,12 +826,28 @@ async function main() {
     serverExitCode: child.exitCode,
   }
   process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`)
-  const samplesSent = agents.reduce((sum, agent) => sum + agent.telemetrySent, 0)
+  const exactExpected = totals.expectedOmissions === 0
+  const persistenceMatches =
+    (exactExpected
+      ? persistedTelemetry === totals.expectedPersisted
+      : persistedTelemetry >= totals.expectedPersisted &&
+        persistedTelemetry <= totals.transmitted) &&
+    totals.unexplainedMissing === 0 &&
+    totals.unexpectedExtra === 0 &&
+    totals.duplicates === 0 &&
+    drain.pendingRemaining === 0 &&
+    !drain.timedOut
+  const hasSamples =
+    totals.generated > 0 &&
+    totals.transmitted > 0 &&
+    totals.acknowledged > 0 &&
+    totals.persisted > 0
   if (
     httpErrors > 0 ||
     wsErrors.length > 0 ||
     child.exitCode !== 0 ||
-    persistedTelemetry < samplesSent * 0.95
+    !hasSamples ||
+    !persistenceMatches
   ) {
     process.exitCode = 1
   }

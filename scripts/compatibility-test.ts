@@ -9,6 +9,8 @@
  *
  * Usage:
  *   bun run test:compatibility
+ *   bun run test:compatibility --baseline-revision 6c6c90c
+ *   bun run test:compatibility --baseline /path/to/worktree
  *   MONITORING_BASELINE_WORKTREE=/path/to/worktree bun run test:compatibility
  */
 import { Database } from 'bun:sqlite'
@@ -17,9 +19,9 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { hashToken } from '../packages/shared/src/crypto.ts'
+import { acquireBaseline, DEFAULT_BASELINE_REVISION } from './lib/baseline-worktree.ts'
 
 const ROOT = path.resolve(import.meta.dir, '..')
-const BASELINE = path.resolve(Bun.env.MONITORING_BASELINE_WORKTREE ?? '/tmp/opencode/wt-baseline')
 const SECRET = 'compatibility-harness-secret-0123456789'
 const PEPPER = 'compatibility-harness-pepper-0123456789'
 
@@ -378,26 +380,31 @@ async function gitRevision(root: string): Promise<string> {
 }
 
 async function main(): Promise<void> {
-  assert(existsSync(BASELINE), `Baseline worktree not found: ${BASELINE}`)
-  assert(
-    existsSync(path.join(BASELINE, 'apps/server/src/index.ts')),
-    `Baseline worktree does not contain the server: ${BASELINE}`,
-  )
-  const currentRevision = await gitRevision(ROOT)
-  const previousRevision = await gitRevision(BASELINE)
+  const baseline = await acquireBaseline({
+    root: ROOT,
+    tool: 'test:compatibility',
+    requiredPaths: ['apps/server/src/index.ts'],
+    envWorktree: 'MONITORING_BASELINE_WORKTREE',
+    envRevision: 'MONITORING_BASELINE_REVISION',
+    defaultRevision: DEFAULT_BASELINE_REVISION,
+    needsNodeModules: true,
+  })
   const buildRoot = await mkdtemp(path.join(tmpdir(), 'monitoring-compat-build-'))
-  log(`current tree:  ${currentRevision}`)
-  log(`baseline tree: ${previousRevision} (${BASELINE})`)
-  log('building Go agents...')
-  const previousAgent = path.join(buildRoot, 'agent-previous')
-  const currentAgent = path.join(buildRoot, 'agent-current')
-  await Promise.all([buildAgent(BASELINE, previousAgent), buildAgent(ROOT, currentAgent)])
-  const results: CombinationResult[] = []
   try {
+    const currentRevision = await gitRevision(ROOT)
+    log(`current tree:  ${currentRevision}`)
+    log(
+      `baseline tree: ${baseline.revision} (${baseline.path}, ${baseline.source === 'explicit' ? 'explicit worktree' : 'temporary git worktree'})`,
+    )
+    log('building Go agents...')
+    const previousAgent = path.join(buildRoot, 'agent-previous')
+    const currentAgent = path.join(buildRoot, 'agent-current')
+    await Promise.all([buildAgent(baseline.path, previousAgent), buildAgent(ROOT, currentAgent)])
+    const results: CombinationResult[] = []
     const combinations = [
       {
         label: 'previous agent -> current server',
-        agentLabel: `previous (${previousRevision})`,
+        agentLabel: `previous (${baseline.revision})`,
         serverLabel: `current (${currentRevision})`,
         serverRoot: ROOT,
         agentBinary: previousAgent,
@@ -412,15 +419,15 @@ async function main(): Promise<void> {
       {
         label: 'current agent -> previous server',
         agentLabel: `current (${currentRevision})`,
-        serverLabel: `previous (${previousRevision})`,
-        serverRoot: BASELINE,
+        serverLabel: `previous (${baseline.revision})`,
+        serverRoot: baseline.path,
         agentBinary: currentAgent,
       },
       {
         label: 'previous agent -> previous server',
-        agentLabel: `previous (${previousRevision})`,
-        serverLabel: `previous (${previousRevision})`,
-        serverRoot: BASELINE,
+        agentLabel: `previous (${baseline.revision})`,
+        serverLabel: `previous (${baseline.revision})`,
+        serverRoot: baseline.path,
         agentBinary: previousAgent,
       },
     ]
@@ -428,22 +435,22 @@ async function main(): Promise<void> {
       log(`running ${combination.label}...`)
       results.push(await runCombination(combination))
     }
+
+    log('')
+    log(
+      '| combination | enrollment | authentication | telemetry | reconnect | configuration | shutdown |',
+    )
+    log('| --- | --- | --- | --- | --- | --- | --- |')
+    for (const result of results) {
+      log(
+        `| ${result.label} | ${result.enrollment} | ${result.authentication} | ${result.telemetry} | ${result.reconnect} | ${result.configuration} | ${result.shutdown} |`,
+      )
+    }
+    log('')
+    log('All compiled-binary interoperability combinations passed.')
   } finally {
     await rm(buildRoot, { recursive: true, force: true })
+    await baseline.cleanup()
   }
-
-  log('')
-  log(
-    '| combination | enrollment | authentication | telemetry | reconnect | configuration | shutdown |',
-  )
-  log('| --- | --- | --- | --- | --- | --- | --- |')
-  for (const result of results) {
-    log(
-      `| ${result.label} | ${result.enrollment} | ${result.authentication} | ${result.telemetry} | ${result.reconnect} | ${result.configuration} | ${result.shutdown} |`,
-    )
-  }
-  log('')
-  log('All compiled-binary interoperability combinations passed.')
 }
-
 await main()

@@ -36,7 +36,6 @@ test('capture deterministic screenshots across viewports and themes', async ({ p
       }
       await nav.getByRole('link', { name: 'Machines', exact: true }).click()
       if (viewport.width < 768) {
-        await page.getByRole('button', { name: 'Close sidebar' }).click()
       }
       await page
         .getByRole('link', { name: /SIM-OVH-Production/ })
@@ -54,7 +53,6 @@ test('capture deterministic screenshots across viewports and themes', async ({ p
       if (viewport.width < 768) await page.getByRole('button', { name: 'Open navigation' }).click()
       await nav.getByRole('link', { name: 'Speedtests', exact: true }).click()
       if (viewport.width < 768) {
-        await page.getByRole('button', { name: 'Close sidebar' }).click()
       }
       await page.getByRole('heading', { name: 'Speedtest settings' }).waitFor()
       await page.screenshot({
@@ -65,7 +63,6 @@ test('capture deterministic screenshots across viewports and themes', async ({ p
       if (viewport.width < 768) await page.getByRole('button', { name: 'Open navigation' }).click()
       await nav.getByRole('link', { name: 'Agent deployments', exact: true }).click()
       if (viewport.width < 768) {
-        await page.getByRole('button', { name: 'Close sidebar' }).click()
       }
       await page.getByRole('heading', { name: 'Agent deployments' }).waitFor()
       await page.getByRole('tab', { name: 'SSH provisioning' }).click()

@@ -28,7 +28,7 @@ import {
   WifiOffIcon,
   XIcon,
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { CommandPalette } from '@/components/layout/command-palette'
 import { Badge } from '@/components/ui/badge'
@@ -112,14 +112,28 @@ export function AppShell() {
   )
   const [mobileOpen, setMobileOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const openButtonRef = useRef<HTMLButtonElement>(null)
+  const closeButtonRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     localStorage.setItem('monitoring-sidebar', collapsed ? 'collapsed' : 'expanded')
   }, [collapsed])
 
   useEffect(() => {
-    setMobileOpen(false)
-  }, [])
+    if (path) setMobileOpen(false)
+  }, [path])
+
+  useEffect(() => {
+    if (!mobileOpen) return
+    closeButtonRef.current?.focus()
+    const listener = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      setMobileOpen(false)
+      openButtonRef.current?.focus()
+    }
+    window.addEventListener('keydown', listener)
+    return () => window.removeEventListener('keydown', listener)
+  }, [mobileOpen])
 
   useEffect(() => {
     const listener = (event: KeyboardEvent) => {
@@ -164,10 +178,14 @@ export function AppShell() {
         />
       ) : null}
       <aside
+        id="app-navigation"
+        aria-label="Primary navigation"
         className={cn(
           'fixed inset-y-0 left-0 z-40 flex w-60 flex-col border-r bg-card/60 transition-transform md:sticky md:top-0 md:h-dvh md:translate-x-0',
           collapsed ? 'md:w-14' : 'md:w-60',
-          mobileOpen ? 'translate-x-0' : '-translate-x-full',
+          mobileOpen
+            ? 'visible translate-x-0'
+            : 'invisible -translate-x-full pointer-events-none md:visible md:pointer-events-auto',
         )}
       >
         <div className="flex h-12 items-center gap-2 border-b px-3">
@@ -190,6 +208,7 @@ export function AppShell() {
             <ChevronLeftIcon className={cn('transition-transform', collapsed && 'rotate-180')} />
           </Button>
           <Button
+            ref={closeButtonRef}
             variant="ghost"
             size="icon-sm"
             className="ml-auto md:hidden"
@@ -218,6 +237,7 @@ export function AppShell() {
                     <Link
                       key={item.to}
                       to={item.to as never}
+                      onClick={() => setMobileOpen(false)}
                       className={cn(
                         'flex h-8 items-center gap-2 rounded-md px-2 text-xs transition-colors',
                         active
@@ -289,11 +309,14 @@ export function AppShell() {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-20 flex h-12 items-center gap-2 border-b bg-background/90 px-3 backdrop-blur">
           <Button
+            ref={openButtonRef}
             variant="ghost"
             size="icon-sm"
             className="md:hidden"
             onClick={() => setMobileOpen(true)}
             aria-label="Open navigation"
+            aria-expanded={mobileOpen}
+            aria-controls="app-navigation"
           >
             <MenuIcon />
           </Button>

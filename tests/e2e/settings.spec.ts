@@ -22,11 +22,31 @@ test('settings pages render persisted configuration', async ({ page }) => {
   await expect(page.getByRole('heading', { name: /Agent deployments/i })).toBeVisible()
 })
 
-test('mobile layout exposes navigation', async ({ page }) => {
+test('mobile layout exposes navigation and closes it after route changes', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await openDashboard(page)
-  await page.getByRole('button', { name: /open navigation/i }).click()
-  await expect(page.getByRole('link', { name: 'Machines' })).toBeVisible()
+  const open = page.getByRole('button', { name: /open navigation/i })
+  const close = page.getByRole('button', { name: 'Close sidebar' })
+  const nav = page.getByRole('navigation')
+  await expect(nav.getByRole('link', { name: 'Machines' })).toBeHidden()
+  await open.click()
+  await expect(close).toBeFocused()
+  await expect(nav.getByRole('link', { name: 'Machines' })).toBeVisible()
+  await nav.getByRole('link', { name: 'Machines' }).click()
+  await expect(page).toHaveURL(/\/machines$/)
+  await expect(close).toBeHidden()
+  await expect(nav.getByRole('link', { name: 'Machines' })).toBeHidden()
+  await page.goBack()
+  await expect(page).toHaveURL(/\/$/)
+  await open.click()
+  await page.keyboard.press('Escape')
+  await expect(close).toBeHidden()
+  await expect(open).toBeFocused()
+  await open.click()
+  await page
+    .getByRole('button', { name: 'Close navigation' })
+    .click({ position: { x: 300, y: 400 } })
+  await expect(close).toBeHidden()
 })
 
 test('chart smoothing settings persist in this browser', async ({ page }) => {

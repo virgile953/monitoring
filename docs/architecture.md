@@ -146,8 +146,8 @@ Compatibility is checked at three levels:
   application.
 - `bun run test:protocol` exercises the runtime TypeScript serializer against the Go decoder and
   the Go emitter against the Zod schemas.
-- `bun run test:compatibility` builds the pre-refactoring Go agent from `6c6c90c/apps/agent-go` and
-  the current agent, then runs all four previous/current agent/server combinations against temporary
+- `bun run test:compatibility` builds the pre-refactoring Go agent from a temporary worktree at
+  `6c6c90c/apps/agent-go` (or an explicit `--baseline` worktree) and the current agent, then runs all four previous/current agent/server combinations against temporary
   databases and loopback ports. It verifies enrollment, credential authentication, telemetry,
   reconnection with the same machine identity, empty initial configuration and graceful shutdown.
 

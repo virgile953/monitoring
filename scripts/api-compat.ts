@@ -3,36 +3,20 @@
  * and the current one, using identical seeded fixtures and a fake session.
  *
  * Usage:
+ *   bun run test:api-compat
+ *   bun run test:api-compat --baseline-revision 6c6c90c
  *   bun run test:api-compat --baseline /path/to/pre-refactor-worktree
  *
- * The baseline worktree must have its dependencies installed. The script
+ * By default an isolated temporary Git worktree is created from the local
+ * baseline revision and its dependencies are installed. Explicit baseline
+ * worktrees must already have dependencies installed. The script
  * deliberately uses each tree's own application composition and database
  * package so that the comparison exercises the real handlers of both
  * versions. No network listeners or production data are used.
  */
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-
-const baselineDir =
-  process.argv.find((arg) => arg.startsWith('--baseline='))?.slice('--baseline='.length) ??
-  (process.argv.includes('--baseline')
-    ? process.argv[process.argv.indexOf('--baseline') + 1]
-    : process.env.API_COMPAT_BASELINE)
-
-if (!baselineDir) {
-  console.error('Usage: bun run test:api-compat --baseline <pre-refactor worktree>')
-  process.exit(2)
-}
-
-const baselineHelpers = await import(
-  pathToFileURL(path.resolve(baselineDir, 'tests/helpers.ts')).href
-)
-const baselineAppModule = await import(
-  pathToFileURL(path.resolve(baselineDir, 'apps/server/src/app.ts')).href
-)
-
-const currentHelpers = await import(pathToFileURL(path.resolve('tests/helpers.ts')).href)
-const currentAppModule = await import(pathToFileURL(path.resolve('apps/server/src/app.ts')).href)
+import { acquireBaseline, DEFAULT_BASELINE_REVISION } from './lib/baseline-worktree.ts'
 
 const MACHINE_ID = 'compat-machine'
 const NOW = Date.now() - 5 * 60_000
@@ -299,6 +283,16 @@ type CompatApp = {
   ): Response | Promise<Response>
 }
 
+// Deliberate changes after the pre-refactoring baseline are listed explicitly so
+// new accidental compatibility regressions remain visible.
+const KNOWN_DIFFERENCES = [
+  {
+    caseName: 'machine detail',
+    prefix: '$.body.actions[',
+    reason: 'operating-mode permission reasons use the centralized policy code/message',
+  },
+]
+
 function makeApp(
   module: { createApp: (input: unknown) => CompatApp },
   context: ContextLike,
@@ -366,66 +360,100 @@ async function runCase(app: CompatApp, testCase: Case, appUrl: string) {
   }
 }
 
-const baselineContext = baselineHelpers.createTestContext() as ContextLike
-const currentContext = currentHelpers.createTestContext() as ContextLike
-const cleanup = () => {
-  baselineContext.close()
-  currentContext.close()
-}
-
-try {
-  seed(baselineContext)
-  seed(currentContext)
-
-  const results: Array<{ name: string; ok: boolean; message?: string }> = []
-  for (const testCase of cases) {
-    const baselineApp = makeApp(baselineAppModule, baselineContext, testCase.role)
-    const currentApp = makeApp(currentAppModule, currentContext, testCase.role)
-    const [baseline, current] = await Promise.all([
-      runCase(baselineApp, testCase, baselineContext.services.config.appUrl),
-      runCase(currentApp, testCase, currentContext.services.config.appUrl),
-    ])
-    const diff = firstDifference(baseline, current)
-    results.push({
-      name: testCase.name,
-      ok: diff === null,
-      message: diff ?? undefined,
-    })
-  }
-
-  // The only deliberate addition in Phase 6.5A: expose the application mode so
-  // clients can adapt without probing a mutating endpoint.
-  const currentApp = makeApp(currentAppModule, currentContext, 'admin')
-  const modeResponse = await currentApp.request(
-    '/api/v1/system/mode',
-    {
-      headers: { 'x-compat-role': 'admin', origin: currentContext.services.config.appUrl },
-    },
-    { remoteAddress: '10.0.0.1' },
-  )
-  const modeBody = (await modeResponse.json()) as Record<string, unknown>
-  const modeOk =
-    modeResponse.status === 200 &&
-    modeBody.demoMode === false &&
-    modeBody.simulatorEnabled === false &&
-    typeof modeBody.speedtestEnabled === 'boolean' &&
-    typeof modeBody.provisioningEnabled === 'boolean'
-  results.push({
-    name: 'system mode (new endpoint)',
-    ok: modeOk,
-    message: modeOk
-      ? undefined
-      : `unexpected response ${modeResponse.status} ${JSON.stringify(modeBody)}`,
+async function runCompatibility(): Promise<void> {
+  const baseline = await acquireBaseline({
+    root: process.cwd(),
+    tool: 'test:api-compat',
+    requiredPaths: ['tests/helpers.ts', 'apps/server/src/app.ts'],
+    envWorktree: 'API_COMPAT_BASELINE',
+    envRevision: 'API_COMPAT_BASELINE_REVISION',
+    defaultRevision: DEFAULT_BASELINE_REVISION,
+    needsNodeModules: true,
   })
-
-  const failed = results.filter((result) => !result.ok)
-  for (const result of results) {
-    console.log(
-      `${result.ok ? 'ok  ' : 'FAIL'} ${result.name}${result.message ? ` - ${result.message}` : ''}`,
+  try {
+    const baselineHelpers = await import(
+      pathToFileURL(path.resolve(baseline.path, 'tests/helpers.ts')).href
     )
+    const baselineAppModule = await import(
+      pathToFileURL(path.resolve(baseline.path, 'apps/server/src/app.ts')).href
+    )
+    const currentHelpers = await import(pathToFileURL(path.resolve('tests/helpers.ts')).href)
+    const currentAppModule = await import(
+      pathToFileURL(path.resolve('apps/server/src/app.ts')).href
+    )
+    const baselineContext = baselineHelpers.createTestContext() as ContextLike
+    const currentContext = currentHelpers.createTestContext() as ContextLike
+    const cleanup = () => {
+      baselineContext.close()
+      currentContext.close()
+    }
+    try {
+      seed(baselineContext)
+      seed(currentContext)
+
+      const results: Array<{ name: string; ok: boolean; message?: string }> = []
+      for (const testCase of cases) {
+        const baselineApp = makeApp(baselineAppModule, baselineContext, testCase.role)
+        const currentApp = makeApp(currentAppModule, currentContext, testCase.role)
+        const [baselineResult, current] = await Promise.all([
+          runCase(baselineApp, testCase, baselineContext.services.config.appUrl),
+          runCase(currentApp, testCase, currentContext.services.config.appUrl),
+        ])
+        const diff = firstDifference(baselineResult, current)
+        const known =
+          diff === null
+            ? undefined
+            : KNOWN_DIFFERENCES.find(
+                (entry) => entry.caseName === testCase.name && diff.startsWith(entry.prefix),
+              )
+        results.push({
+          name: testCase.name,
+          ok: diff === null || known !== undefined,
+          message: known ? `known deliberate change: ${known.reason}` : (diff ?? undefined),
+        })
+      }
+
+      // The only deliberate addition in Phase 6.5A: expose the application mode so
+      // clients can adapt without probing a mutating endpoint.
+      const currentApp = makeApp(currentAppModule, currentContext, 'admin')
+      const modeResponse = await currentApp.request(
+        '/api/v1/system/mode',
+        {
+          headers: { 'x-compat-role': 'admin', origin: currentContext.services.config.appUrl },
+        },
+        { remoteAddress: '10.0.0.1' },
+      )
+      const modeBody = (await modeResponse.json()) as Record<string, unknown>
+      const modeOk =
+        modeResponse.status === 200 &&
+        modeBody.demoMode === false &&
+        modeBody.simulatorEnabled === false &&
+        typeof modeBody.speedtestEnabled === 'boolean' &&
+        typeof modeBody.provisioningEnabled === 'boolean'
+      results.push({
+        name: 'system mode (new endpoint)',
+        ok: modeOk,
+        message: modeOk
+          ? undefined
+          : `unexpected response ${modeResponse.status} ${JSON.stringify(modeBody)}`,
+      })
+
+      const failed = results.filter((result) => !result.ok)
+      for (const result of results) {
+        console.log(
+          `${result.ok ? 'ok  ' : 'FAIL'} ${result.name}${result.message ? ` - ${result.message}` : ''}`,
+        )
+      }
+      console.log(
+        `\n${results.length - failed.length}/${results.length} compatibility cases matched`,
+      )
+      if (failed.length > 0) process.exitCode = 1
+    } finally {
+      cleanup()
+    }
+  } finally {
+    await baseline.cleanup()
   }
-  console.log(`\n${results.length - failed.length}/${results.length} compatibility cases matched`)
-  if (failed.length > 0) process.exitCode = 1
-} finally {
-  cleanup()
 }
+
+await runCompatibility()

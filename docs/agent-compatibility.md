@@ -116,6 +116,35 @@ binary. Use [agent-migration.md](agent-migration.md). The short version:
 Rollback restores the old unit and configuration. Telemetry buffered only in memory by
 the old agent is lost; history already persisted on the server is not affected.
 
+## Running historical compatibility checks
+
+Both historical harnesses default to the locally available pre-refactoring baseline revision
+`6c6c90c` and create an isolated temporary Git worktree for it. The temporary worktree is removed
+after the run (including failures); your current working tree is never modified.
+
+```bash
+# Four compiled previous/current agent/server combinations over loopback:
+bun run test:compatibility
+
+# Optional HTTP response comparison against a historical baseline:
+bun run test:api-compat
+
+# Explicit baseline selection remains supported:
+bun run test:compatibility --baseline /path/to/baseline-worktree
+bun run test:api-compat --baseline /path/to/baseline-worktree
+
+# Or choose a different local revision for the temporary worktree:
+bun run test:compatibility --baseline-revision <git-revision>
+bun run test:api-compat --baseline-revision <git-revision>
+```
+
+Environment overrides `MONITORING_BASELINE_WORKTREE`, `MONITORING_BASELINE_REVISION`,
+`API_COMPAT_BASELINE` and `API_COMPAT_BASELINE_REVISION` remain supported. A temporary worktree
+installs its locked dependencies with `bun install --frozen-lockfile` when needed. An explicitly
+supplied worktree must already have dependencies installed; the command reports the exact install
+step if they are missing. A baseline revision that is not available locally produces an actionable
+error suggesting an explicit worktree or fetching the required history.
+
 ## What is not promised
 
 - No compatibility with protocol versions other than `1`.

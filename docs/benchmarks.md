@@ -73,6 +73,17 @@ Dashboard clients subscribe and reconnect. The loop issues overview, machine lis
 per-machine history/latest requests every second, samples child RSS and database/WAL size, and
 reconnects an agent every five seconds.
 
+Before the measured workload starts, the harness verifies that every synthetic machine has both
+acknowledged and persisted at least one sample. After the workload it stops generating samples and
+waits up to a bounded drain limit (`--drain-ms` or `SOAK_DRAIN_MS`, default 10 seconds) for pending
+acknowledgements. Reconnects wait briefly for in-flight acknowledgements; any in-flight sample dropped
+by an intentional reconnect is recorded explicitly as an expected omission. The final report
+distinguishes generated, transmitted, acknowledged, persisted, duplicate, expected-omission and
+unexplained-missing samples, with per-machine discrepancies. For this controlled lossless local
+test the harness requires exact persistence accounting, zero unexplained missing samples, zero
+duplicates, an empty drain and at least one generated and persisted sample; a zero-sample run cannot
+report success.
+
 | Metric (20 machines, 30 s)      |                 Result |
 | ------------------------------- | ---------------------: |
 | HTTP requests / errors          |                161 / 0 |
@@ -89,7 +100,8 @@ This is a short smoke test, not evidence of multi-day reliability. It does not e
 configuration updates because the current server has no settings publisher, and it does not run
 external speedtests, SSH provisioning or synthetic monitors. Run it with a longer `SOAK_SECONDS` on
 the target host before relying on memory or connection bounds; `SOAK_SECONDS` accepts up to 86400 and
-`SOAK_MACHINES` up to 500.
+`SOAK_MACHINES` up to 500. An optional overnight workload uses the same isolated harness, for example
+`bun run benchmark:soak --machines 20 --seconds 28800 --dashboards 2 --reconnect 60 --drain-ms 15000`.
 
 ## Live real-agent run
 
