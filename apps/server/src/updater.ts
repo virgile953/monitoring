@@ -76,7 +76,7 @@ const manager = new Lifecycle(
         database?: { reachable: boolean }
       }
     }
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 120; i++) {
       try {
         const [health, ready] = await Promise.all([read('health'), read('ready')])
         if (

@@ -21,7 +21,7 @@ install -d -o rackonte-updater -g rackonte -m 0750 /opt/rackonte /opt/rackonte/r
 install -d -o rackonte -g rackonte -m 2770 /var/lib/rackonte
 install -d -o rackonte-provisioner -g rackonte-provisioner -m 0750 /var/lib/rackonte-provisioner
 install -d -o root -g rackonte -m 0750 /etc/rackonte
-install -d -o root -g rackonte-updater -m 0750 /etc/rackonte/updater
+install -d -o root -g rackonte-control -m 0750 /etc/rackonte/updater
 if [[ -f ${release_dir}/lib/rackonte-updater.js ]]; then
   install -o root -g root -m 0644 "${release_dir}/lib/rackonte-updater.js" /usr/local/lib/rackonte-updater.js
 fi
