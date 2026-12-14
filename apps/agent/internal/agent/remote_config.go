@@ -350,6 +350,49 @@ func (runtime *Runtime) rejectSnapshot(snapshot protocol.MonitoringConfigSnapsho
 	runtime.sendConfigApplied(snapshot, "rejected", reason, nil, nil)
 }
 
+// reportActiveMonitoringState tells the server which configuration is
+// actually active when it offers an older or conflicting snapshot (for
+// example after the server database was restored from an older backup). The
+// rejection and this reconciliation are separate protocol messages so
+// historical servers keep ignoring the unknown snapshot while current servers
+// can show the discrepancy instead of claiming the old desired revision is
+// running.
+func (runtime *Runtime) reportActiveMonitoringState() {
+	state := runtime.remoteState
+	if state == nil {
+		return
+	}
+	local := runtime.localConfig.Clone()
+	if local.MachineID == "" {
+		local = runtime.cfg.Load().Clone()
+	}
+	schemaVersion := state.SchemaVersion
+	if schemaVersion == 0 {
+		schemaVersion = protocol.MonitoringConfigSchemaVersion
+	}
+	base := protocol.MonitoringConfigSnapshot{
+		SchemaVersion: schemaVersion,
+		Mode:          state.Mode,
+		Revision:      state.Revision,
+		Generation:    state.Generation,
+		Digest:        state.Digest,
+	}
+	if state.Mode == "local" || state.Inactive {
+		base.Mode = "local"
+		base.Revision = state.Revision
+		runtime.sendConfigApplied(base, "applied", "applied", nil, nil)
+		return
+	}
+	policy := newLocalMonitoringPolicy(local)
+	resolution := policy.resolve(state)
+	if resolution.status == "rejected" {
+		runtime.sendConfigApplied(base, "rejected", resolution.reasonCode, nil, nil)
+		return
+	}
+	base.Config = state.Config
+	runtime.sendConfigApplied(base, resolution.status, resolution.reasonCode, resolution.limitations, resolution.effectiveRemote)
+}
+
 // applyMonitoringSnapshot validates, persists before applying, swaps runtime
 // configuration atomically (restarting loops only when monitoring behavior
 // changed) and sends a truthful config_applied acknowledgement. Every path
@@ -385,10 +428,12 @@ func (runtime *Runtime) applyMonitoringSnapshot(snapshot protocol.MonitoringConf
 		current := runtime.remoteState
 		if snapshot.Revision < current.Revision {
 			runtime.sendConfigApplied(snapshot, "rejected", "stale_revision", nil, nil)
+			runtime.reportActiveMonitoringState()
 			return
 		}
 		if snapshot.Revision == current.Revision && snapshot.Digest != current.Digest {
 			runtime.sendConfigApplied(snapshot, "rejected", "revision_conflict", nil, nil)
+			runtime.reportActiveMonitoringState()
 			return
 		}
 		if snapshot.Revision == current.Revision && snapshot.Digest == current.Digest && snapshot.Mode == current.Mode {

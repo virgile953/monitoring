@@ -210,12 +210,18 @@ func TestApplyMonitoringSnapshotLifecycle(t *testing.T) {
 	if ack := readRemoteConfigAck(t, session); ack.Status != "rejected" || ack.ReasonCode != "revision_conflict" {
 		t.Fatalf("revision conflict ack = %+v", ack)
 	}
+	if ack := readRemoteConfigAck(t, session); ack.Status != "applied" || ack.Revision != 2 || ack.EffectiveConfig == nil || ack.EffectiveConfig.Intervals["cpu"] != 6000 {
+		t.Fatalf("revision conflict reconciliation ack = %+v", ack)
+	}
 
 	// Older revision in the same generation is rejected and keeps last config.
 	older := managedTestSnapshot(1, generation, managedTestConfig(nil))
 	runtime.applyMonitoringSnapshot(*older)
 	if ack := readRemoteConfigAck(t, session); ack.Status != "rejected" || ack.ReasonCode != "stale_revision" {
 		t.Fatalf("stale ack = %+v", ack)
+	}
+	if ack := readRemoteConfigAck(t, session); ack.Status != "applied" || ack.Revision != 2 {
+		t.Fatalf("stale reconciliation ack = %+v", ack)
 	}
 	if got := runtime.Config().Intervals["cpu"]; got != 6000 {
 		t.Fatalf("rejected snapshot changed runtime: %d", got)
@@ -293,6 +299,9 @@ func TestApplyMonitoringSnapshotLifecycle(t *testing.T) {
 	runtime.applyMonitoringSnapshot(*second)
 	if ack := readRemoteConfigAck(t, session); ack.Status != "rejected" || ack.ReasonCode != "stale_revision" {
 		t.Fatalf("post-local stale ack = %+v", ack)
+	}
+	if ack := readRemoteConfigAck(t, session); ack.Status != "applied" || ack.Revision != 4 || ack.EffectiveConfig != nil {
+		t.Fatalf("post-local reconciliation ack = %+v", ack)
 	}
 
 	// A new generation resets precedence explicitly.
