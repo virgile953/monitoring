@@ -252,6 +252,23 @@ jobs:
         with:
           path: pages-site
           include-hidden-files: true
+      - name: Wait for uploaded Pages artifact metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 30); do
+            ids=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts" \
+              --jq '.artifacts[]? | select(.name == "github-pages" and .expired == false) | .id')
+            if [ -n "$ids" ]; then
+              echo "Pages artifact is visible (id: $ids)"
+              exit 0
+            fi
+            echo "Waiting for uploaded Pages artifact metadata (attempt $attempt/30)"
+            sleep 2
+          done
+          echo "Uploaded Pages artifact was not visible in the workflow run API" >&2
+          exit 1
       - name: Deploy to GitHub Pages and wait for completion
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
