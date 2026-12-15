@@ -29,7 +29,8 @@ LABEL org.opencontainers.image.title="Rackonte Server" \
       org.opencontainers.image.version="${MONITORING_VERSION}" \
       org.opencontainers.image.revision="${MONITORING_REVISION}" \
       org.opencontainers.image.created="${MONITORING_CREATED}" \
-      org.opencontainers.image.source="${MONITORING_SOURCE}"
+      org.opencontainers.image.source="${MONITORING_SOURCE}" \
+      org.opencontainers.image.channel="${MONITORING_CHANNEL}"
 RUN addgroup -S -g 10001 monitoring \
  && adduser -S -D -H -u 10001 -G monitoring -h /var/lib/monitoring monitoring \
  && mkdir -p /var/lib/monitoring/artifact-cache /var/lib/monitoring/backups /opt/monitoring/artifacts/agent /app \

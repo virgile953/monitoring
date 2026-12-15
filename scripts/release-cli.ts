@@ -1,11 +1,10 @@
 #!/usr/bin/env bun
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { OFFICIAL_DISTRIBUTION, releaseTagFor } from '../packages/shared/src/distribution.ts'
 import type {
-  ReleaseCatalogEntry,
   ReleaseCatalogEnvelope,
   ReleaseCatalogPayload,
 } from '../packages/shared/src/releases.ts'
@@ -33,7 +32,11 @@ import {
   buildServerRelease,
   readCatalogEnvelope,
 } from './lib/release-build.ts'
-import { mergeReleaseCatalog, revokeCatalogEntry } from './lib/release-catalog.ts'
+import {
+  containerImagesForEntry,
+  mergeReleaseCatalog,
+  revokeCatalogEntry,
+} from './lib/release-catalog.ts'
 import { runReleaseDoctor } from './lib/release-doctor.ts'
 import { releaseNotesPath, validateReleaseNotes } from './lib/release-notes.ts'
 import { prepareRelease } from './lib/release-prepare.ts'
@@ -417,11 +420,33 @@ try {
       const existing =
         existingPath && existsSync(existingPath) ? await readCatalogEnvelope(existingPath) : null
       if (existing) {
-        if (
-          !(await verifyPayloadSignature(existing.payload, existing.signature, publicKey)) &&
-          !flags.get('allow-key-rotation')
-        ) {
-          throw new Error('Existing catalog signature is not valid for the configured signing key')
+        const trustedKeysFile =
+          flagString(flags, 'trusted-keys') ?? join(ROOT, 'config/official-release-keys.json')
+        let trustedPublicKeys: string[] = []
+        if (existsSync(trustedKeysFile)) {
+          try {
+            const parsed = JSON.parse(readFileSync(trustedKeysFile, 'utf8')) as {
+              keys?: Array<{ publicKey?: string; status?: string }>
+            }
+            trustedPublicKeys = (parsed.keys ?? [])
+              .filter(
+                (entry) =>
+                  typeof entry.publicKey === 'string' &&
+                  (entry.status === undefined || entry.status === 'active'),
+              )
+              .map((entry) => entry.publicKey!)
+          } catch {
+            throw new Error(`Unable to read trusted public keys from ${trustedKeysFile}`)
+          }
+        }
+        const valid = await verifyPayloadSignature(existing.payload, existing.signature, publicKey)
+        const rotated = trustedPublicKeys.some((key) =>
+          verifyPayloadSignature(existing.payload, existing.signature, key),
+        )
+        if (!valid && !rotated && !flags.get('allow-key-rotation')) {
+          throw new Error(
+            'Existing catalog signature is not valid for the configured signing key or any active trusted public key',
+          )
         }
       }
       if (subcommand === 'revoke') {
@@ -459,24 +484,10 @@ try {
         'container-image',
         OFFICIAL_DISTRIBUTION.containerImage,
       )
-      let containerImages: ReleaseCatalogEntry['containerImages']
-      if (containerDigest && entry.component === 'server') {
-        const majorMinor = entry.version.split('.').slice(0, 2).join('.')
-        const tags =
-          entry.channel === 'stable'
-            ? [entry.version, majorMinor, 'latest']
-            : [entry.version, entry.channel]
-        containerImages = tags.map((tag) => ({
-          registry: 'ghcr.io',
-          image: containerImage.replace(/^ghcr\.io\//, ''),
-          tag,
-          digest: containerDigest.startsWith('sha256:')
-            ? containerDigest
-            : `sha256:${containerDigest}`,
-          architectures: entry.architectures,
-          platform: 'linux' as const,
-        }))
-      }
+      const containerImages =
+        containerDigest && entry.component === 'server'
+          ? containerImagesForEntry(entry, containerImage, containerDigest)
+          : undefined
       const next = mergeReleaseCatalog({
         existing,
         entries: [entry],

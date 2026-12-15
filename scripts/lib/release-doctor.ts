@@ -12,7 +12,8 @@ export interface DoctorCheck {
 }
 
 function commandAvailable(command: string): boolean {
-  const result = Bun.spawnSync([command, '--version'], { stdout: 'pipe', stderr: 'pipe' })
+  const args = command === 'go' ? ['version'] : ['--version']
+  const result = Bun.spawnSync([command, ...args], { stdout: 'pipe', stderr: 'pipe' })
   return result.exitCode === 0
 }
 
@@ -141,7 +142,7 @@ export function runReleaseDoctor(root = ROOT): DoctorCheck[] {
   add(
     'github-pages',
     'warn',
-    'Verify Pages is enabled from the gh-pages branch with `gh api repos/OWNER/REPO/pages` (see docs/release-publishing.md)',
+    'Verify Pages uses GitHub Actions workflow mode (`build_type=workflow`) with `gh api repos/OWNER/REPO/pages`; gh-pages is persistent catalog storage deployed by actions/deploy-pages (see docs/release-publishing.md)',
   )
   add(
     'container-registry',

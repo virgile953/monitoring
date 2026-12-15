@@ -5,7 +5,12 @@ import type {
   ReleaseCatalogEnvelope,
   ReleaseCatalogPayload,
 } from '../../packages/shared/src/releases.ts'
-import { publicKeyFromPrivate, signingKeyIdFor, signPayload } from './release.ts'
+import {
+  publicKeyFromPrivate,
+  signingKeyIdFor,
+  signPayload,
+  verifyPayloadSignature,
+} from './release.ts'
 import { compareSemVer } from './release-prepare.ts'
 
 export const MAX_CATALOG_ENTRIES = 2000
@@ -16,7 +21,7 @@ export function canonicalEntryKey(
   return `${entry.component}@${entry.version}`
 }
 
-function artifactFingerprint(entry: ReleaseCatalogEntry): string {
+export function artifactFingerprint(entry: ReleaseCatalogEntry): string {
   return createHash('sha256')
     .update(
       JSON.stringify(
@@ -33,6 +38,48 @@ function artifactFingerprint(entry: ReleaseCatalogEntry): string {
       ),
     )
     .digest('hex')
+}
+
+export function containerImagesForEntry(
+  entry: Pick<ReleaseCatalogEntry, 'component' | 'version' | 'channel' | 'architectures'>,
+  image: string,
+  digest: string,
+): ReleaseCatalogEntry['containerImages'] {
+  if (entry.component !== 'server') return undefined
+  const normalized = digest.startsWith('sha256:') ? digest : `sha256:${digest}`
+  if (!/^sha256:[a-f0-9]{64}$/.test(normalized)) {
+    throw new Error('Container image digest must be a lowercase sha256 digest')
+  }
+  const majorMinor = entry.version.split('.').slice(0, 2).join('.')
+  const tags =
+    entry.channel === 'stable'
+      ? [entry.version, majorMinor, 'latest']
+      : [entry.version, entry.channel]
+  const imageName = image.replace(/^ghcr\.io\//, '')
+  if (!/^[a-z0-9][a-z0-9._/-]*$/.test(imageName) || imageName.includes('..')) {
+    throw new Error(`Invalid container image name: ${image}`)
+  }
+  return tags.map((tag) => ({
+    registry: 'ghcr.io',
+    image: imageName,
+    tag,
+    digest: normalized,
+    architectures: entry.architectures,
+    platform: 'linux' as const,
+  }))
+}
+
+function stableStringify(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>
+    return `{${Object.keys(record)
+      .filter((key) => record[key] !== undefined)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${stableStringify(record[key])}`)
+      .join(',')}}`
+  }
+  return JSON.stringify(value)
 }
 
 export function validateCatalogConsistency(envelope: ReleaseCatalogEnvelope): string[] {
@@ -75,12 +122,26 @@ export function validateCatalogConsistency(envelope: ReleaseCatalogEnvelope): st
         }
       }
     }
+    const hasRevokedAt = entry.revokedAt !== undefined
+    const hasReason = entry.revocationReason !== undefined
+    if (hasRevokedAt !== hasReason) {
+      errors.push(`${key} must include both revokedAt and revocationReason when revoked`)
+    }
     if (
-      (entry.revokedAt == null) !== !entry.revocationReason &&
-      entry.revokedAt != null &&
-      !entry.revocationReason
+      hasRevokedAt &&
+      (typeof entry.revokedAt !== 'number' ||
+        !Number.isFinite(entry.revokedAt) ||
+        entry.revokedAt < 0)
     ) {
-      errors.push(`${key} revoked entry is missing a revocation reason`)
+      errors.push(`${key} has an invalid revokedAt timestamp`)
+    }
+    if (
+      hasReason &&
+      (typeof entry.revocationReason !== 'string' ||
+        !entry.revocationReason.trim() ||
+        entry.revocationReason.length > 500)
+    ) {
+      errors.push(`${key} has an invalid revocationReason`)
     }
   }
   if (envelope.payload.releases.length > MAX_CATALOG_ENTRIES) {
@@ -95,6 +156,18 @@ export function validateCatalogConsistency(envelope: ReleaseCatalogEnvelope): st
     errors.push('Catalog generation must be a positive integer')
   }
   return errors
+}
+
+export function verifyCatalogEnvelopeWithKeys(
+  envelope: ReleaseCatalogEnvelope,
+  publicKeys: string[],
+): boolean {
+  const keys = publicKeys.filter(Boolean)
+  if (keys.length === 0) return false
+  return keys.some((key) => {
+    if (envelope.signingKeyId && signingKeyIdFor(key) !== envelope.signingKeyId) return false
+    return verifyPayloadSignature(envelope.payload, envelope.signature, key)
+  })
 }
 
 export interface MergeCatalogOptions {
@@ -120,36 +193,8 @@ export function mergeReleaseCatalog(options: MergeCatalogOptions): ReleaseCatalo
   for (const entry of existing?.payload.releases ?? []) {
     releases.set(canonicalEntryKey(entry), structuredClone(entry))
   }
-  const additions = options.entries.map((entry) => structuredClone(entry))
-  for (const addition of additions) {
-    const key = canonicalEntryKey(addition)
-    const previous = releases.get(key)
-    if (previous) {
-      if (artifactFingerprint(previous) !== artifactFingerprint(addition)) {
-        throw new Error(
-          `Refusing to replace immutable release ${key} with different artifacts. Publish a new version or withdraw the release explicitly.`,
-        )
-      }
-      if (previous.revokedAt && !addition.revokedAt) {
-        throw new Error(`Refusing to silently un-revoke ${key}`)
-      }
-    }
-  }
-  for (const addition of additions) {
-    const key = canonicalEntryKey(addition)
-    const sameComponent = [...releases.values()]
-      .filter((entry) => entry.component === addition.component)
-      .sort((a, b) => compareSemVer(a.version, b.version))
-    const newest = sameComponent.at(-1)
-    if (
-      newest &&
-      compareSemVer(addition.version, newest.version) < 0 &&
-      !options.allowOlderVersion
-    ) {
-      throw new Error(
-        `Refusing version regression for ${addition.component}: ${addition.version} is older than catalog version ${newest.version}. Use --allow-older-version for a deliberate backfill.`,
-      )
-    }
+  const normalizedAdditions = options.entries.map((raw) => {
+    const addition = structuredClone(raw)
     const artifacts = addition.artifacts.map((artifact) => ({
       ...artifact,
       url:
@@ -163,7 +208,7 @@ export function mergeReleaseCatalog(options: MergeCatalogOptions): ReleaseCatalo
               OFFICIAL_DISTRIBUTION,
             )),
     }))
-    releases.set(key, {
+    return {
       ...addition,
       artifacts,
       signingKeyId:
@@ -171,7 +216,42 @@ export function mergeReleaseCatalog(options: MergeCatalogOptions): ReleaseCatalo
       containerImages:
         addition.containerImages ??
         (addition.component === 'server' ? options.containerImages : undefined),
-    })
+    }
+  })
+  for (const addition of normalizedAdditions) {
+    const key = canonicalEntryKey(addition)
+    const previous = releases.get(key)
+    if (!previous) continue
+    if (previous.revokedAt && !addition.revokedAt) {
+      throw new Error(`Refusing to silently un-revoke ${key}`)
+    }
+    if (stableStringify(previous) !== stableStringify(addition)) {
+      throw new Error(
+        `Refusing to replace immutable release ${key} with different artifacts, container image metadata or release metadata. Publish a new version or withdraw the release explicitly.`,
+      )
+    }
+  }
+  for (const addition of normalizedAdditions) {
+    const key = canonicalEntryKey(addition)
+    const previous = releases.get(key)
+    if (previous) {
+      // Exact duplicate is an idempotent publication retry; keep the existing entry unchanged.
+      continue
+    }
+    const sameComponent = [...releases.values()]
+      .filter((entry) => entry.component === addition.component)
+      .sort((a, b) => compareSemVer(a.version, b.version))
+    const newest = sameComponent.at(-1)
+    if (
+      newest &&
+      compareSemVer(addition.version, newest.version) < 0 &&
+      !options.allowOlderVersion
+    ) {
+      throw new Error(
+        `Refusing version regression for ${addition.component}: ${addition.version} is older than catalog version ${newest.version}. Use --allow-older-version for a deliberate backfill.`,
+      )
+    }
+    releases.set(key, addition)
   }
   const sorted = [...releases.values()].sort((a, b) => {
     const component = a.component.localeCompare(b.component)

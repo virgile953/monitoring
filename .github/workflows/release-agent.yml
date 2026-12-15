@@ -8,9 +8,12 @@ on:
 permissions:
   contents: read
 
-# Shared with the server workflow: catalog merge/sign/push is serialized.
+# Per-tag workflow concurrency avoids pending runs of different release tags
+# superseding each other. Cross-workflow catalog safety is enforced by optimistic
+# git push retries in scripts/release-catalog-publish.ts and by the serialized
+# Pages deployment job.
 concurrency:
-  group: release-catalog-publication
+  group: release-agent-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -85,7 +88,6 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: write
-      id-token: write
     env:
       VERSION: ${{ needs.validate.outputs.version }}
       CHANNEL: ${{ needs.validate.outputs.channel }}
@@ -149,6 +151,15 @@ jobs:
               exit 1
             }
           done
+      - name: Preflight catalog immutability and version progression
+        env:
+          RELEASE_SIGNING_PRIVATE_KEY: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          bun run scripts/release-catalog-publish.ts \
+            --component agent --version "$VERSION" \
+            --release-dir "$RUNNER_TEMP/agent-release/agent/$VERSION" \
+            --key-file "$KEY_FILE" --preflight-only
       - name: Publish or recover version-specific GitHub Release assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -191,42 +202,87 @@ jobs:
           gh release download "$TAG" --dir "$remote" --clobber
           chmod +x "$remote"/monitoring-agent-linux-* 2>/dev/null || true
           bun run release:verify "$remote" --key "$PUBLIC_KEY_FILE" --require-official
-      - name: Merge sign publish catalog last and verify remote catalog anonymously
+      - name: Merge sign and commit catalog to persistent gh-pages branch
         env:
           RELEASE_SIGNING_PRIVATE_KEY: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          export RELEASE_SIGNING_PRIVATE_KEY
-          pages="$RUNNER_TEMP/pages"
-          git fetch origin gh-pages:refs/remotes/origin/gh-pages 2>/dev/null || true
-          if git show-ref --verify --quiet refs/remotes/origin/gh-pages; then
-            git worktree add "$pages" refs/remotes/origin/gh-pages
-          else
-            git worktree add --detach "$pages" HEAD
-            git -C "$pages" checkout --orphan gh-pages
-            git -C "$pages" rm -rf . >/dev/null 2>&1 || true
-            git -C "$pages" clean -fdx >/dev/null 2>&1 || true
-          fi
-          release_dir="$RUNNER_TEMP/agent-release/agent/$VERSION"
-          args=(--release "$release_dir" --out "$pages/release-catalog.json")
-          if [ -f "$pages/release-catalog.json" ]; then
-            args+=(--catalog "$pages/release-catalog.json")
-          fi
-          bun run release:catalog merge "${args[@]}"
-          git -C "$pages" add release-catalog.json
-          git -C "$pages" -c user.name="rackonte-release-bot" \
-            -c user.email="rackonte-release-bot@users.noreply.github.com" \
-            commit -m "chore(release): publish agent $VERSION catalog"
-          git -C "$pages" push origin HEAD:gh-pages
+          bun run scripts/release-catalog-publish.ts \
+            --component agent --version "$VERSION" \
+            --release-dir "$RUNNER_TEMP/agent-release/agent/$VERSION" \
+            --key-file "$KEY_FILE" \
+            --trusted-keys config/official-release-keys.json \
+            --confirm-push
+  deploy:
+    name: Deploy signed catalog to GitHub Pages and verify
+    needs: [validate, publish]
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: release-pages-deployment
+      cancel-in-progress: false
+    steps:
+      - name: Checkout persistent signed catalog branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: gh-pages
+          path: pages-site
+          persist-credentials: false
+      - name: Checkout tagged source for trusted official public keys
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.ref }}
+          path: source
+          persist-credentials: false
+      - name: Remove git metadata from Pages artifact directory
+        run: rm -rf pages-site/.git
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - name: Upload static Pages artifact
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: pages-site
+          include-hidden-files: true
+      - name: Deploy to GitHub Pages and wait for completion
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          timeout: 600000
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - name: Verify anonymously accessible deployed catalog and asset checksums
+        env:
+          COMPONENT: agent
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          key_file="$RUNNER_TEMP/official-keys.pem"
+          KEY_FILE="$key_file" bun -e '
+            const config = await Bun.file("source/config/official-release-keys.json").json();
+            const keys = (config.keys ?? [])
+              .filter((k) => !k.status || k.status === "active")
+              .map((k) => k.publicKey);
+            if (!keys.length) throw new Error("No active embedded official public keys configured");
+            await Bun.write(process.env.KEY_FILE, keys.join("\n"));
+          '
           for attempt in $(seq 1 12); do
-            if bun run scripts/release-postverify.ts \
-              --component agent --version "$VERSION" \
-              --public-key "$PUBLIC_KEY_FILE" --check-assets; then
+            if bun run source/scripts/release-postverify.ts \
+              --component "$COMPONENT" --version "$VERSION" \
+              --public-key "$key_file" --check-assets; then
               exit 0
             fi
-            echo "Remote catalog verification attempt $attempt not ready yet"
+            echo "Deployed catalog verification attempt $attempt not visible yet"
             sleep 10
           done
-          echo "Published catalog could not be independently verified; previous catalog remains served until Pages deployment completes" >&2
+          echo "Pages deployment completed but the anonymously served catalog or assets could not be verified" >&2
           exit 1

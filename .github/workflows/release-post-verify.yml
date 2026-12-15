@@ -34,6 +34,16 @@ jobs:
           bun-version: 1.4.5
       - name: Install dependencies
         run: bun install --frozen-lockfile
+      - name: Confirm GitHub Pages uses Actions workflow deployment mode
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          build_type=$(gh api "repos/${GITHUB_REPOSITORY}/pages" --jq '.build_type')
+          if [ "$build_type" != "workflow" ]; then
+            echo "GitHub Pages build_type is '$build_type'; expected 'workflow' for official catalog deployments" >&2
+            exit 1
+          fi
       - name: Verify signed public catalog and anonymous artifact downloads
         env:
           COMPONENT: ${{ inputs.component }}

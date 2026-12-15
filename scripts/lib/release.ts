@@ -243,21 +243,25 @@ export function signPayload(payload: unknown, privateKeyPem: string): string {
   return sign(null, Buffer.from(JSON.stringify(payload)), privateKeyPem).toString('base64')
 }
 
+export function splitPublicKeys(input: string): string[] {
+  const matches = input.match(/-----BEGIN PUBLIC KEY-----[\s\S]*?-----END PUBLIC KEY-----/g)
+  return matches && matches.length > 0 ? matches : [input]
+}
+
 export function verifyPayloadSignature(
   payload: unknown,
   signature: string,
   publicKeyPem: string,
 ): boolean {
-  try {
-    return verify(
-      null,
-      Buffer.from(JSON.stringify(payload)),
-      publicKeyPem,
-      Buffer.from(signature, 'base64'),
-    )
-  } catch {
-    return false
-  }
+  const data = Buffer.from(JSON.stringify(payload))
+  const signatureBytes = Buffer.from(signature, 'base64')
+  return splitPublicKeys(publicKeyPem).some((key) => {
+    try {
+      return verify(null, data, key, signatureBytes)
+    } catch {
+      return false
+    }
+  })
 }
 
 export function publicKeyFromPrivate(privateKeyPem: string): string {
