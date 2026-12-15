@@ -256,7 +256,7 @@ export function registerSpeedtestRoutes(app: Hono<AppEnv>, deps: AppDependencies
 
   app.post('/api/v1/speedtest/servers/reset', requireAdmin(), requireFreshSession(), async (c) => {
     const body = await c.req.json().catch(() => ({}))
-    if (body?.confirm !== 'RESET') {
+    if (!z.object({ confirm: z.literal('RESET') }).safeParse(body).success) {
       throw new ApiError(
         400,
         'confirmation_required',
