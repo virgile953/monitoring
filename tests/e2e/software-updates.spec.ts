@@ -581,7 +581,7 @@ test('native approval review, scheduled cancellation and recovery history use co
   let stage = ''
   let id = ''
   const digest = 'a'.repeat(64)
-  const plan = { from: '0.1.1', target: '0.1.2', digest, migration: '0011_software_updates' }
+  const plan = { from: '0.1.2', target: '0.1.3', digest, migration: '0011_software_updates' }
   await page.route('**/api/v1/software-updates/overview', async (route) => {
     const response = await route.fetch()
     const json = await response.json()
@@ -637,13 +637,13 @@ test('native approval review, scheduled cancellation and recovery history use co
   await page.locator('#server-start').fill('2099-01-02T03:04')
   await page.getByText('Confirm schedule').click()
   await page.getByText('Cancel scheduled update').click()
-  await expect(page.getByText(/0.1.1 → 0.1.2 · cancelled/)).toBeVisible()
+  await expect(page.getByText(/0.1.2 → 0.1.3 · cancelled/)).toBeVisible()
   await page.getByText('Review approved update').click()
   await page.locator('#server-start').fill('')
   await page.getByText('Confirm update now').click()
-  await expect(page.getByText(/0.1.1 → 0.1.2 · checking/)).toBeVisible()
+  await expect(page.getByText(/0.1.2 → 0.1.3 · checking/)).toBeVisible()
   stage = 'recovered'
   await page.reload()
-  await expect(page.getByText(/0.1.1 → 0.1.2 · recovered/)).toBeVisible()
+  await expect(page.getByText(/0.1.2 → 0.1.3 · recovered/)).toBeVisible()
   await page.screenshot({ path: `${screenshotDir}/rackonte-recovery.png`, fullPage: true })
 })
