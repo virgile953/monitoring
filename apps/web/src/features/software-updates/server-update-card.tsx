@@ -6,11 +6,12 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { ReleaseMarkdown } from './release-markdown'
 import { UpdateStatusBadge } from './update-status-badge'
 
 function CodeBlock({ children }: { children: string }) {
   return (
-    <div className="relative">
+    <div className="relative min-w-0 max-w-full">
       <pre className="overflow-x-auto rounded-md border bg-muted/40 p-3 pr-10 font-mono text-[11px] leading-relaxed">
         {children}
       </pre>
@@ -36,21 +37,23 @@ export function UpgradeInstructions({
   server: ServerUpdateSummaryDTO
   release: SoftwareUpdateReleaseDTO | null
 }) {
-  const version = server.availableVersion ?? '<target-version>'
+  const version = server.availableVersion ?? 'a verified release'
   const method = server.installationMethod
   if (method === 'docker-compose') {
     return (
       <div className="space-y-2 text-xs">
         <p className="font-medium">Docker Compose upgrade procedure</p>
-        <CodeBlock>{`# 1. Back up the SQLite database from the Backups page first.
-# 2. Pin the target image and version in your deployment environment.
-export MONITORING_IMAGE="<registry-or-local-image>"
-export MONITORING_VERSION="${version}"
+        <p>
+          Verify a SQLite backup. Save MONITORING_IMAGE and MONITORING_VERSION in the existing
+          project .env file. Confirm the trusted image digest and keep the same project, Compose
+          file and enabled worker profiles. Run from that project with its usual options.
+        </p>
+        <CodeBlock>{`# Persistent .env setting
+${server.availableVersion ? `# MONITORING_VERSION="${server.availableVersion}"` : '# Choose a verified target before continuing'}
 docker compose pull
 docker compose up -d
-docker compose ps
-# Optional provisioner / backup worker profiles:
-docker compose --profile provisioning --profile backup up -d`}</CodeBlock>
+docker compose ps`}</CodeBlock>
+        <p>Verify /api/v1/ready, the running version, enabled workers and fresh telemetry.</p>
         <p className="text-muted-foreground">
           Persistent database, backups and the verified artifact cache stay in named volumes.
           Operator-supplied artifacts are mounted read-only at /opt/monitoring/artifacts/agent.
@@ -64,10 +67,11 @@ docker compose --profile provisioning --profile backup up -d`}</CodeBlock>
     return (
       <div className="space-y-2 text-xs">
         <p className="font-medium">Dokploy upgrade procedure</p>
-        <CodeBlock>{`Target image: <registry-or-local-image>:${version}
-# In Dokploy: open the monitoring application, update the image tag to ${version},
-# keep the persistent volume at /var/lib/monitoring and the read-only artifact
-# mount at /opt/monitoring/artifacts/agent, then redeploy the application.`}</CodeBlock>
+        <p>
+          Target image: select the trusted application image{' '}
+          {server.availableVersion ?? 'after verifying a release'} in Dokploy. Keep existing volumes
+          and mounts. Redeploy and confirm readiness, installed version and worker health.
+        </p>
         <p className="text-muted-foreground">
           The dashboard never executes Dokploy commands and does not require Dokploy credentials or
           Docker socket access. Back up the database first; migrations run when the new container
@@ -88,33 +92,38 @@ docker compose --profile provisioning --profile backup up -d`}</CodeBlock>
     )
   }
   if (method === 'native-linux') {
-    const artifact =
-      release?.artifacts.find((item) => item.architecture === 'amd64') ?? release?.artifacts[0]
     return (
       <div className="space-y-2 text-xs">
-        <p className="font-medium">Native Linux upgrade procedure</p>
-        {artifact ? (
-          <div className="rounded-md border p-2 text-[11px]">
-            <div>
-              Archive: <code className="font-mono">{artifact.artifactName}</code> ·{' '}
-              {formatBytes(artifact.sizeBytes)}
+        <p className="font-medium">
+          {server.coordinatorManagedUpdates
+            ? 'Native Linux coordinator upgrade procedure'
+            : 'Native Linux manual upgrade procedure'}
+        </p>
+        {release?.artifacts.length ? (
+          release.artifacts.map((artifact) => (
+            <div key={artifact.id} className="rounded-md border p-2 text-[11px] break-all">
+              <div>
+                {artifact.architecture} archive ·{' '}
+                <code className="font-mono">{artifact.artifactName}</code> ·{' '}
+                {formatBytes(artifact.sizeBytes)}
+              </div>
+              <div className="break-all font-mono text-[10px]">sha256 {artifact.checksum}</div>
             </div>
-            <div className="break-all font-mono text-[10px]">sha256 {artifact.checksum}</div>
-          </div>
+          ))
         ) : (
           <p className="text-muted-foreground">
             No verified native archive is attached to this release yet.
           </p>
         )}
-        <CodeBlock>{`# 1. Create a backup from the dashboard Backups page.
-# 2. Download the verified archive (or import a signed release offline).
-sha256sum -c checksums.txt
-tar -xzf monitoring-server-linux-amd64.tar.gz
-# 3. Stop the service, replace the application directory, keeping DATA_DIR,
-# DATABASE_PATH, BACKUP_DIR, ARTIFACT_CACHE_DIR and the read-only artifacts mount.
-sudo systemctl stop monitoring
-sudo systemctl start monitoring
-sudo systemctl status monitoring`}</CodeBlock>
+        <p>
+          {server.coordinatorManagedUpdates
+            ? 'Use the native update coordinator review above to prepare, verify and install the release. The application never receives shell or systemd privileges; the independent coordinator verifies the signed catalog and archive, creates a database backup, activates the release and checks readiness and version. If coordinator staging is unavailable, operator approval or the manual procedure below remains supported.'
+            : ''}
+          For manual upgrades, verify a database backup and preserve the environment and keys.
+          Verify the signed catalog and the archive for this host architecture. Stage it separately.
+          Stop enabled workers and the installed server unit. Switch only application files, start
+          the server, check /api/v1/ready and the expected version, then start the matching workers.
+        </p>
         <p className="text-muted-foreground">
           Native archives are runtime-dependent and require Bun &gt;= 1.3 on the host; they are not
           standalone executables. Migrations run at startup. Restore the pre-upgrade backup before
@@ -153,14 +162,13 @@ export function ServerUpdateCard({
 }) {
   const release = server.availableRelease
   return (
-    <div className="space-y-3">
+    <div className="min-w-0 space-y-3">
       <Card>
         <CardHeader className="flex-row items-start justify-between gap-2">
           <div>
-            <CardTitle className="text-sm">Monitoring server</CardTitle>
+            <CardTitle className="text-sm">Rackonte Server</CardTitle>
             <CardDescription>
-              Installed release, compatibility and installation-specific upgrade guidance. The
-              dashboard never replaces the server automatically.
+              Review the installed build, release compatibility and recovery requirements.
             </CardDescription>
           </div>
           <UpdateStatusBadge state={server.state} />
@@ -174,7 +182,15 @@ export function ServerUpdateCard({
             label="Available version"
             value={<span className="font-mono">{server.availableVersion ?? '—'}</span>}
           />
-          <Detail label="Installation method" value={server.installationMethod} />
+          <Detail
+            label="Installation method"
+            value={
+              <span>
+                {server.installationMethod}
+                {server.coordinatorManagedUpdates ? ' · coordinator managed' : ' · manual'}
+              </span>
+            }
+          />
           <Detail label="Release channel" value={server.installedChannel} />
           <Detail
             label="Build commit"
@@ -226,7 +242,7 @@ export function ServerUpdateCard({
         </Alert>
       ) : null}
 
-      <div className="grid gap-3 lg:grid-cols-2">
+      <div className="grid min-w-0 gap-3 [&>div]:min-w-0 lg:grid-cols-2">
         <Card>
           <CardHeader>
             <CardTitle className="text-sm">Release notes &amp; operator actions</CardTitle>
@@ -240,8 +256,8 @@ export function ServerUpdateCard({
                     Published {formatDate(release.publishedAt)}
                   </span>
                 </div>
-                <div className="mt-2 whitespace-pre-wrap rounded-md border bg-muted/30 p-2 text-[11px]">
-                  {release.notes?.trim() || 'No release notes provided.'}
+                <div className="mt-2 rounded-md border bg-muted/30 p-2 text-[11px]">
+                  <ReleaseMarkdown text={release.notes} />
                 </div>
               </div>
             ) : (
@@ -264,9 +280,9 @@ export function ServerUpdateCard({
                 <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
                   Rollback considerations
                 </div>
-                <p className="mt-1 whitespace-pre-wrap text-muted-foreground">
-                  {server.rollbackNotes}
-                </p>
+                <div className="mt-1 text-muted-foreground">
+                  <ReleaseMarkdown text={server.rollbackNotes} />
+                </div>
               </div>
             ) : null}
           </CardContent>

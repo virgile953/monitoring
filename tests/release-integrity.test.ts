@@ -119,6 +119,43 @@ describe('agent release integrity', () => {
     expect(service.list()[0]?.verified).toBe(true)
   })
 
+  test('persists verification fingerprints across service restarts and invalidates changed files', async () => {
+    const signed = fixture(context)
+    const entry = releaseEntry({
+      checksum: createHash('sha256').update(signed.artifactBytes).digest('hex'),
+      sizeBytes: signed.artifactBytes.byteLength,
+      artifactFile: signed.artifactName,
+    })
+    publish(signed.artifactsDir, [entry], signed.privateKey)
+    const first = new AgentReleaseService(
+      context.runtime.db,
+      signed.artifactsDir,
+      context.services.bus,
+      createLogger('error'),
+      signed.publicKey,
+    )
+    expect(await first.syncFromArtifacts()).toBe(1)
+    const row = context.services.db.select().from(agentReleases).all()[0]!
+    expect(first.isArtifactVerified(row)).toBe(true)
+
+    // A fresh process loads the persisted fingerprint without recomputing the hash.
+    const second = new AgentReleaseService(
+      context.runtime.db,
+      signed.artifactsDir,
+      context.services.bus,
+      createLogger('error'),
+      signed.publicKey,
+    )
+    expect(second.isArtifactVerified(row)).toBe(true)
+    expect(await second.syncFromArtifacts()).toBe(1)
+
+    const altered = Buffer.from(signed.artifactBytes)
+    altered[altered.length - 1] = altered[altered.length - 1] === 0x00 ? 0x01 : 0x00
+    writeFileSync(path.join(signed.artifactsDir, signed.artifactName), altered)
+    expect(second.isArtifactVerified(row)).toBe(false)
+    expect(second.verifyArtifact(row)).toBe(false)
+  })
+
   test('rejects manifests signed by an unexpected identity, unsigned manifests or malformed signatures', async () => {
     const signed = fixture(context)
     const other = generateKeyPairSync('ed25519')

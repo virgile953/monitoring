@@ -9,8 +9,8 @@
    selected channel, release notes, database migration implications, required operator actions,
    installation-specific instructions and rollback requirements.
 3. Read [releases.md](releases.md) and ensure the target image/archive is from a trusted signed release
-   source. Official public artifacts are unavailable until Phase 8C; use locally built/private images
-   and operator-signed releases for now.
+   source. Official public artifacts will be published through `virgile953/rackonte` after GitHub
+   activation; locally built, private-mirror and operator-signed releases remain supported.
 
 ## Docker Compose upgrade
 
@@ -20,13 +20,11 @@ backups and verified artifact cache, and keep operator artifacts mounted read-on
 
 ```bash
 # 1. Create and verify a backup in the dashboard (Backups page).
-export MONITORING_IMAGE="<registry-or-local-image>"
-export MONITORING_VERSION="<target-version>"
+# Save MONITORING_IMAGE and MONITORING_VERSION in the existing project .env file.
+# Preserve project name, file, volumes and existing profiles. Verify the digest.
 docker compose -f deploy/docker/compose.production.yaml pull
 docker compose -f deploy/docker/compose.production.yaml up -d
 docker compose -f deploy/docker/compose.production.yaml ps
-# Optional worker profiles:
-docker compose -f deploy/docker/compose.production.yaml --profile provisioning --profile backup up -d
 ```
 
 The dashboard listener and agent ingress stay separate listeners; the optional provisioning worker
@@ -51,11 +49,20 @@ image.
 
 ## Native Linux upgrade
 
-Native deployment uses a runtime-dependent prebuilt archive (requires Bun >= 1.3; not a standalone
-executable). Obtain a verified archive and metadata, validate checksums/signatures, back up the
-database, stop the service, replace the application directory while preserving `DATA_DIR`,
-`DATABASE_PATH`, `BACKUP_DIR`, `ARTIFACT_CACHE_DIR`, configuration/env and read-only artifacts, then
-start and verify:
+Supported Rackonte native installations can update directly from **Settings → Software updates →
+Server** when the independent coordinator uses the operator-owned `dashboard-approved` policy:
+review the independently verified signed release and installation plan, then confirm now or schedule
+within the approved window. The coordinator creates and verifies a SQLite backup, stops workers and
+the server, activates the release atomically, restarts, and checks health/readiness/version/schema,
+with one compatible rollback attempt reported as recovery rather than success. Migration changes
+remain manual. Existing installations with only `approval.json` continue to work; see
+[server-updates.md](server-updates.md) for the one-time policy migration.
+
+For manual native upgrades (or coordinator disabled), deployment uses a runtime-dependent prebuilt
+archive (requires Bun >= 1.3; not a standalone executable). Obtain a verified archive and metadata,
+validate checksums/signatures, back up the database, stop the service, replace the application
+directory while preserving `DATA_DIR`, `DATABASE_PATH`, `BACKUP_DIR`, `ARTIFACT_CACHE_DIR`,
+configuration/env and read-only artifacts, then start and verify:
 
 ```bash
 sha256sum -c checksums.txt
@@ -100,3 +107,5 @@ before starting the older server image/archive. Do not start an older server aut
 an incompatible newer schema. Agent rollback uses retained signed artifacts and the existing rollout
 rollback controls where supported; the verified cache protects active and known rollback artifacts
 from removal. See [rollback.md](rollback.md).
+
+See [Rackonte server updates](server-updates.md) for the native coordinator (default for Rackonte native layouts), approval policy, backup ownership and recovery limits.

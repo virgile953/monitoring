@@ -1,5 +1,5 @@
 [Unit]
-Description=Infrastructure Monitoring central application
+Description=Rackonte central application
 Documentation=https://monitoring.example.com
 After=network-online.target
 Wants=network-online.target

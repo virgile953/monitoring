@@ -14,6 +14,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path'
 import type { AppDatabase } from '@monitoring/database'
 import {
   agentReleases,
+  appSettings,
   artifactDownloads,
   machines,
   provisioningJobs,
@@ -34,6 +35,7 @@ const MAX_DOWNLOAD_ATTEMPTS = 5
 const DOWNLOAD_TIMEOUT_MS = 5 * 60_000
 const MAX_REDIRECTS = 3
 const DISK_SAFETY_MARGIN_BYTES = 16 * 1024 * 1024
+const ARTIFACT_VERIFICATION_CACHE_KEY = 'internal.artifactVerificationCache'
 
 function safeBaseName(name: string): boolean {
   return (
@@ -72,6 +74,7 @@ export class ArtifactCacheService {
   private readonly active = new Map<string, AbortController>()
   private readonly cancelled = new Set<string>()
   private readonly verificationCache = new Map<string, CachedFileVerification>()
+  private verificationCacheLoaded = false
   private readonly externalVerifier?: (input: {
     artifactPath: string
     checksum: string
@@ -93,9 +96,68 @@ export class ArtifactCacheService {
     } = {},
   ) {
     this.externalVerifier = options.isArtifactVerified
+    this.loadVerificationCache()
     if (options.createDirectories !== false) {
       mkdirSync(this.config.artifactCacheDir, { recursive: true, mode: 0o750 })
       mkdirSync(join(this.config.artifactCacheDir, '.tmp'), { recursive: true, mode: 0o750 })
+    }
+  }
+
+  private loadVerificationCache(): void {
+    if (this.verificationCacheLoaded) return
+    this.verificationCacheLoaded = true
+    try {
+      const row = this.db
+        .select({ value: appSettings.value })
+        .from(appSettings)
+        .where(eq(appSettings.key, ARTIFACT_VERIFICATION_CACHE_KEY))
+        .get()
+      if (!row?.value || typeof row.value !== 'object') return
+      const entries = (row.value as { entries?: Record<string, unknown> }).entries
+      if (!entries || typeof entries !== 'object') return
+      for (const [filePath, raw] of Object.entries(entries)) {
+        if (!raw || typeof raw !== 'object') continue
+        const value = raw as Record<string, unknown>
+        if (
+          typeof value.fingerprint === 'string' &&
+          typeof value.checksum === 'string' &&
+          typeof value.sizeBytes === 'number' &&
+          Number.isSafeInteger(value.sizeBytes) &&
+          typeof value.ok === 'boolean' &&
+          (value.reason === undefined || typeof value.reason === 'string')
+        ) {
+          this.verificationCache.set(filePath, {
+            fingerprint: value.fingerprint,
+            checksum: value.checksum,
+            sizeBytes: value.sizeBytes,
+            ok: value.ok,
+            ...(typeof value.reason === 'string' ? { reason: value.reason } : {}),
+          })
+        }
+      }
+    } catch {
+      // Corrupt or unavailable cache entries are ignored and rebuilt on demand.
+    }
+  }
+
+  private persistVerificationCache(): void {
+    try {
+      const entries: Record<string, CachedFileVerification> = {}
+      for (const [filePath, record] of this.verificationCache) entries[filePath] = record
+      const value = { version: 1, entries }
+      const now = Date.now()
+      this.db
+        .insert(appSettings)
+        .values({ key: ARTIFACT_VERIFICATION_CACHE_KEY, value, updatedAt: now, updatedBy: null })
+        .onConflictDoUpdate({
+          target: appSettings.key,
+          set: { value, updatedAt: now, updatedBy: null },
+        })
+        .run()
+    } catch (error) {
+      this.logger.warn('artifact_verification_cache_persist_failed', {
+        error: String(error),
+      })
     }
   }
 
@@ -175,6 +237,21 @@ export class ArtifactCacheService {
         continue
       }
       const valid = this.verifyFile(row.cachePath, row.checksum, row.sizeBytes)
+      if (valid.ok && row.component === 'agent' && !row.operatorSupplied) {
+        const broken = this.db
+          .select()
+          .from(agentReleases)
+          .where(
+            and(
+              eq(agentReleases.version, row.version),
+              eq(agentReleases.arch, row.architecture),
+              eq(agentReleases.checksum, row.checksum),
+              eq(agentReleases.artifactPath, ''),
+            ),
+          )
+          .get()
+        if (broken) this.onAgentArtifactReady?.(row)
+      }
       if (!valid.ok) {
         this.db
           .update(artifactDownloads)
@@ -229,6 +306,7 @@ export class ArtifactCacheService {
         sizeBytes,
         ok: true,
       })
+      this.persistVerificationCache()
       return { ok: true }
     }
     let actual: string
@@ -250,6 +328,7 @@ export class ArtifactCacheService {
       ok,
       reason: ok ? undefined : 'checksum mismatch',
     })
+    this.persistVerificationCache()
     return ok ? { ok: true } : { ok: false, reason: 'checksum mismatch' }
   }
 
@@ -392,12 +471,12 @@ export class ArtifactCacheService {
           url: url ?? existing.url,
           updatedAt: now,
         }
-        if (localPath && localValid && !keepStatus) {
+        if (localPath && localValid) {
           update.status = 'ready'
           update.cachePath = localPath
           update.operatorSupplied = true
           update.error = null
-          update.completedAt = now
+          update.completedAt = existing.completedAt ?? now
           update.bytesDownloaded = artifact.sizeBytes
         } else if (!keepStatus && existing.status === 'removed') {
           update.status = localPath ? (localValid ? 'ready' : 'available') : 'available'
@@ -660,7 +739,7 @@ export class ArtifactCacheService {
     const activeRollouts = this.db
       .select()
       .from(rollouts)
-      .where(inArray(rollouts.status, ['running', 'paused', 'queued']))
+      .where(inArray(rollouts.status, ['running', 'paused', 'queued', 'preparing']))
       .all()
     for (const rollout of activeRollouts) {
       if (!rollout.releaseId) continue
@@ -682,7 +761,7 @@ export class ArtifactCacheService {
       const activeJobs = this.db
         .select()
         .from(provisioningJobs)
-        .where(inArray(provisioningJobs.status, ['queued', 'retrying', 'running']))
+        .where(inArray(provisioningJobs.status, ['queued', 'retrying', 'running', 'paused']))
         .all()
       for (const job of activeJobs) {
         if (!job.releaseId) continue
@@ -1062,7 +1141,7 @@ export class ArtifactCacheService {
         .run()
       if (row.component === 'agent') {
         try {
-          this.onAgentArtifactReady?.(row)
+          this.onAgentArtifactReady?.({ ...row, cachePath: destination })
         } catch (error) {
           this.logger.warn('software_updates.agent_release_register_failed', {
             id: row.id,

@@ -1,12 +1,19 @@
-# Infrastructure Monitoring
+# Rackonte
 
-Self-hosted infrastructure monitoring and management for a fleet of Linux machines.
+Every server has a story.
+
+See [existing installation migration](docs/migrating-to-rackonte.md) and [optional native updates](docs/server-updates.md).
+Self-hosted infrastructure monitoring and fleet management.
 One Bun process serves the REST API, two WebSocket endpoints and the compiled React frontend;
 SQLite is the only datastore. Agents are standalone Go executables that push telemetry outbound
 over Tailscale or HTTPS.
 
 **Deployment:** single self-hosted Bun process; dashboard and agent ingress are separate listeners that
 can be published under different hostnames. See [`docs/deployment.md`](docs/deployment.md).
+
+## Racky mascot
+
+Racky, the Rackonte raccoon, appears in the login experience, sidebar, empty states, software updates, backups and application error pages, with animated monitoring states, password-privacy eye covering and local reduced-motion/static/hidden preferences. The mascot is presentation-only and never determines health or performs operations. See [docs/frontend/racky.md](docs/frontend/racky.md) and run `bun run brand:generate` to rebuild derived branding assets.
 
 ## What is implemented
 
@@ -38,7 +45,7 @@ The detailed architecture, security boundaries and limitations are in [`docs/`](
 ```text
 apps/server        Hono API, WebSocket hub, dashboard/agent listeners, provisioning worker
 apps/web           React + Vite + TanStack frontend (shadcn/ui)
-apps/agent         Go agent: supported runtime (`0.6.3`, stable, signed)
+apps/agent         Go agent: supported runtime (`0.7.0`, stable, signed)
 packages/protocol  Shared Zod protocol and DTO contracts
 packages/database  Drizzle SQLite schema and migrations
 packages/shared    Shared constants, formatting, time, redaction and crypto helpers
@@ -78,12 +85,16 @@ paths are Docker Compose and native Linux with systemd, and each has a complete 
 
 ## Release and distribution
 
-Server and agent versions are independent (`version.json`). Local packaging, signed release
-catalogs, checksums, SPDX SBOMs, production container template and native archives are implemented
-without requiring official infrastructure. No official images or releases have been published yet;
-official source publication is reserved for Phase 8C. See [docs/releases.md](docs/releases.md),
-[docs/release-engineering.md](docs/release-engineering.md), [docs/upgrading.md](docs/upgrading.md)
-and [docs/software-updates.md](docs/software-updates.md).
+Server and agent versions are independent (`version.json`). Official distribution is prepared for
+the public repository `virgile953/rackonte`: GitHub Releases host immutable signed archives,
+GitHub Container Registry hosts multi-architecture server images and GitHub Pages serves the signed
+release catalog. Maintainer commands prepare/validate releases and GitHub Actions publish only
+trusted tagged commits after signing and verification. No production release has been published
+yet; activation requires provisioning the official signing key and enabling Pages as described in
+[docs/release-publishing.md](docs/release-publishing.md). See also
+[docs/maintainer-releases.md](docs/maintainer-releases.md), [docs/official-distribution.md](docs/official-distribution.md),
+[docs/upgrading.md](docs/upgrading.md), [docs/server-updates.md](docs/server-updates.md) and
+[docs/software-updates.md](docs/software-updates.md).
 
 ## Commands
 
@@ -177,6 +188,7 @@ redistributing the project.
 - [Releases](docs/releases.md)
 - [Release engineering](docs/release-engineering.md)
 - [Software updates](docs/software-updates.md)
+- [Racky mascot](docs/frontend/racky.md)
 - [Update sources and offline operation](docs/update-sources.md)
 - [Upgrading](docs/upgrading.md)
 - [Rollback](docs/rollback.md)

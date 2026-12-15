@@ -34,6 +34,9 @@ function sourceIdFor(effective: EffectiveSettings): string {
 }
 
 export class SoftwareUpdateDiscoveryService {
+  private inFlight: Promise<DiscoveryResult> | null = null
+  private consecutiveFailures = 0
+
   constructor(
     private readonly db: AppDatabase,
     private readonly config: AppConfig,
@@ -109,10 +112,20 @@ export class SoftwareUpdateDiscoveryService {
   }
 
   async checkNow(input: { manual?: boolean } = {}): Promise<DiscoveryResult> {
+    if (this.inFlight) return this.inFlight
+    const task = this.runCheck(input)
+    this.inFlight = task.finally(() => {
+      this.inFlight = null
+    })
+    return this.inFlight
+  }
+
+  private async runCheck(input: { manual?: boolean }): Promise<DiscoveryResult> {
     const started = Date.now()
     this.settings.recordAttempt(started)
     try {
       const result = await this.performCheck()
+      this.consecutiveFailures = 0
       this.settings.recordSuccess(Date.now())
       this.logger.info('software_updates.discovery_success', {
         sourceId: result.sourceId,
@@ -122,10 +135,19 @@ export class SoftwareUpdateDiscoveryService {
       return result
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      this.settings.recordFailure(Date.now(), message)
+      this.consecutiveFailures += 1
+      const row = this.settings.ensureRow()
+      const baseInterval = Math.max(row.checkIntervalMinutes * 60_000, 60_000)
+      const retryDelay = Math.min(
+        24 * 60 * 60_000,
+        baseInterval * 2 ** (this.consecutiveFailures - 1),
+      )
+      this.settings.recordFailure(Date.now(), message, retryDelay)
       this.logger.warn('software_updates.discovery_failed', {
         error: message,
         manual: Boolean(input.manual),
+        consecutiveFailures: this.consecutiveFailures,
+        retryDelayMs: retryDelay,
       })
       if (error instanceof SoftwareUpdateError) throw error
       throw new SoftwareUpdateError('discovery_failed', message, 502)
@@ -514,7 +536,7 @@ export class SoftwareUpdateDiscoveryService {
     if (effective.activeSource === 'official' && !this.config.officialUpdateSourceUrl) {
       throw new SoftwareUpdateError(
         'official_source_unavailable',
-        'No official release source is configured. Maintainer publication is reserved for Phase 8C; configure a private signed source instead.',
+        'No official release source is configured in this build. Install an official Rackonte release with embedded distribution metadata or configure a signed custom source.',
         422,
       )
     }
@@ -603,9 +625,9 @@ export class SoftwareUpdateDiscoveryService {
     }
     const serverEntry: ReleaseCatalogEntry = {
       component: 'server',
-      version: '0.2.0',
+      version: '0.2.2',
       channel: 'stable',
-      releaseId: 'server-0.2.0-demo',
+      releaseId: 'server-0.2.2-demo',
       publishedAt: now - 2 * 86_400_000,
       sourceRevision: 'demo-synthetic',
       notes: syntheticNote,
@@ -631,7 +653,7 @@ export class SoftwareUpdateDiscoveryService {
           artifactFile: 'monitoring-server-linux-arm64.tar.gz',
         },
       ],
-      minimumServerVersion: '0.2.0',
+      minimumServerVersion: '0.2.2',
       protocolRange: null,
       databaseMigration: '0011_software_updates',
       upgradeNotes: 'Demonstration upgrade guidance only.',

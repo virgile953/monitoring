@@ -235,8 +235,19 @@ export function resolveVerificationPublicKey(
   return undefined
 }
 
+export function signingKeyIdFor(publicKeyPem: string): string {
+  // Normalize surrounding whitespace so the key ID is identical whether the
+  // PEM came from createPublicKey(), a file with a trailing newline, or JSON.
+  return `ed25519:${createHash('sha256').update(publicKeyPem.trim()).digest('hex').slice(0, 16)}`
+}
+
 export function signPayload(payload: unknown, privateKeyPem: string): string {
   return sign(null, Buffer.from(JSON.stringify(payload)), privateKeyPem).toString('base64')
+}
+
+export function splitPublicKeys(input: string): string[] {
+  const matches = input.match(/-----BEGIN PUBLIC KEY-----[\s\S]*?-----END PUBLIC KEY-----/g)
+  return matches && matches.length > 0 ? matches : [input]
 }
 
 export function verifyPayloadSignature(
@@ -244,16 +255,15 @@ export function verifyPayloadSignature(
   signature: string,
   publicKeyPem: string,
 ): boolean {
-  try {
-    return verify(
-      null,
-      Buffer.from(JSON.stringify(payload)),
-      publicKeyPem,
-      Buffer.from(signature, 'base64'),
-    )
-  } catch {
-    return false
-  }
+  const data = Buffer.from(JSON.stringify(payload))
+  const signatureBytes = Buffer.from(signature, 'base64')
+  return splitPublicKeys(publicKeyPem).some((key) => {
+    try {
+      return verify(null, data, key, signatureBytes)
+    } catch {
+      return false
+    }
+  })
 }
 
 export function publicKeyFromPrivate(privateKeyPem: string): string {

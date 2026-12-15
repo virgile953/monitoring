@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CopyIcon, KeyRoundIcon, Loader2Icon, TerminalIcon } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
+import { RackyBrand } from '@/components/branding/racky-brand'
 import { EmptyState, ErrorState, LoadingState } from '@/components/page'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -103,9 +104,22 @@ export function ManualInstall() {
               identity.
             </CardDescription>
           </div>
-          <Button size="sm" onClick={() => setDialog(true)}>
-            <KeyRoundIcon /> New token
-          </Button>
+          <div className="flex items-center gap-2">
+            <RackyBrand
+              size={38}
+              status={create.isPending ? 'checking' : 'idle'}
+              reaction={create.isSuccess ? 'success' : create.isError ? 'failure' : null}
+              reactionKey={create.submittedAt}
+              label={
+                create.isPending
+                  ? 'Racky is creating an enrollment token'
+                  : 'Racky enrollment assistant'
+              }
+            />
+            <Button size="sm" onClick={() => setDialog(true)}>
+              <KeyRoundIcon /> New token
+            </Button>
+          </div>
         </CardHeader>
         <CardContent className="space-y-2">
           {created ? (

@@ -5,7 +5,6 @@
     "jsx": "react-jsx",
     "types": ["vite/client", "bun"],
     "noEmit": true,
-    "baseUrl": ".",
     "paths": {
       "@/*": ["./src/*"]
     }

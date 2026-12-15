@@ -4,6 +4,7 @@ import { agentReleases, machines, provisioningJobs, rollouts } from '@monitoring
 import type { ProvisioningJobDTO, RolloutDTO } from '@monitoring/protocol'
 import { and, desc, eq, inArray } from 'drizzle-orm'
 import type { AppConfig } from '../config.ts'
+import { changesOf } from '../db-utils.ts'
 import type { EventBus } from '../events.ts'
 import type { Logger } from '../logger.ts'
 import type { AuditService } from './audit.ts'
@@ -37,6 +38,7 @@ export class RolloutService {
 
   async create(input: {
     name?: string
+    releaseByMachine?: ReadonlyMap<string, string>
     releaseId: string
     machineIds: string[]
     canaryMachineId?: string | null
@@ -55,16 +57,39 @@ export class RolloutService {
       .where(eq(agentReleases.id, input.releaseId))
       .get()
     if (!release) throw new RolloutError('release_not_found', 'Agent release not found', 404)
-    const preview = this.releases.preview({
-      releaseId: input.releaseId,
-      machineIds: input.machineIds,
+    const plan = input.releaseByMachine
+    const groups = plan ? [...new Set(plan.values())] : [input.releaseId]
+    const candidates = groups.flatMap((releaseId) => {
+      const artifact = this.releases.get(releaseId)
+      if (
+        !artifact ||
+        artifact.version !== release.version ||
+        (plan && !this.releases.verifyArtifact(artifact))
+      )
+        throw new RolloutError(
+          'stale_preview',
+          'Release changed. Review the deployment again.',
+          409,
+        )
+      const preview = this.releases.preview({
+        releaseId,
+        machineIds: plan
+          ? [...plan].filter(([, id]) => id === releaseId).map(([id]) => id)
+          : input.machineIds,
+      })
+      return [...preview.eligible, ...(input.deferOffline ? preview.offline : [])]
     })
-    const eligible = new Map(
-      [...preview.eligible, ...(input.deferOffline ? preview.offline : [])].map((machine) => [
-        machine.machineId,
-        machine,
-      ]),
+    const eligible = new Map(candidates.map((machine) => [machine.machineId, machine]))
+    if (
+      plan &&
+      (eligible.size !== plan.size ||
+        candidates.some((m) => !plan.has(m.machineId) || m.agentVersion === release.version))
     )
+      throw new RolloutError(
+        'stale_preview',
+        'Target eligibility changed. Review the deployment again.',
+        409,
+      )
     if (!eligible.size) {
       throw new RolloutError(
         'no_eligible_machines',
@@ -75,7 +100,7 @@ export class RolloutService {
     const canaryId =
       input.canaryMachineId && eligible.has(input.canaryMachineId)
         ? input.canaryMachineId
-        : preview.canaryMachineId
+        : (candidates.find((m) => m.status !== 'offline')?.machineId ?? null)
     if (input.canaryMachineId && !eligible.has(input.canaryMachineId)) {
       throw new RolloutError('invalid_canary', 'The canary machine is not eligible', 422)
     }
@@ -87,6 +112,16 @@ export class RolloutService {
     const now = Date.now()
     const rolloutId = randomUUID()
     const options = {
+      grouped: Boolean(plan),
+      ...(plan
+        ? {
+            artifacts: groups.map((id) => {
+              const r = this.releases.get(id)!
+              return { id, architecture: r.arch, checksum: r.checksum }
+            }),
+            installed: Object.fromEntries(ordered.map((m) => [m.machineId, m.agentVersion])),
+          }
+        : {}),
       canaryMachineId: canaryId ?? null,
       stopOnFailure: input.stopOnFailure ?? true,
       deferOffline: input.deferOffline ?? false,
@@ -97,7 +132,7 @@ export class RolloutService {
       .values({
         id: rolloutId,
         name: input.name?.trim() || `Agent ${release.version} rollout`,
-        status: 'running',
+        status: plan ? 'preparing' : 'running',
         releaseId: release.id,
         options,
         createdBy: input.actor,
@@ -111,14 +146,32 @@ export class RolloutService {
       for (const machine of ordered) {
         if (machine.agentVersion === release.version) continue
         jobs.push(
-          await this.provisioning.createUpdateJob(machine.machineId, release.id, input.actor, {
-            rolloutId,
-            deferredUntil: machine.status === 'offline' ? (input.deferredUntil ?? null) : null,
-            idempotencyKey: `rollout:${rolloutId}:${machine.machineId}`,
-          }),
+          await this.provisioning.createUpdateJob(
+            machine.machineId,
+            plan?.get(machine.machineId) ?? release.id,
+            input.actor,
+            {
+              rolloutId,
+              deferredUntil: machine.status === 'offline' ? (input.deferredUntil ?? null) : null,
+              idempotencyKey: `rollout:${rolloutId}:${machine.machineId}`,
+            },
+          ),
         )
       }
+      if (plan) {
+        const changed = this.db
+          .update(rollouts)
+          .set({ status: 'running' })
+          .where(and(eq(rollouts.id, rolloutId), eq(rollouts.status, 'preparing')))
+          .run()
+        if (!changesOf(changed))
+          throw new RolloutError('stale_preview', 'Deployment cancelled during preparation', 409)
+      }
     } catch (error) {
+      if (plan) {
+        this.cancel(rolloutId, input.actor)
+        throw error
+      }
       this.db
         .update(rollouts)
         .set({ status: 'paused', updatedAt: Date.now() })
@@ -227,12 +280,31 @@ export class RolloutService {
   }
 
   retryFailed(id: string, actor: string): RolloutDTO {
-    this.require(id)
+    const rollout = this.require(id)
+    if (['completed', 'cancelled', 'preparing'].includes(rollout.status))
+      throw new RolloutError('invalid_state', 'Only unfinished deployments may be retried', 409)
     const failed = this.db
       .select()
       .from(provisioningJobs)
       .where(and(eq(provisioningJobs.rolloutId, id), eq(provisioningJobs.status, 'failed')))
       .all()
+    if (rollout.options.grouped) {
+      for (const job of failed) {
+        const candidate = job.releaseId ? this.releases.get(job.releaseId) : null
+        if (
+          !candidate ||
+          !job.machineId ||
+          !this.releases.verifyArtifact(candidate) ||
+          this.releases.preview({ releaseId: candidate.id, machineIds: [job.machineId] }).eligible
+            .length !== 1
+        )
+          throw new RolloutError(
+            'stale_preview',
+            'Failed target must be eligible before retrying',
+            409,
+          )
+      }
+    }
     for (const job of failed) {
       this.db
         .update(provisioningJobs)
@@ -241,6 +313,12 @@ export class RolloutService {
         .run()
     }
     if (failed.length) {
+      if (this.require(id).options.grouped)
+        this.db
+          .update(provisioningJobs)
+          .set({ status: 'queued' })
+          .where(and(eq(provisioningJobs.rolloutId, id), eq(provisioningJobs.status, 'paused')))
+          .run()
       this.db
         .update(rollouts)
         .set({ status: 'running', finishedAt: null, updatedAt: Date.now() })
@@ -318,7 +396,17 @@ export class RolloutService {
         .run()
       row.status = failed ? 'paused' : 'completed'
     }
+    const artifacts = (row.options.artifacts ?? []) as Array<{ id: string; architecture: string }>
     return {
+      architectureProgress: artifacts.map((artifact) => {
+        const group = jobs.filter((job) => job.releaseId === artifact.id)
+        return {
+          architecture: artifact.architecture,
+          total: group.length,
+          completed: group.filter((j) => j.status === 'completed').length,
+          failed: group.filter((j) => j.status === 'failed').length,
+        }
+      }),
       id: row.id,
       name: row.name,
       status: row.status,

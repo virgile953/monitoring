@@ -11,21 +11,26 @@ COPY package.json bun.lock tsconfig.base.json biome.json version.json ./
 COPY apps ./apps
 COPY packages ./packages
 COPY scripts ./scripts
+COPY config ./config
 RUN bun install --frozen-lockfile
 ARG SOURCE_DATE_EPOCH
 ENV SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH}
 RUN bun run build
 
 FROM ${BUN_IMAGE} AS runtime
-ARG MONITORING_VERSION=0.1.0
+ARG MONITORING_VERSION=0.2.1
 ARG MONITORING_REVISION=unknown
 ARG MONITORING_CREATED=unknown
-ARG MONITORING_SOURCE=https://example.invalid/monitoring
-LABEL org.opencontainers.image.title="Monitoring server" \
+ARG MONITORING_SOURCE=https://github.com/virgile953/rackonte
+ARG MONITORING_CHANNEL=stable
+ARG MONITORING_COMMIT=unknown
+ARG OFFICIAL_DISTRIBUTION=false
+LABEL org.opencontainers.image.title="Rackonte Server" \
       org.opencontainers.image.version="${MONITORING_VERSION}" \
       org.opencontainers.image.revision="${MONITORING_REVISION}" \
       org.opencontainers.image.created="${MONITORING_CREATED}" \
-      org.opencontainers.image.source="${MONITORING_SOURCE}"
+      org.opencontainers.image.source="${MONITORING_SOURCE}" \
+      org.opencontainers.image.channel="${MONITORING_CHANNEL}"
 RUN addgroup -S -g 10001 monitoring \
  && adduser -S -D -H -u 10001 -G monitoring -h /var/lib/monitoring monitoring \
  && mkdir -p /var/lib/monitoring/artifact-cache /var/lib/monitoring/backups /opt/monitoring/artifacts/agent /app \
@@ -45,6 +50,8 @@ COPY --from=build --chown=monitoring:monitoring /app/version.json ./version.json
 COPY --from=build --chown=monitoring:monitoring /app/apps/server/dist ./apps/server/dist
 COPY --from=build --chown=monitoring:monitoring /app/apps/web/dist ./apps/web/dist
 COPY --from=build --chown=monitoring:monitoring /app/packages/database/migrations ./packages/database/migrations
+COPY --from=build --chown=monitoring:monitoring /app/config/official-release-keys.json ./official-distribution.json
+RUN bun -e 'await Bun.write("/app/RELEASE.json", JSON.stringify({schemaVersion:1,component:"server",version:process.env.MONITORING_VERSION,channel:process.env.MONITORING_CHANNEL,architecture:"multi",platform:"linux",commit:process.env.MONITORING_COMMIT,buildTimestamp:process.env.MONITORING_CREATED,runtime:"bun",official:process.env.OFFICIAL_DISTRIBUTION==="true",distribution:"rackonte-official"},null,2))'
 
 # Persistent state (SQLite, backups, verified artifact cache) lives under
 # /var/lib/monitoring. Operator-supplied artifacts may be mounted read-only at

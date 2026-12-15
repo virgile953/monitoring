@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join, relative, resolve } from 'node:path'
-import type { ReleaseCatalogEnvelope } from '@monitoring/shared/releases.ts'
+import type { ReleaseCatalogEnvelope } from '../../packages/shared/src/releases.ts'
 import { channelForVersion, isSemVer } from '../../packages/shared/src/semver.ts'
 import { readChecksums, sha256File, verifyPayloadSignature } from './release.ts'
 

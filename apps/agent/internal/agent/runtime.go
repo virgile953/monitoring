@@ -9,13 +9,13 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/virgile953/monitoring/apps/agent/internal/buildinfo"
-	"github.com/virgile953/monitoring/apps/agent/internal/collectors"
-	"github.com/virgile953/monitoring/apps/agent/internal/config"
-	"github.com/virgile953/monitoring/apps/agent/internal/latency"
-	"github.com/virgile953/monitoring/apps/agent/internal/logging"
-	"github.com/virgile953/monitoring/apps/agent/internal/protocol"
-	"github.com/virgile953/monitoring/apps/agent/internal/shared"
+	"github.com/virgile953/rackonte/apps/agent/internal/buildinfo"
+	"github.com/virgile953/rackonte/apps/agent/internal/collectors"
+	"github.com/virgile953/rackonte/apps/agent/internal/config"
+	"github.com/virgile953/rackonte/apps/agent/internal/latency"
+	"github.com/virgile953/rackonte/apps/agent/internal/logging"
+	"github.com/virgile953/rackonte/apps/agent/internal/protocol"
+	"github.com/virgile953/rackonte/apps/agent/internal/shared"
 )
 
 // Runtime is the Go agent. All long-running work is split into independent

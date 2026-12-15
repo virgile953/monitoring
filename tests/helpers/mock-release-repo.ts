@@ -33,13 +33,7 @@ export function signCatalogPayload(
 }
 
 export type ArtifactBehavior =
-  | 'ok'
-  | 'missing'
-  | 'tampered'
-  | 'wrong-size'
-  | 'interrupted'
-  | 'unavailable'
-  | 'slow'
+  'ok' | 'missing' | 'tampered' | 'wrong-size' | 'interrupted' | 'unavailable' | 'slow'
 
 export class MockReleaseRepository {
   private catalog: ReleaseCatalogEnvelope

@@ -1,4 +1,4 @@
-import type { UpdateSettingsPatch } from '@monitoring/protocol'
+import type { UpdatePreferencesPatch, UpdateSettingsPatch } from '@monitoring/protocol'
 import type { Hono } from 'hono'
 import { z } from 'zod'
 import { requireAdmin, requireFreshSession } from '../../auth/middleware.ts'
@@ -7,6 +7,8 @@ import { ApiError } from '../../http/errors.ts'
 import { actorOf } from '../../http/identity.ts'
 import type { AppDependencies } from '../../http/types.ts'
 import { parseBody } from '../../http/validation.ts'
+import { coordinator, prepareServerUpdate } from '../../services/server-updates/client.ts'
+import { request } from '../../services/server-updates/lifecycle.ts'
 import { SoftwareUpdateError } from '../../services/software-updates/errors.ts'
 
 const settingsPatchSchema = z
@@ -23,6 +25,38 @@ const settingsPatchSchema = z
     checkIntervalMinutes: z.number().int().min(5).max(10_080).optional(),
     automaticDownload: z.boolean().optional(),
     cacheRetention: z.number().int().min(1).max(20).optional(),
+  })
+  .strict()
+
+const preferencesPatchSchema = z
+  .object({
+    skipRelease: z.string().max(140).optional(),
+    clearSkip: z.string().max(140).optional(),
+    remindRelease: z.string().max(140).optional(),
+    remindAt: z.number().int().min(0).nullable().optional(),
+    snooze: z.enum(['tomorrow', 'week']).optional(),
+  })
+  .strict()
+
+const releaseDownloadSchema = z
+  .object({
+    architectures: z
+      .array(z.enum(['amd64', 'arm64']))
+      .min(1)
+      .max(2),
+    confirm: z.literal(true),
+  })
+  .strict()
+
+const prepareSchema = z
+  .object({
+    releaseId: z.string().min(1).max(200).optional(),
+    version: z.string().regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/),
+    digest: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+    architecture: z.enum(['amd64', 'arm64']).optional(),
   })
   .strict()
 
@@ -64,7 +98,137 @@ function translate(error: unknown): never {
 export function registerSoftwareUpdateRoutes(app: Hono<AppEnv>, deps: AppDependencies): void {
   const { services } = deps
   const updates = services.softwareUpdates
+  app.get('/api/v1/software-updates/server', requireAdmin(), async (c) =>
+    c.json(await coordinator(deps.config)),
+  )
+  app.post('/api/v1/software-updates/server', requireAdmin(), requireFreshSession(), async (c) => {
+    try {
+      const body = parseBody(request, await c.req.json())
+      const actor = actorOf(c)
+      const result = await coordinator(deps.config, { ...body, actor })
+      services.audit.log(
+        { type: 'user', id: actor },
+        'software_updates.server.request',
+        { type: 'server_update', id: body.id },
+        { action: body.action, target: body.target, at: body.at },
+      )
+      return c.json(result, 202)
+    } catch (error) {
+      return translate(error)
+    }
+  })
 
+  app.get('/api/v1/software-updates/preferences', (c) => c.json(updates.preferences(actorOf(c))))
+
+  app.patch('/api/v1/software-updates/preferences', async (c) => {
+    try {
+      const body = parseBody(preferencesPatchSchema, await c.req.json()) as UpdatePreferencesPatch
+      const actor = actorOf(c)
+      return c.json(updates.updatePreferences(actor, body, actor))
+    } catch (error) {
+      return translate(error)
+    }
+  })
+
+  app.post(
+    '/api/v1/software-updates/releases/:component/:version/download',
+    requireAdmin(),
+    requireFreshSession(),
+    async (c) => {
+      try {
+        const component = c.req.param('component')
+        if (component !== 'server' && component !== 'agent') {
+          throw new SoftwareUpdateError(
+            'invalid_component',
+            'Release component must be server or agent',
+            422,
+          )
+        }
+        const body = parseBody(releaseDownloadSchema, await c.req.json())
+        return c.json(
+          updates.acquireRelease({
+            component,
+            version: c.req.param('version'),
+            architectures: body.architectures,
+            actor: actorOf(c),
+          }),
+          202,
+        )
+      } catch (error) {
+        return translate(error)
+      }
+    },
+  )
+
+  app.post(
+    '/api/v1/software-updates/server/prepare',
+    requireAdmin(),
+    requireFreshSession(),
+    async (c) => {
+      try {
+        const body = parseBody(prepareSchema, await c.req.json())
+        const actor = actorOf(c)
+        const hostArchitecture = process.arch === 'arm64' ? 'arm64' : 'amd64'
+        const architecture = body.architecture ?? hostArchitecture
+        if (architecture !== hostArchitecture) {
+          throw new SoftwareUpdateError(
+            'unsupported_architecture',
+            `This host requires the ${hostArchitecture} release artifact`,
+            422,
+          )
+        }
+        const overview = updates.overview()
+        if (overview.serverUpdate.state !== 'update_available') {
+          throw new SoftwareUpdateError(
+            'no_update_available',
+            'No compatible newer server release is currently available',
+            409,
+          )
+        }
+        if (overview.serverUpdate.availableVersion !== body.version) {
+          throw new SoftwareUpdateError(
+            'stale_release',
+            `The compatible server release changed to ${overview.serverUpdate.availableVersion ?? 'unknown'}. Refresh and review it again.`,
+            409,
+          )
+        }
+        const artifact = overview.serverUpdate.availableRelease?.artifacts.find(
+          (item) => item.architecture === architecture && item.platform === 'linux',
+        )
+        const digest = body.digest ?? artifact?.checksum
+        if (!digest) {
+          throw new SoftwareUpdateError(
+            'artifact_unavailable',
+            `No verified ${architecture} artifact is available for server ${body.version}`,
+            409,
+          )
+        }
+        if (artifact && artifact.checksum !== digest) {
+          throw new SoftwareUpdateError(
+            'digest_mismatch',
+            'The selected digest does not match the verified catalogue artifact',
+            409,
+          )
+        }
+        const plan = await prepareServerUpdate(deps.config, {
+          releaseId: body.releaseId ?? overview.serverUpdate.availableReleaseId ?? undefined,
+          version: body.version,
+          digest,
+          architecture,
+          actor,
+        })
+        services.audit.log(
+          { type: 'user', id: actor },
+          'software_updates.server.prepare',
+          { type: 'server_update_plan', id: body.version },
+          { version: body.version, digest: body.digest, architecture: body.architecture },
+        )
+        return c.json({ plan }, 202)
+      } catch (error) {
+        return translate(error)
+      }
+    },
+  )
   app.get('/api/v1/software-updates/overview', (c) => c.json(updates.overview()))
 
   app.get('/api/v1/software-updates/releases', (c) => c.json(updates.overview().releases))
@@ -210,10 +374,13 @@ export function registerSoftwareUpdateRoutes(app: Hono<AppEnv>, deps: AppDepende
     async (c) => {
       try {
         const body = parseBody(applySchema, await c.req.json())
-        const current = updates.agentUpdatePreview({
-          version: body.version,
-          machineIds: body.machineIds,
-        })
+        const current = updates.agentUpdatePreview(
+          {
+            version: body.version,
+            machineIds: body.machineIds,
+          },
+          body.previewExpiresAt,
+        )
         if (body.previewExpiresAt < Date.now()) {
           throw new SoftwareUpdateError(
             'preview_expired',
@@ -235,10 +402,16 @@ export function registerSoftwareUpdateRoutes(app: Hono<AppEnv>, deps: AppDepende
             409,
           )
         }
+        const releaseByMachine = new Map(
+          current.targets
+            .filter((t) => t.deploymentEligible && t.releaseId)
+            .map((t) => [t.machineId, t.releaseId!]),
+        )
         const rollout = await services.rollouts.create({
           name: body.name,
           releaseId: current.releaseInventoryId,
-          machineIds: body.machineIds ?? current.targets.map((target) => target.machineId),
+          releaseByMachine,
+          machineIds: [...releaseByMachine.keys()],
           canaryMachineId: body.canaryMachineId ?? null,
           stopOnFailure: body.stopOnFailure,
           actor: actorOf(c),

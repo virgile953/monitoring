@@ -3,8 +3,8 @@ package agent
 import (
 	"testing"
 
-	"github.com/virgile953/monitoring/apps/agent/internal/config"
-	"github.com/virgile953/monitoring/apps/agent/internal/protocol"
+	"github.com/virgile953/rackonte/apps/agent/internal/config"
+	"github.com/virgile953/rackonte/apps/agent/internal/protocol"
 )
 
 func stringPointer(values ...string) *[]string {

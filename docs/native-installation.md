@@ -70,7 +70,7 @@ DATABASE_PATH=/var/lib/monitoring/monitoring.sqlite
 BACKUP_DIR=/var/lib/monitoring/backups
 STATIC_DIR=/opt/monitoring/apps/web/dist
 AGENT_ARTIFACTS_DIR=/opt/monitoring/artifacts/agent
-AGENT_LATEST_VERSION=0.6.3
+AGENT_LATEST_VERSION=0.7.0
 BETTER_AUTH_SECRET=<independent 48+ character secret>
 MACHINE_TOKEN_PEPPER=<independent 48+ character secret>
 ENCRYPTION_KEY=<independent 48+ character secret>
@@ -201,5 +201,13 @@ secrets, local environment files, private keys or backups. Verify `checksums.txt
 metadata with the release verification command before extracting; keep persistent `DATA_DIR`,
 `DATABASE_PATH`, `BACKUP_DIR` and `ARTIFACT_CACHE_DIR` outside the application directory. Upgrade
 procedure and rollback backup requirement are documented in [upgrading.md](upgrading.md) and
-[rollback.md](rollback.md). Official published archives are reserved for Phase 8C; build locally or
-import signed private releases until configured.
+[rollback.md](rollback.md). Official archives are published as immutable GitHub Release assets for
+`server-v<version>` after activation of the repository signing identity; local and private signed
+releases remain supported.
+
+See [Rackonte server updates](server-updates.md) for the native coordinator (default for Rackonte
+native layouts), operator policy (`manual` or `dashboard-approved`), backup ownership and recovery
+limits. `deploy/scripts/setup-coordinator.sh` installs the service identities/permissions and can
+initialize an explicit policy with `RACKONTE_COORDINATOR_POLICY=dashboard-approved`; existing
+installations keep their operator configuration unless they explicitly migrate. Run
+`bun run update:doctor` before changing policy or coordinator trust files.

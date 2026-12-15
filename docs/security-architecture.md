@@ -188,3 +188,5 @@ job bounds.
 ## Release artifacts
 
 Release metadata validation, Ed25519 signature verification, checksum/size checks and signing key ownership are documented in [release-signing.md](release-signing.md).
+
+See [Rackonte server updates](server-updates.md) for the native coordinator (default for Rackonte native layouts), approval policy, backup ownership and recovery limits.

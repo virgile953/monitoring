@@ -18,6 +18,7 @@ process.env.AGENT_BIND_HOST = '127.0.0.1'
 process.env.AGENT_PUBLIC_URL = 'http://127.0.0.1:4174'
 process.env.DATABASE_PATH = join(root, 'monitoring.sqlite')
 process.env.DATA_DIR = join(root, 'data')
+process.env.ARTIFACTS_DIR = join(root, 'artifacts')
 process.env.AGENT_ARTIFACTS_DIR = join(root, 'artifacts')
 process.env.ADMIN_EMAIL = 'admin@example.com'
 process.env.ADMIN_PASSWORD = 'correct-horse-battery'
@@ -56,30 +57,28 @@ const agent070Amd = artifact('monitoring-agent-0.7.0-linux-amd64', 'agent 0.7.0 
 const agent070Arm = artifact('monitoring-agent-0.7.0-linux-arm64', 'agent 0.7.0 arm64')
 const agentBetaAmd = artifact('monitoring-agent-0.8.0-beta.1-linux-amd64', 'agent beta amd64')
 const agentBetaArm = artifact('monitoring-agent-0.8.0-beta.1-linux-arm64', 'agent beta arm64')
-const server011Amd = artifact('monitoring-server-0.1.1-linux-amd64.tar.gz', 'server 0.1.1 amd64')
-const server011Arm = artifact('monitoring-server-0.1.1-linux-arm64.tar.gz', 'server 0.1.1 arm64')
-const legacyAgent = artifact('monitoring-agent-0.5.0-linux-amd64', 'agent 0.5.0 amd64')
-const legacyReleases = [
+const server013Amd = artifact('monitoring-server-0.2.2-linux-amd64.tar.gz', 'server 0.2.2 amd64')
+const server013Arm = artifact('monitoring-server-0.2.2-linux-arm64.tar.gz', 'server 0.2.2 arm64')
+const localReleases = [
   {
-    version: '0.5.0',
+    version: '0.6.3',
     arch: 'amd64',
-    checksum: legacyAgent.checksum,
-    sizeBytes: legacyAgent.sizeBytes,
+    checksum: agent063Amd.checksum,
+    sizeBytes: agent063Amd.sizeBytes,
     protocolVersion: 1,
     buildTimestamp: 1_796_000_000_000,
-    artifactFile: legacyAgent.name,
+    channel: 'stable',
+    artifactFile: agent063Amd.name,
   },
 ]
-writeFileSync(join(root, 'artifacts', legacyAgent.name), mockArtifacts[legacyAgent.name]!)
+writeFileSync(join(root, 'artifacts', agent063Amd.name), mockArtifacts[agent063Amd.name])
 writeFileSync(
   join(root, 'artifacts', 'manifest.json'),
   JSON.stringify({
-    releases: legacyReleases,
-    signature: sign(
-      null,
-      Buffer.from(JSON.stringify(legacyReleases)),
-      identity.privateKey,
-    ).toString('base64'),
+    releases: localReleases,
+    signature: sign(null, Buffer.from(JSON.stringify(localReleases)), identity.privateKey).toString(
+      'base64',
+    ),
   }),
 )
 const mockRepo = MockReleaseRepository.create({
@@ -96,28 +95,28 @@ const absolute = (item: { name: string }) => `${mockRepo.url}artifacts/${item.na
 const mockReleases = [
   {
     component: 'server' as const,
-    version: '0.1.1',
+    version: '0.2.2',
     channel: 'stable' as const,
-    releaseId: 'server-0.1.1',
+    releaseId: 'server-0.2.2',
     publishedAt,
     sourceRevision: 'eeee2e0000000000000000000000000000000001',
-    notes: 'Server 0.1.1 improves release verification and update discovery.',
+    notes: 'Server 0.2.2 improves release verification and update discovery.',
     platforms: ['linux'],
     architectures: ['amd64' as const, 'arm64' as const],
     artifacts: [
       {
-        id: 'server-0.1.1-amd64',
-        ...server011Amd,
+        id: 'server-0.2.2-amd64',
+        ...server013Amd,
         platform: 'linux' as const,
         architecture: 'amd64' as const,
-        url: absolute(server011Amd),
+        url: absolute(server013Amd),
       },
       {
-        id: 'server-0.1.1-arm64',
-        ...server011Arm,
+        id: 'server-0.2.2-arm64',
+        ...server013Arm,
         platform: 'linux' as const,
         architecture: 'arm64' as const,
-        url: absolute(server011Arm),
+        url: absolute(server013Arm),
       },
     ],
     minimumServerVersion: null,

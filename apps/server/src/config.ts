@@ -7,6 +7,8 @@ import {
   optionalEnv,
   parseCommaList,
 } from '@monitoring/shared/env.ts'
+import { loadOfficialDistributionConfig } from './build-info.ts'
+import { nativeDataRoot } from './installation.ts'
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error'
 export type OperatingMode = 'monitoring' | 'managed' | 'provisioning'
@@ -18,6 +20,8 @@ export interface AppConfig {
   isProduction: boolean
   appUrl: string
   appPort: number
+  updateNotificationDestinations?: string[]
+  updateNotificationEvents?: string[]
   appHost: string
   agentPort: number
   agentHost: string
@@ -81,6 +85,11 @@ export interface AppConfig {
   updateOffline: boolean
   updateAllowInsecureHttp: boolean
   officialUpdateSourceUrl?: string
+  officialDistribution?: {
+    identity: string
+    catalogUrl: string
+    keyIds: string[]
+  }
   deploymentAdminUrl?: string
   metrics: boolean
 }
@@ -238,7 +247,12 @@ export function createConfig(
   const agentPort = envInt('AGENT_PORT', 3001)
   if (appPort === agentPort) throw new ConfigError('APP_PORT and AGENT_PORT must differ')
 
-  const dataDir = path.resolve(optionalEnv('DATA_DIR') ?? path.join(repoRoot(), 'data'))
+  const dataDir = path.resolve(
+    optionalEnv('DATA_DIR') ??
+      (optionalEnv('RACKONTE_LAYOUT') === 'native' && !optionalEnv('DATABASE_PATH')
+        ? nativeDataRoot()
+        : path.join(repoRoot(), 'data')),
+  )
   const databasePath = path.resolve(
     optionalEnv('DATABASE_PATH') ?? path.join(dataDir, 'monitoring.sqlite'),
   )
@@ -246,6 +260,7 @@ export function createConfig(
     ? `${appUrl.replace(/^http/, 'ws').replace(/:\d+$/, '')}:${agentPort}`
     : `ws://127.0.0.1:${agentPort}`
 
+  const embeddedOfficial = loadOfficialDistributionConfig()
   const trustedOrigins = [
     appUrl,
     ...(isProduction ? [] : ['http://localhost:5173', 'http://127.0.0.1:5173']),
@@ -273,6 +288,8 @@ export function createConfig(
     isProduction,
     appUrl,
     appPort,
+    updateNotificationDestinations: parseCommaList(optionalEnv('RACKONTE_UPDATE_DESTINATIONS')),
+    updateNotificationEvents: parseCommaList(optionalEnv('RACKONTE_UPDATE_EVENTS')),
     appHost: optionalEnv('APP_BIND_HOST') ?? '127.0.0.1',
     agentPort,
     agentHost: optionalEnv('AGENT_BIND_HOST') ?? '127.0.0.1',
@@ -353,17 +370,29 @@ export function createConfig(
     adminEmail: optionalEnv('ADMIN_EMAIL'),
     adminPassword: optionalEnv('ADMIN_PASSWORD'),
     agentSigningPublicKey: optionalEnv('AGENT_SIGNING_PUBLIC_KEY'),
-    agentLatestVersion: optionalEnv('AGENT_LATEST_VERSION') ?? '0.6.3',
+    agentLatestVersion: optionalEnv('AGENT_LATEST_VERSION') ?? '0.7.0',
     artifactCacheDir: path.resolve(
       optionalEnv('ARTIFACT_CACHE_DIR') ?? path.join(dataDir, 'artifact-cache'),
     ),
     releaseCatalogPublicKey:
-      optionalEnv('RELEASE_CATALOG_PUBLIC_KEY') ?? optionalEnv('AGENT_SIGNING_PUBLIC_KEY'),
+      optionalEnv('RELEASE_CATALOG_PUBLIC_KEY') ??
+      optionalEnv('AGENT_SIGNING_PUBLIC_KEY') ??
+      (embeddedOfficial && embeddedOfficial.keys.length > 0
+        ? embeddedOfficial.keys.map((key) => key.publicKey).join('\n')
+        : undefined),
     updateSourceUrl: optionalEnv('UPDATE_SOURCE_URL'),
     updateSourceName: optionalEnv('UPDATE_SOURCE_NAME'),
     updateOffline: envBool('UPDATE_OFFLINE', false),
     updateAllowInsecureHttp: envBool('UPDATE_ALLOW_INSECURE_HTTP', false),
-    officialUpdateSourceUrl: optionalEnv('OFFICIAL_RELEASE_SOURCE_URL'),
+    officialUpdateSourceUrl:
+      optionalEnv('OFFICIAL_RELEASE_SOURCE_URL') ?? embeddedOfficial?.catalogUrl,
+    officialDistribution: embeddedOfficial
+      ? {
+          identity: embeddedOfficial.identity,
+          catalogUrl: embeddedOfficial.catalogUrl,
+          keyIds: embeddedOfficial.keys.map((key) => key.keyId),
+        }
+      : undefined,
     deploymentAdminUrl: optionalEnv('DEPLOYMENT_ADMIN_URL'),
     metrics: envBool('METRICS_ENABLED', false),
   }
@@ -387,5 +416,16 @@ export function createConfig(
   }
   merged.managementEnabled = merged.operatingMode !== 'monitoring'
   merged.provisioningEnabled = merged.operatingMode === 'provisioning'
+  if (
+    overrides.officialDistribution === undefined &&
+    embeddedOfficial &&
+    !overrides.officialUpdateSourceUrl
+  ) {
+    merged.officialDistribution = {
+      identity: embeddedOfficial.identity,
+      catalogUrl: embeddedOfficial.catalogUrl,
+      keyIds: embeddedOfficial.keys.map((key) => key.keyId),
+    }
+  }
   return validateConfig(merged, options.role ?? 'server')
 }

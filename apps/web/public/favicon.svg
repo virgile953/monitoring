@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Rackonte">
+  <rect x="9" y="40" width="46" height="17" rx="5" fill="#498efa"/>
+  <rect x="13" y="43" width="38" height="11" rx="3" fill="#162844"/>
+  <path d="M18 49H23L26 44L30 53L33 47H40" fill="none" stroke="#62d9ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="49" cy="48.5" r="2" fill="#52ebaf"/>
+  <path d="M200 301Q66 301 25 218L44 216L18 186L43 181Q56 77 176 57L159 36Q193 36 207 49L238 28L233 58Q347 82 357 181L382 186L356 216L375 218Q334 301 200 301Z" transform="translate(12 2) scale(0.1)" fill="#849fc0" stroke="#101c33" stroke-width="32" stroke-linejoin="round"/>
+  <path d="M40 232Q69 202 108 208Q158 218 175 159Q200 95 225 159Q242 218 292 208Q331 202 360 232Q312 297 200 296Q88 297 40 232" transform="translate(12 2) scale(0.1)" fill="#fff7e7"/>
+  <path d="M191 194C179 116 113 115 74 164L51 195L70 193C78 253 163 251 191 194" transform="translate(12 2) scale(0.1)" fill="#293954"/>
+  <path d="M209 194C221 116 287 115 326 164L349 195L330 193C322 253 237 251 209 194" transform="translate(12 2) scale(0.1)" fill="#293954"/>
+  <circle cx="23" cy="19" r="2.2" fill="#fff7e7"/>
+  <circle cx="40" cy="19" r="2.2" fill="#fff7e7"/>
+  <circle cx="22.2" cy="18.2" r="0.9" fill="#0b1427"/>
+  <circle cx="39.2" cy="18.2" r="0.9" fill="#0b1427"/>
+</svg>

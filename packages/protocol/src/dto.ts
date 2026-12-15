@@ -562,6 +562,12 @@ export interface WolTargetDTO {
 }
 
 export interface RolloutDTO {
+  architectureProgress?: Array<{
+    architecture: string
+    total: number
+    completed: number
+    failed: number
+  }>
   id: string
   name: string
   status: string

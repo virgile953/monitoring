@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/virgile953/monitoring/apps/agent/internal/protocol"
-	"github.com/virgile953/monitoring/apps/agent/internal/shared"
+	"github.com/virgile953/rackonte/apps/agent/internal/protocol"
+	"github.com/virgile953/rackonte/apps/agent/internal/shared"
 )
 
 // parseOSRelease parses the simple KEY=value format used by os-release.

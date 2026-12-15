@@ -1,0 +1,47 @@
+[Unit]
+Description=Rackonte central application
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=rackonte
+Group=rackonte
+SupplementaryGroups=rackonte-control
+WorkingDirectory=/opt/rackonte/current
+EnvironmentFile=/etc/rackonte/rackonte.env
+Environment=INSTALLATION_METHOD=native-linux RACKONTE_LAYOUT=native STATIC_DIR=/opt/rackonte/current/apps/web/dist
+ExecStart=/usr/bin/bun /opt/rackonte/current/apps/server/dist/index.js
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+KillSignal=SIGTERM
+UMask=0077
+
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+MemoryDenyWriteExecute=false
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+ReadWritePaths=/var/lib/rackonte
+MemoryMax=768M
+TasksMax=256
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

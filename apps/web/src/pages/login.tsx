@@ -1,12 +1,16 @@
+import { PRODUCT } from '@monitoring/shared'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { createRoute, useNavigate } from '@tanstack/react-router'
-import { ActivityIcon, Loader2Icon, LockKeyholeIcon } from 'lucide-react'
+import { EyeIcon, EyeOffIcon, Loader2Icon, LockKeyholeIcon } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
+import type { RackyReaction } from '@/components/branding/racky'
+import { RackyBrand } from '@/components/branding/racky-brand'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { fetchSession, queryKeys } from '@/lib/api'
 import { rootRoute } from '@/routes/root'
 
@@ -44,14 +48,33 @@ export const loginRoute = createRoute({
   component: LoginPage,
 })
 
+type LoginField = 'email' | 'password' | 'code' | null
+
 function LoginPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const isMobile = useIsMobile()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [passwordVisible, setPasswordVisible] = useState(false)
   const [code, setCode] = useState('')
+  const [focusedField, setFocusedField] = useState<LoginField>(null)
   const [twoFactorMode, setTwoFactorMode] = useState<'totp' | 'backup' | null>(null)
+  const [reaction, setReaction] = useState<{ kind: RackyReaction; key: number } | null>(null)
   const twoFactor = twoFactorMode !== null
+  const privacyPose = !twoFactor
+    ? focusedField === 'password' || passwordVisible
+    : focusedField === 'code'
+  const interaction = privacyPose
+    ? 'cover-eyes'
+    : focusedField === 'email' || focusedField === 'code'
+      ? 'none'
+      : 'follow-pointer'
+  const gaze =
+    focusedField === 'email' || focusedField === 'password' || focusedField === 'code'
+      ? 'down'
+      : 'center'
+  const reactionKey = reaction?.key
 
   const login = useMutation({
     mutationFn: async () => {
@@ -68,28 +91,46 @@ function LoginPage() {
         })
         if (result.twoFactorRedirect) {
           setTwoFactorMode('totp')
+          setPasswordVisible(false)
+          setFocusedField(null)
           return
         }
       }
       await queryClient.invalidateQueries({ queryKey: queryKeys.session })
       const session = await fetchSession()
       if (!session) throw new Error('Session was not established')
+      setReaction({ kind: 'success', key: Date.now() })
       await navigate({ to: '/' })
     },
-    onError: (error: Error) => toast.error(error.message),
+    onError: (error: Error) => {
+      setReaction({ kind: 'failure', key: Date.now() })
+      toast.error(error.message)
+    },
   })
 
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-background px-4">
+    <div className="flex min-h-dvh items-center justify-center bg-background px-4 py-5">
       <div className="w-full max-w-sm">
-        <div className="mb-6 flex items-center gap-2.5">
-          <div className="flex size-9 items-center justify-center rounded-lg border bg-card">
-            <ActivityIcon className="size-5 text-primary" />
+        <div className="mb-5 flex flex-col items-center text-center">
+          <RackyBrand
+            size={isMobile ? 112 : 156}
+            status={login.isPending ? 'checking' : 'idle'}
+            interaction={interaction}
+            gaze={gaze}
+            reaction={reaction?.kind ?? null}
+            reactionKey={reactionKey}
+            label={
+              privacyPose
+                ? 'Racky covers his eyes while credentials are entered'
+                : login.isPending
+                  ? 'Racky is signing you in'
+                  : 'Racky the Rackonte mascot'
+            }
+          />
+          <div className="mt-2 text-sm font-semibold">
+            {PRODUCT.name} · {PRODUCT.tagline}
           </div>
-          <div>
-            <div className="text-sm font-semibold">Infrastructure Monitoring</div>
-            <div className="text-[11px] text-muted-foreground">Private operations console</div>
-          </div>
+          <div className="mt-0.5 text-[11px] text-muted-foreground">Private operations console</div>
         </div>
         <Card>
           <CardHeader>
@@ -132,6 +173,8 @@ function LoginPage() {
                     autoFocus
                     value={code}
                     onChange={(event) => setCode(event.target.value)}
+                    onFocus={() => setFocusedField('code')}
+                    onBlur={() => setFocusedField((field) => (field === 'code' ? null : field))}
                     placeholder={twoFactorMode === 'backup' ? 'Backup code' : '000000'}
                     maxLength={twoFactorMode === 'backup' ? 64 : 6}
                   />
@@ -147,20 +190,41 @@ function LoginPage() {
                       required
                       value={email}
                       onChange={(event) => setEmail(event.target.value)}
+                      onFocus={() => setFocusedField('email')}
+                      onBlur={() => setFocusedField((field) => (field === 'email' ? null : field))}
                       placeholder="admin@example.com"
                     />
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="password">Password</Label>
-                    <Input
-                      id="password"
-                      type="password"
-                      autoComplete="current-password"
-                      required
-                      minLength={12}
-                      value={password}
-                      onChange={(event) => setPassword(event.target.value)}
-                    />
+                    <div className="relative">
+                      <Input
+                        id="password"
+                        type={passwordVisible ? 'text' : 'password'}
+                        autoComplete="current-password"
+                        required
+                        minLength={12}
+                        value={password}
+                        onChange={(event) => setPassword(event.target.value)}
+                        onFocus={() => setFocusedField('password')}
+                        onBlur={() =>
+                          setFocusedField((field) => (field === 'password' ? null : field))
+                        }
+                        className="pr-9"
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        className="absolute top-1/2 right-1 -translate-y-1/2"
+                        aria-label={passwordVisible ? 'Hide input' : 'Show input'}
+                        aria-pressed={passwordVisible}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => setPasswordVisible((visible) => !visible)}
+                      >
+                        {passwordVisible ? <EyeOffIcon /> : <EyeIcon />}
+                      </Button>
+                    </div>
                   </div>
                 </>
               )}
@@ -177,6 +241,7 @@ function LoginPage() {
                     onClick={() => {
                       setTwoFactorMode(twoFactorMode === 'totp' ? 'backup' : 'totp')
                       setCode('')
+                      setFocusedField(null)
                     }}
                   >
                     {twoFactorMode === 'totp' ? 'Use a backup code' : 'Use authenticator code'}
@@ -188,6 +253,7 @@ function LoginPage() {
                     onClick={() => {
                       setTwoFactorMode(null)
                       setCode('')
+                      setFocusedField(null)
                     }}
                   >
                     Back
@@ -197,7 +263,7 @@ function LoginPage() {
             </form>
           </CardContent>
         </Card>
-        <p className="mt-4 text-center text-[11px] text-muted-foreground">
+        <p className="mt-3 text-center text-[11px] text-muted-foreground">
           Public registration is disabled. Access requires an administrator-created account.
         </p>
       </div>

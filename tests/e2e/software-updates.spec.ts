@@ -28,6 +28,8 @@ async function openSoftwareUpdates(page: Page) {
     .getByRole('link', { name: 'Software updates', exact: true })
     .click()
   await expect(page).toHaveURL(/\/settings\/software-updates$/)
+  await expect(page.getByRole('button', { name: 'Check for updates' })).toHaveCount(1)
+  await expect(page).toHaveTitle('Software updates · Rackonte')
   await expect(page.getByRole('heading', { name: 'Software updates' })).toBeVisible()
 }
 
@@ -129,7 +131,7 @@ test('discover signed releases, inspect notes, download verify, configure channe
   await openSoftwareUpdates(page)
   await expect(page.getByText('Installed server').first()).toBeVisible()
   const initial = await overview(page)
-  expect(initial.serverUpdate.installedVersion).toBe('0.1.0')
+  expect(initial.serverUpdate.installedVersion).toBe('0.2.1')
   expect(initial.serverUpdate.installationMethod).toBe('docker-compose')
   await page.screenshot({
     path: `${screenshotDir}/updates-overview-initial-1280x720.png`,
@@ -147,24 +149,44 @@ test('discover signed releases, inspect notes, download verify, configure channe
   await page.getByRole('tab', { name: 'Overview' }).click()
   await page.getByRole('button', { name: 'Check for updates' }).first().click()
   await expect(page.getByText('Update check completed (4 releases)').first()).toBeVisible()
-  await expect.poll(async () => (await overview(page)).serverUpdate.availableVersion).toBe('0.1.1')
+  await expect.poll(async () => (await overview(page)).serverUpdate.availableVersion).toBe('0.2.2')
   const discovered = await overview(page)
   expect(discovered.serverUpdate.state).toBe('update_available')
   expect(discovered.releases.length).toBeGreaterThanOrEqual(4)
-  await expect(page.getByText('0.1.1', { exact: true }).first()).toBeVisible()
+  await expect(page.getByText('0.2.2', { exact: true }).first()).toBeVisible()
   await page.screenshot({
     path: `${screenshotDir}/updates-overview-update-available-1280x720.png`,
     fullPage: true,
   })
 
+  for (const colorScheme of ['dark', 'light'] as const) {
+    await page.emulateMedia({ colorScheme })
+    for (const [width, height] of [
+      [1920, 1080],
+      [1440, 900],
+      [1280, 720],
+      [768, 1024],
+      [390, 844],
+    ] as const) {
+      await page.setViewportSize({ width, height })
+      await page.screenshot({
+        path: `${screenshotDir}/rackonte-${width}-${colorScheme}.png`,
+        fullPage: true,
+      })
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      ).toBe(true)
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 720 })
   // Server tab renders release notes and Docker Compose upgrade instructions.
   await page.getByRole('tab', { name: 'Server' }).click()
   await expect(page.getByText('Docker Compose upgrade procedure')).toBeVisible()
-  await expect(page.getByText('Server 0.1.1 improves release verification')).toBeVisible()
+  await expect(page.getByText('Server 0.2.2 improves release verification')).toBeVisible()
   await expect(page.getByText('Backup recommended before upgrading')).toBeVisible()
   await expect(page.getByText('0011_software_updates').first()).toBeVisible()
   const commands = await page.locator('pre').first().textContent()
-  expect(commands).toContain('MONITORING_VERSION="0.1.1"')
+  expect(commands).toContain('MONITORING_VERSION="0.2.2"')
   expect(commands).toContain('docker compose pull')
   await page.screenshot({
     path: `${screenshotDir}/updates-server-docker-1280x720.png`,
@@ -314,7 +336,7 @@ test('viewer has read-only software update access and fresh-session boundary is 
     await viewer.getByRole('button', { name: 'Sign in' }).click()
     await expect(viewer).toHaveURL(/\/$/)
     await openSoftwareUpdates(viewer)
-    await expect(viewer.getByText('0.1.0').first()).toBeVisible()
+    await expect(viewer.getByText('0.2.1').first()).toBeVisible()
     await expect(viewer.getByRole('button', { name: 'Check for updates' }).first()).toBeDisabled()
     await viewer.getByRole('tab', { name: 'Agents' }).click()
     await expect(viewer.getByText('You have read-only access.', { exact: false })).toBeVisible()
@@ -551,4 +573,77 @@ test('Dokploy and demonstration installations show appropriate guidance and synt
     await demoContext.close()
     await demo.stop()
   }
+})
+
+test('native approval review, scheduled cancellation and recovery history use coordinator state', async ({
+  page,
+}) => {
+  let stage = ''
+  let id = ''
+  const digest = 'a'.repeat(64)
+  const plan = { from: '0.2.1', target: '0.2.2', digest, migration: '0011_software_updates' }
+  await page.route('**/api/v1/software-updates/overview', async (route) => {
+    const response = await route.fetch()
+    const json = await response.json()
+    const release = json.releases.find((r: { component: string }) => r.component === 'server')
+    release.artifacts[0].checksum = digest
+    Object.assign(json.serverUpdate, {
+      installationMethod: 'native-linux',
+      availableVersion: plan.target,
+      availableRelease: release,
+    })
+    await route.fulfill({ response, json })
+  })
+  await page.route('**/api/v1/software-updates/server', async (route) => {
+    if (route.request().method() === 'POST') {
+      const order = route.request().postDataJSON()
+      expect(order.confirmed).toBe(true)
+      expect(order.target).toBe(plan.target)
+      if (order.action === 'cancel') {
+        expect(order.id).toBe(id)
+        stage = 'cancelled'
+      } else {
+        expect(order.digest).toBe(digest)
+        id = order.id
+        stage = order.at > Date.now() + 60000 ? 'scheduled' : 'checking'
+      }
+      await route.fulfill({ json: { accepted: true } })
+      return
+    }
+    await route.fulfill({
+      json: {
+        mode: 'native',
+        plan,
+        history: stage
+          ? [
+              {
+                id,
+                actor: 'admin',
+                stage,
+                previous: plan.from,
+                target: plan.target,
+                at: Date.now(),
+                updated: Date.now(),
+              },
+            ]
+          : [],
+      },
+    })
+  })
+  await openSoftwareUpdates(page)
+  await page.getByRole('tab', { name: 'Server' }).click()
+  await page.getByText('Review approved update').click()
+  await expect(page.getByText(/Signed Linux archive verified/)).toBeVisible()
+  await page.locator('#server-start').fill('2099-01-02T03:04')
+  await page.getByText('Confirm schedule').click()
+  await page.getByText('Cancel scheduled update').click()
+  await expect(page.getByText(/0.2.1 → 0.2.2 · cancelled/)).toBeVisible()
+  await page.getByText('Review approved update').click()
+  await page.locator('#server-start').fill('')
+  await page.getByText('Confirm update now').click()
+  await expect(page.getByText(/0.2.1 → 0.2.2 · checking/)).toBeVisible()
+  stage = 'recovered'
+  await page.reload()
+  await expect(page.getByText(/0.2.1 → 0.2.2 · recovered/)).toBeVisible()
+  await page.screenshot({ path: `${screenshotDir}/rackonte-recovery.png`, fullPage: true })
 })

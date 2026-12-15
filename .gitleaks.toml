@@ -1,0 +1,4 @@
+title = "Rackonte secret scan configuration"
+
+[extend]
+useDefault = true

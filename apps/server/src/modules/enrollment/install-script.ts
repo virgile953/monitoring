@@ -13,7 +13,7 @@ export function installScript(base: string, agentServer: string, token: string):
   const quotedBase = shellQuote(base)
   const quotedToken = shellQuote(token)
   const service = `[Unit]
-Description=Infrastructure Monitoring Agent
+Description=Rackonte Agent
 Documentation=${base}/docs/agent
 After=network-online.target
 Wants=network-online.target
@@ -44,6 +44,7 @@ TimeoutStopSec=20s
 
 [Install]
 WantedBy=multi-user.target
+Alias=rackonte-agent.service
 `
   return `#!/bin/sh
 set -eu
@@ -63,9 +64,13 @@ if ! command -v systemctl >/dev/null 2>&1; then
   echo "systemd is required." >&2
   exit 1
 fi
+if [ -e /etc/monitoring-agent/agent.json ] || [ -e /etc/rackonte/agent.json ] || [ -e /usr/local/bin/rackonte-agent ] || systemctl is-active --quiet monitoring-agent.service || systemctl is-active --quiet rackonte-agent.service; then
+  echo "An agent installation exists. Use the update workflow to preserve its identity." >&2
+  exit 1
+fi
 TMP="$(mktemp)"
 trap 'rm -f "$TMP"' EXIT
-echo "Downloading monitoring agent ($ARCH)..."
+echo "Downloading Rackonte Agent ($ARCH)..."
 curl -fsSL "$BASE/api/v1/agents/download?token=$TOKEN&arch=$ARCH" -o "$TMP"
 EXPECTED="$(curl -fsSI "$BASE/api/v1/agents/download?token=$TOKEN&arch=$ARCH" | tr -d '\\r' | awk -F': ' 'tolower($1)=="x-checksum-sha256" {print $2}')"
 if [ -z "$EXPECTED" ] || [ "$(sha256sum "$TMP" | awk '{print $1}')" != "$EXPECTED" ]; then
@@ -78,6 +83,7 @@ fi
 install -d -o monitoring-agent -g monitoring-agent -m 0750 /var/lib/monitoring-agent
 install -d -o monitoring-agent -g monitoring-agent -m 0700 /etc/monitoring-agent
 install -m 0755 "$TMP" /usr/local/bin/monitoring-agent
+ln -s /usr/local/bin/monitoring-agent /usr/local/bin/rackonte-agent
 cat > /etc/monitoring-agent/agent.json <<'AGENT_CONFIG'
 ${JSON.stringify(
   {
@@ -97,6 +103,6 @@ cat > /etc/systemd/system/monitoring-agent.service <<'UNIT'
 ${service}UNIT
 systemctl daemon-reload
 systemctl enable --now monitoring-agent
-echo "Monitoring agent installed. Verify the machine appears in the dashboard."
+echo "Rackonte Agent installed. Verify the machine appears in the dashboard."
 `
 }

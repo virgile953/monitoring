@@ -1,41 +1,111 @@
-name: Server release build
+name: Official server release
 
 on:
-  workflow_dispatch:
-    inputs:
-      version:
-        description: Explicit server semver (defaults to version.json)
-        required: false
-        type: string
-      channel:
-        description: Release channel
-        type: choice
-        default: stable
-        options: [stable, beta]
+  push:
+    tags:
+      - "server-v*"
 
 permissions:
   contents: read
 
+# Per-tag workflow concurrency avoids pending runs of different release tags
+# superseding each other. Cross-workflow catalog safety is enforced by optimistic
+# git push retries in scripts/release-catalog-publish.ts and by the serialized
+# Pages deployment job.
 concurrency:
   group: release-server-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  server:
-    name: Build server archive and multi-architecture image (no push)
+  validate:
+    name: Validate tagged server source
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      channel: ${{ steps.meta.outputs.channel }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Checkout tagged source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: Set up Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.5
-      - name: Set up Go (protocol fixtures only)
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Validate tag identity notes and trusted source branch
+        env:
+          TAG: ${{ github.ref_name }}
+          DEFAULT_BRANCH: main
+        run: |
+          set -euo pipefail
+          case "$TAG" in
+            server-v*) ;;
+            *) echo "Not a server release tag: $TAG" >&2; exit 1 ;;
+          esac
+          git fetch origin "$DEFAULT_BRANCH:refs/remotes/origin/$DEFAULT_BRANCH"
+          if git rev-parse --verify "refs/remotes/origin/$DEFAULT_BRANCH" >/dev/null 2>&1; then
+            trusted="refs/remotes/origin/$DEFAULT_BRANCH"
+          else
+            trusted="refs/remotes/origin/main"
+          fi
+          git merge-base --is-ancestor "$GITHUB_SHA" "$trusted" || {
+            echo "Release tags must point to a commit on the trusted default branch" >&2
+            exit 1
+          }
+          bun run release:validate --tag "$TAG"
+      - name: Resolve version and channel
+        id: meta
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${TAG#server-v}"
+          manifest_version=$(bun -e 'console.log(JSON.parse(await Bun.file("version.json").text()).server)')
+          if [ "$version" != "$manifest_version" ]; then
+            echo "Tag version $version does not match version.json server=$manifest_version" >&2
+            exit 1
+          fi
+          if [[ "$version" == *-* ]]; then
+            channel=beta
+            prerelease=true
+          else
+            channel=stable
+            prerelease=false
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+
+  publish:
+    name: Build sign verify publish server and catalog
+    needs: validate
+    environment: release-server
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      packages: write
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
+      CHANNEL: ${{ needs.validate.outputs.channel }}
+      PRERELEASE: ${{ needs.validate.outputs.prerelease }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Checkout tagged source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - name: Set up Go (protocol verification)
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27.5"
           cache-dependency-path: apps/agent/go.sum
@@ -45,46 +115,294 @@ jobs:
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - name: Install dependencies
         run: bun install --frozen-lockfile
-      - name: Release preflight
-        run: bun run test:protocol && bun run test:release && bun run quality:check
-      - name: Build server release archive
+      - name: Quality gates
         run: |
-          args=(--component server --channel "${{ inputs.channel }}" --output "$RUNNER_TEMP/server-release")
-          if [ -n "${{ inputs.version }}" ]; then args+=(--version "${{ inputs.version }}"); fi
-          if [ -n "${{ secrets.RELEASE_SIGNING_PRIVATE_KEY }}" ]; then
-            printf '%s' "${{ secrets.RELEASE_SIGNING_PRIVATE_KEY }}" > "$RUNNER_TEMP/release-signing-key.pem"
-            chmod 600 "$RUNNER_TEMP/release-signing-key.pem"
-            args+=(--signing-key "$RUNNER_TEMP/release-signing-key.pem")
-          else
-            args+=(--ephemeral-key --development)
+          set -euo pipefail
+          bun run test:protocol
+          bun run test:go
+          bun run test:release
+          bun run quality:check
+      - name: Require trusted signing identity and derive public key
+        env:
+          RELEASE_SIGNING_PRIVATE_KEY: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [ -z "${RELEASE_SIGNING_PRIVATE_KEY:-}" ]; then
+            echo "RELEASE_SIGNING_PRIVATE_KEY is required for official publication; refusing ephemeral fallback" >&2
+            exit 1
           fi
-          bun run release:build "${args[@]}"
-      - name: Verify release set
+          key_file="$RUNNER_TEMP/release-signing-key.pem"
+          printf '%s' "$RELEASE_SIGNING_PRIVATE_KEY" > "$key_file"
+          chmod 600 "$key_file"
+          bun run scripts/release-key-check.ts --key-file "$key_file" --public-out "$RUNNER_TEMP/release-public-key.pem"
+          echo "KEY_FILE=$key_file" >> "$GITHUB_ENV"
+          echo "PUBLIC_KEY_FILE=$RUNNER_TEMP/release-public-key.pem" >> "$GITHUB_ENV"
+      - name: Build and independently verify signed server release
+        env:
+          RELEASE_SIGNING_PRIVATE_KEY: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY }}
         run: |
-          key=$(find "$RUNNER_TEMP/server-release" -maxdepth 3 -name 'dry-run-public-key.pem' -o -name 'test-public-key.pem' -o -name 'release-public-key.pem' | head -1)
-          if [ -n "$key" ]; then bun run release:verify "$RUNNER_TEMP/server-release" --key "$key"; fi
-      - name: Resolve container version
-        id: version
+          set -euo pipefail
+          out="$RUNNER_TEMP/server-release"
+          bun run release:build --component server --version "$VERSION" --channel "$CHANNEL" \
+            --signing-key "$KEY_FILE" --output "$out"
+          bun run release:verify "$out" --key "$PUBLIC_KEY_FILE" --require-official
+      - name: Preflight catalog immutability and version progression
+        env:
+          RELEASE_SIGNING_PRIVATE_KEY: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY }}
         run: |
-          version="${{ inputs.version }}"
-          if [ -z "$version" ]; then version=$(bun -e 'console.log(JSON.parse(await Bun.file("version.json").text()).server)'); fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Build multi-architecture container image without publishing
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+          set -euo pipefail
+          bun run scripts/release-catalog-publish.ts \
+            --component server --version "$VERSION" \
+            --release-dir "$RUNNER_TEMP/server-release/server/$VERSION" \
+            --key-file "$KEY_FILE" --preflight-only
+      - name: Build or reuse idempotent immutable multi-architecture GHCR image
+        id: image
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+          REPOSITORY: ${{ github.event.repository.name }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${OWNER,,}/${REPOSITORY,,}"
+          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          check_alias() {
+            local tag="$1"
+            local file="$RUNNER_TEMP/alias-${tag//[^A-Za-z0-9]/_}.json"
+            if docker buildx imagetools inspect "${image}:${tag}" --format '{{json .Image}}' > "$file" 2>/dev/null; then
+              ALIAS_FILE="$file" TARGET_VERSION="$VERSION" ALIAS_TAG="$tag" bun -e '
+                import { compareSemVer, isSemVer } from "./packages/shared/src/semver.ts";
+                const data = await Bun.file(process.env.ALIAS_FILE).json();
+                const entries = Object.values(data);
+                const version = entries
+                  .map((entry) => entry?.config?.Labels?.["org.opencontainers.image.version"])
+                  .find((value) => typeof value === "string");
+                if (version && isSemVer(version) && compareSemVer(process.env.TARGET_VERSION, version) < 0) {
+                  throw new Error(`Refusing to move ${process.env.ALIAS_TAG} backwards from ${version} to ${process.env.TARGET_VERSION}`);
+                }
+              '
+            fi
+          }
+          if [ "$CHANNEL" = "stable" ]; then
+            IFS=. read -r major minor patch <<< "$VERSION"
+            check_alias "$major.$minor"
+            check_alias latest
+          else
+            check_alias beta
+          fi
+          if docker buildx imagetools inspect "${image}:${VERSION}" \
+              --format '{{json .Manifest}}' > "$RUNNER_TEMP/existing-manifest.json" 2>/dev/null; then
+            docker buildx imagetools inspect "${image}:${VERSION}" \
+              --format '{{json .Image}}' > "$RUNNER_TEMP/existing-image.json"
+            digest=$(META="$RUNNER_TEMP/existing-manifest.json" bun -e 'const m = await Bun.file(process.env.META).json(); console.log(m.digest ?? m.Digest ?? "")')
+            META="$RUNNER_TEMP/existing-image.json" VERSION="$VERSION" REVISION="$GITHUB_SHA" CHANNEL="$CHANNEL" bun -e '
+              const data = await Bun.file(process.env.META).json();
+              const required = ["linux/amd64", "linux/arm64"];
+              for (const platform of required) {
+                const entry = data[platform];
+                if (!entry) throw new Error(`Existing immutable image is missing platform ${platform}`);
+                const labels = entry.config?.Labels ?? entry.Labels ?? {};
+                if (labels["org.opencontainers.image.version"] !== process.env.VERSION ||
+                    labels["org.opencontainers.image.revision"] !== process.env.REVISION) {
+                  throw new Error(`Existing immutable image tag ${process.env.VERSION} has different revision or version labels`);
+                }
+                if (process.env.CHANNEL === "beta" && labels["org.opencontainers.image.channel"] === "stable") {
+                  throw new Error("Existing beta image tag unexpectedly reports stable channel");
+                }
+              }
+            '
+            if [[ ! "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+              echo "Existing image manifest did not expose an immutable digest" >&2
+              exit 1
+            fi
+            alias_tags=()
+            if [ "$CHANNEL" = "stable" ]; then
+              IFS=. read -r major minor patch <<< "$VERSION"
+              alias_tags=(-t "${image}:${major}.${minor}" -t "${image}:latest")
+            else
+              alias_tags=(-t "${image}:beta")
+            fi
+            docker buildx imagetools create "${alias_tags[@]}" "${image}@${digest}"
+            echo "Reusing existing immutable image tag ${image}:${VERSION} (${digest}) and updating aliases"
+            echo "digest=$digest" >> "$GITHUB_OUTPUT"
+            echo "reused=true" >> "$GITHUB_OUTPUT"
+          else
+            tags=(-t "${image}:${VERSION}")
+            if [ "$CHANNEL" = "stable" ]; then
+              IFS=. read -r major minor patch <<< "$VERSION"
+              tags+=(-t "${image}:${major}.${minor}" -t "${image}:latest")
+            else
+              tags+=(-t "${image}:beta")
+            fi
+            created=$(git show -s --format=%cI HEAD)
+            epoch=$(git show -s --format=%ct HEAD)
+            docker buildx build \
+              --platform linux/amd64,linux/arm64 \
+              --file deploy/docker/Dockerfile \
+              --push \
+              --provenance=true \
+              --sbom=true \
+              --metadata-file "$RUNNER_TEMP/image-metadata.json" \
+              --cache-from type=gha \
+              --cache-to type=gha,mode=max \
+              --build-arg "MONITORING_VERSION=$VERSION" \
+              --build-arg "MONITORING_REVISION=$GITHUB_SHA" \
+              --build-arg "MONITORING_CREATED=$created" \
+              --build-arg "MONITORING_CHANNEL=$CHANNEL" \
+              --build-arg "MONITORING_COMMIT=$GITHUB_SHA" \
+              --build-arg "OFFICIAL_DISTRIBUTION=true" \
+              --build-arg "SOURCE_DATE_EPOCH=$epoch" \
+              "${tags[@]}" .
+            digest=$(META="$RUNNER_TEMP/image-metadata.json" bun -e 'const m = await Bun.file(process.env.META).json(); console.log(m["containerimage.digest"] ?? "")')
+            if [[ ! "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+              echo "Buildx did not report an immutable image digest" >&2
+              exit 1
+            fi
+            echo "digest=$digest" >> "$GITHUB_OUTPUT"
+            echo "reused=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Publish or recover version-specific GitHub Release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          release_dir="$RUNNER_TEMP/server-release/server/$VERSION"
+          mapfile -t files < <(find "$release_dir" -maxdepth 1 -type f -print | sort)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            mkdir -p "$RUNNER_TEMP/existing-release"
+            gh release download "$TAG" --dir "$RUNNER_TEMP/existing-release" --clobber
+            for file in "${files[@]}"; do
+              name=$(basename "$file")
+              existing="$RUNNER_TEMP/existing-release/$name"
+              if [ -f "$existing" ]; then
+                if ! cmp -s "$file" "$existing"; then
+                  echo "Existing release asset $name differs from the freshly built immutable artifact" >&2
+                  exit 1
+                fi
+              else
+                gh release upload "$TAG" "$file"
+              fi
+            done
+          else
+            notes_file="release-notes/server-$VERSION.md"
+            if [ "$PRERELEASE" = "true" ]; then
+              gh release create "$TAG" "${files[@]}" --verify-tag --prerelease \
+                --title "Rackonte Server $VERSION" --notes-file "$notes_file"
+            else
+              gh release create "$TAG" "${files[@]}" --verify-tag \
+                --title "Rackonte Server $VERSION" --notes-file "$notes_file"
+            fi
+          fi
+      - name: Confirm remote availability and verify downloaded release independently
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          remote="$RUNNER_TEMP/remote-server/$VERSION"
+          mkdir -p "$remote"
+          gh release download "$TAG" --dir "$remote" --clobber
+          bun run release:verify "$remote" --key "$PUBLIC_KEY_FILE" --require-official
+      - name: Merge sign and commit catalog to persistent gh-pages branch
+        env:
+          RELEASE_SIGNING_PRIVATE_KEY: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          bun run scripts/release-catalog-publish.ts \
+            --component server --version "$VERSION" \
+            --release-dir "$RUNNER_TEMP/server-release/server/$VERSION" \
+            --container-digest "$IMAGE_DIGEST" \
+            --key-file "$KEY_FILE" \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --trusted-keys config/official-release-keys.json \
+            --confirm-push --allow-remote-push
+  deploy:
+    name: Deploy signed catalog to GitHub Pages and verify
+    needs: [validate, publish]
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: release-pages-deployment
+      cancel-in-progress: false
+    steps:
+      - name: Checkout persistent signed catalog branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          context: .
-          file: deploy/docker/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          build-args: |
-            MONITORING_VERSION=${{ steps.version.outputs.version }}
-            SOURCE_DATE_EPOCH=1797400000
-      - name: Upload server review artifacts
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+          ref: gh-pages
+          path: pages-site
+          persist-credentials: false
+      - name: Checkout tagged source for trusted official public keys
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: server-release-review
-          path: ${{ runner.temp }}/server-release
-          retention-days: 14
-          if-no-files-found: error
+          ref: ${{ github.ref }}
+          path: source
+          persist-credentials: false
+      - name: Remove git metadata from Pages artifact directory
+        run: rm -rf pages-site/.git
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - name: Upload static Pages artifact
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: pages-site
+          include-hidden-files: true
+      - name: Wait for uploaded Pages artifact metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 30); do
+            ids=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts" \
+              --jq '.artifacts[]? | select(.name == "github-pages" and .expired == false) | .id')
+            if [ -n "$ids" ]; then
+              echo "Pages artifact is visible (id: $ids)"
+              exit 0
+            fi
+            echo "Waiting for uploaded Pages artifact metadata (attempt $attempt/30)"
+            sleep 2
+          done
+          echo "Uploaded Pages artifact was not visible in the workflow run API" >&2
+          exit 1
+      - name: Deploy to GitHub Pages and wait for completion
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          timeout: 600000
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - name: Verify anonymously accessible deployed catalog and asset checksums
+        env:
+          COMPONENT: server
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          key_file="$RUNNER_TEMP/official-keys.pem"
+          KEY_FILE="$key_file" bun -e '
+            const config = await Bun.file("source/config/official-release-keys.json").json();
+            const keys = (config.keys ?? [])
+              .filter((k) => !k.status || k.status === "active")
+              .map((k) => k.publicKey);
+            if (!keys.length) throw new Error("No active embedded official public keys configured");
+            await Bun.write(process.env.KEY_FILE, keys.join("\n"));
+          '
+          for attempt in $(seq 1 12); do
+            if bun run source/scripts/release-postverify.ts \
+              --component "$COMPONENT" --version "$VERSION" \
+              --public-key "$key_file" --check-assets; then
+              exit 0
+            fi
+            echo "Deployed catalog verification attempt $attempt not visible yet"
+            sleep 10
+          done
+          echo "Pages deployment completed but the anonymously served catalog or assets could not be verified" >&2
+          exit 1

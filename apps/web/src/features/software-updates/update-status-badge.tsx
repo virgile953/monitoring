@@ -19,12 +19,7 @@ export const UPDATE_STATE_LABELS: Record<UpdateAvailabilityState, string> = {
 }
 
 export type UpdateStateBadgeVariant =
-  | 'default'
-  | 'success'
-  | 'warning'
-  | 'destructive'
-  | 'secondary'
-  | 'outline'
+  'default' | 'success' | 'warning' | 'destructive' | 'secondary' | 'outline'
 
 export function updateStateVariant(state: UpdateAvailabilityState): UpdateStateBadgeVariant {
   if (state === 'up_to_date' || state === 'newer_version_installed') return 'success'

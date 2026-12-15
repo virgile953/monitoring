@@ -33,6 +33,7 @@ interface ContextLike {
 function seed(context: ContextLike) {
   const ts = NOW
   context.runtime.sqlite.exec(`
+    UPDATE app_settings SET value=json_set(value,'$.instanceName','Compatibility lab') WHERE key='general';
     INSERT INTO machines (
       id, display_name, hostname, status, category, availability_policy, provider,
       tags, notes, os, os_version, kernel, architecture, agent_version, protocol_version,
@@ -445,6 +446,22 @@ async function runCompatibility(): Promise<void> {
           runCase(baselineApp, testCase, baselineContext.services.config.appUrl),
           runCase(currentApp, testCase, currentContext.services.config.appUrl),
         ])
+        // Validate each build against its own source before comparing all other fields.
+        if (testCase.name === 'health') {
+          for (const [result, root] of [
+            [baselineResult, baseline.path],
+            [current, process.cwd()],
+          ] as const) {
+            const file = Bun.file(path.join(root, 'version.json'))
+            const expected = (await file.exists()) ? (await file.json()).server : '0.1.0'
+            const body = result.body as { version: string }
+            if (typeof expected !== 'string' || body?.version !== expected)
+              throw new Error(
+                `Health version mismatch in ${root}: expected ${expected}, got ${body?.version}`,
+              )
+            result.body = { ...body, version: '<validated source version>' }
+          }
+        }
         const baselineSemantic = normalizeDynamicMeasurements(baselineResult)
         const currentSemantic = normalizeDynamicMeasurements(current)
         let diff: string | null = null

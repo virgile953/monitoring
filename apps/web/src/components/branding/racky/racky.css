@@ -1,0 +1,822 @@
+/* Racky mascot: inline SVG, CSS transforms/opacity only. No filters or layout animations. */
+.racky {
+  --rk-fur: #849fc0;
+  --rk-fur-dark: #394866;
+  --rk-muzzle: #fff7e7;
+  --rk-mask: #293954;
+  --rk-outline: #101c33;
+  --rk-cheek: #ff9e99;
+  --rk-server: #498efa;
+  --rk-display: #162844;
+  --rk-heartbeat: #62d9ff;
+  --rk-paw: #405475;
+  --rk-led-color: #91a5bc;
+  --rk-look-x: 0px;
+  --rk-look-y: 0px;
+  --rk-head-tilt: 0deg;
+  --rk-status-tilt: 0deg;
+  --rk-blink-delay: -1s;
+  --rk-ear-delay: -5s;
+  --rk-head-delay: 0s;
+  display: block;
+  flex-shrink: 0;
+  overflow: visible;
+}
+
+.racky .rk-sleep,
+.racky .rk-frown,
+.racky .rk-worried-mouth,
+.racky .rk-happy-mouth,
+.racky .rk-curious-mouth,
+.racky .rk-happy-eyes,
+.racky .rk-dots,
+.racky .rk-glint,
+.racky .rk-wave-glow,
+.racky .rk-alert,
+.racky .rk-pause,
+.racky .rk-check,
+.racky .rk-cross,
+.racky .rk-disconnected-mark,
+.racky .rk-progress,
+.racky .rk-empty-mark,
+.racky .rk-display-activity,
+.racky .rk-cover-arms,
+.racky .rk-wave-paw,
+.racky .rk-accessories > * {
+  display: none;
+}
+
+.racky .rk-head {
+  transform-box: view-box;
+  transform-origin: 200px 245px;
+  transform: rotate(calc(var(--rk-head-tilt, 0deg) + var(--rk-status-tilt, 0deg)));
+}
+
+.racky .rk-ear {
+  transform-box: view-box;
+}
+.racky .rk-ear-left {
+  transform-origin: 88px 86px;
+}
+.racky .rk-ear-right {
+  transform-origin: 312px 86px;
+}
+
+.racky .rk-eye {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.racky .rk-pupil {
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: translate(var(--rk-look-x, 0px), var(--rk-look-y, 0px));
+  transition: transform 120ms ease-out;
+}
+.racky .rk-brow {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 200ms ease;
+}
+.racky .rk-cheeks {
+  transition: opacity 200ms ease;
+}
+.racky .rk-led {
+  fill: var(--rk-led-color);
+  transition: fill 250ms ease;
+}
+.racky .rk-led-glow {
+  stroke: var(--rk-led-color);
+  opacity: 0.25;
+}
+.racky .rk-paw {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 420ms cubic-bezier(0.22, 0.84, 0.3, 1);
+}
+.racky .rk-cover-arms {
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+
+/* Persistent state: idle */
+.racky[data-status="idle"] {
+  --rk-led-color: #91a5bc;
+}
+.racky[data-status="idle"] .rk-smile {
+  display: inline;
+}
+.racky[data-status="idle"] .rk-wave {
+  opacity: 0.68;
+}
+
+/* Persistent state: healthy */
+.racky[data-status="healthy"] {
+  --rk-led-color: #52ebaf;
+}
+.racky[data-status="healthy"] .rk-smile {
+  display: none;
+}
+.racky[data-status="healthy"] .rk-happy-mouth {
+  display: inline;
+}
+.racky[data-status="healthy"] .rk-glint {
+  display: inline;
+}
+.racky[data-status="healthy"] .rk-worried-mouth {
+  display: none;
+}
+
+/* Persistent state: checking */
+.racky[data-status="checking"] {
+  --rk-led-color: #62d9ff;
+  --rk-status-tilt: 1.5deg;
+}
+.racky[data-status="checking"] .rk-smile {
+  display: none;
+}
+.racky[data-status="checking"] .rk-curious-mouth {
+  display: inline;
+}
+.racky[data-status="checking"] .rk-dots {
+  display: inline;
+}
+.racky[data-status="checking"] .rk-wave {
+  display: none;
+}
+.racky[data-status="checking"] .rk-pupil {
+  transform: translate(0px, 4px);
+}
+
+/* Persistent state: degraded */
+.racky[data-status="degraded"] {
+  --rk-led-color: #ffb454;
+  --rk-status-tilt: 2deg;
+}
+.racky[data-status="degraded"] .rk-smile {
+  display: none;
+}
+.racky[data-status="degraded"] .rk-worried-mouth {
+  display: inline;
+}
+.racky[data-status="degraded"] .rk-wave {
+  opacity: 0.9;
+}
+.racky[data-status="degraded"] .rk-brow-left {
+  transform: translateY(-3px) rotate(-4deg);
+}
+.racky[data-status="degraded"] .rk-brow-right {
+  transform: translateY(-5px) rotate(5deg);
+}
+
+/* Persistent state: incident */
+.racky[data-status="incident"] {
+  --rk-led-color: #ff8291;
+  --rk-status-tilt: -5deg;
+}
+.racky[data-status="incident"] .rk-smile,
+.racky[data-status="incident"] .rk-happy-mouth,
+.racky[data-status="incident"] .rk-glint {
+  display: none;
+}
+.racky[data-status="incident"] .rk-frown {
+  display: inline;
+}
+.racky[data-status="incident"] .rk-alert {
+  display: inline;
+}
+.racky[data-status="incident"] .rk-wave {
+  opacity: 0.22;
+}
+.racky[data-status="incident"] .rk-brow-left {
+  transform: translateY(3px) rotate(13deg);
+}
+.racky[data-status="incident"] .rk-brow-right {
+  transform: translateY(3px) rotate(-13deg);
+}
+.racky[data-status="incident"] .rk-pupil {
+  transform: translate(0px, 1px) scale(0.94);
+}
+.racky[data-status="incident"] .rk-led-glow {
+  opacity: 0.35;
+}
+
+/* Persistent state: maintenance */
+.racky[data-status="maintenance"] {
+  --rk-led-color: #c3b4ff;
+}
+.racky[data-status="maintenance"] .rk-eyes,
+.racky[data-status="maintenance"] .rk-smile,
+.racky[data-status="maintenance"] .rk-happy-mouth,
+.racky[data-status="maintenance"] .rk-brows {
+  display: none;
+}
+.racky[data-status="maintenance"] .rk-sleep {
+  display: inline;
+}
+.racky[data-status="maintenance"] .rk-pause {
+  display: inline;
+}
+.racky[data-status="maintenance"] .rk-wave {
+  display: none;
+}
+.racky[data-status="maintenance"] .rk-accessory.rk-zzz {
+  display: inline;
+}
+
+/* Persistent state: disconnected */
+.racky[data-status="disconnected"] {
+  --rk-led-color: #7b8797;
+  --rk-status-tilt: 4deg;
+}
+.racky[data-status="disconnected"] .rk-smile,
+.racky[data-status="disconnected"] .rk-happy-mouth {
+  display: none;
+}
+.racky[data-status="disconnected"] .rk-worried-mouth {
+  display: inline;
+}
+.racky[data-status="disconnected"] .rk-disconnected-mark {
+  display: inline;
+}
+.racky[data-status="disconnected"] .rk-wave {
+  display: none;
+}
+.racky[data-status="disconnected"] .rk-brow-left {
+  transform: translateY(-4px) rotate(-5deg);
+}
+.racky[data-status="disconnected"] .rk-brow-right {
+  transform: translateY(1px) rotate(-3deg);
+}
+.racky[data-status="disconnected"] .rk-pupil {
+  transform: translate(-3px, 1px);
+}
+.racky[data-status="disconnected"] .rk-eye-right .rk-pupil {
+  transform: translate(3px, -1px);
+}
+
+/* Persistent state: updating */
+.racky[data-status="updating"] {
+  --rk-led-color: #62d9ff;
+  --rk-status-tilt: 2deg;
+}
+.racky[data-status="updating"] .rk-smile {
+  display: none;
+}
+.racky[data-status="updating"] .rk-curious-mouth {
+  display: inline;
+}
+.racky[data-status="updating"] .rk-pupil {
+  transform: translate(0px, 5px);
+}
+.racky[data-status="updating"] .rk-wave-glow {
+  display: inline;
+}
+.racky[data-status="updating"] .rk-display-activity {
+  display: inline;
+}
+.racky[data-status="updating"] .rk-accessory.rk-wrench,
+.racky[data-status="updating"] .rk-accessory.rk-gear {
+  display: inline;
+}
+
+/* Persistent state: empty */
+.racky[data-status="empty"] {
+  --rk-led-color: #91a5bc;
+  --rk-status-tilt: -1deg;
+}
+.racky[data-status="empty"] .rk-smile {
+  display: none;
+}
+.racky[data-status="empty"] .rk-curious-mouth {
+  display: inline;
+}
+.racky[data-status="empty"] .rk-wave {
+  display: none;
+}
+.racky[data-status="empty"] .rk-empty-mark {
+  display: inline;
+}
+.racky[data-status="empty"] .rk-brow-left {
+  transform: translateY(-3px) rotate(-4deg);
+}
+.racky[data-status="empty"] .rk-brow-right {
+  transform: translateY(-2px) rotate(3deg);
+}
+
+/* Password privacy pose: articulated paws cover the eyes and arms appear. */
+.racky[data-interaction="cover-eyes"] .rk-sleep {
+  display: inline;
+}
+.racky[data-interaction="cover-eyes"] .rk-eyes {
+  opacity: 0;
+  transition: opacity 90ms ease;
+}
+.racky[data-interaction="cover-eyes"] .rk-pupil {
+  transform: translate(0px, 0px) !important;
+}
+.racky[data-interaction="cover-eyes"] .rk-cover-arms {
+  display: inline;
+  opacity: 1;
+  transition-delay: 80ms;
+}
+.racky[data-interaction="cover-eyes"] .rk-paw-left {
+  transform: translate(36px, -72px) rotate(20deg);
+  transition-delay: 70ms;
+}
+.racky[data-interaction="cover-eyes"] .rk-paw-right {
+  transform: translate(-36px, -72px) rotate(-20deg);
+  transition-delay: 70ms;
+}
+
+/* One-shot reactions */
+.racky[data-reaction="wave"] .rk-paw-right {
+  display: none;
+}
+.racky[data-reaction="wave"] .rk-wave-paw {
+  display: block;
+  transform-box: view-box;
+  transform-origin: 306px 270px;
+}
+.racky[data-reaction="success"] .rk-eyes,
+.racky[data-reaction="success"] .rk-brows,
+.racky[data-reaction="success"] .rk-smile,
+.racky[data-reaction="success"] .rk-frown,
+.racky[data-reaction="success"] .rk-worried-mouth {
+  display: none;
+}
+.racky[data-reaction="success"] .rk-happy-eyes {
+  display: inline;
+}
+.racky[data-reaction="success"] .rk-happy-mouth {
+  display: inline;
+}
+.racky[data-reaction="success"] .rk-check {
+  display: inline;
+}
+.racky[data-reaction="success"] .rk-alert,
+.racky[data-reaction="success"] .rk-cross,
+.racky[data-reaction="success"] .rk-progress {
+  display: none;
+}
+.racky[data-reaction="success"] .rk-led {
+  fill: #52ebaf;
+}
+.racky[data-reaction="failure"] .rk-smile,
+.racky[data-reaction="failure"] .rk-happy-mouth,
+.racky[data-reaction="failure"] .rk-happy-eyes {
+  display: none;
+}
+.racky[data-reaction="failure"] .rk-frown {
+  display: inline;
+}
+.racky[data-reaction="failure"] .rk-cross {
+  display: inline;
+}
+.racky[data-reaction="failure"] .rk-led {
+  fill: #ff8291;
+}
+.racky[data-reaction="failure"] .rk-eyes {
+  transform: scale(1.06);
+}
+.racky[data-reaction="recovery"] .rk-eyes,
+.racky[data-reaction="recovery"] .rk-brows {
+  display: none;
+}
+.racky[data-reaction="recovery"] .rk-happy-eyes {
+  display: inline;
+}
+.racky[data-reaction="recovery"] .rk-check {
+  display: inline;
+}
+.racky[data-reaction="recovery"] .rk-alert,
+.racky[data-reaction="recovery"] .rk-cross,
+.racky[data-reaction="recovery"] .rk-frown {
+  display: none;
+}
+.racky[data-reaction="recovery"] .rk-happy-mouth {
+  display: inline;
+}
+.racky[data-reaction="recovery"] .rk-led {
+  fill: #52ebaf;
+}
+
+/* Compact variant keeps status cues but drops tiny accessories and details. */
+.racky--compact .rk-accessories,
+.racky--compact .rk-cheeks,
+.racky--compact .rk-paw-claws,
+.racky--compact .rk-server-vent,
+.racky--compact .rk-server-detail .rk-led-glow,
+.racky--compact .rk-display-activity,
+.racky--compact .rk-progress,
+.racky--compact .rk-brow {
+  display: none !important;
+}
+
+/* Motion: full animations only when allowed and not paused/offscreen. */
+.racky[data-motion="full"] .rk-head {
+  animation: rk-head-idle 5.4s ease-in-out infinite;
+  animation-delay: var(--rk-head-delay);
+}
+.racky[data-motion="full"] .rk-eye {
+  animation: rk-blink 5.8s ease-in-out infinite;
+  animation-delay: var(--rk-blink-delay);
+}
+.racky[data-motion="full"] .rk-ear-left {
+  animation: rk-ear-twitch-left 16s ease-in-out infinite;
+  animation-delay: var(--rk-ear-delay);
+}
+.racky[data-motion="full"] .rk-ear-right {
+  animation: rk-ear-twitch-right 19s ease-in-out infinite;
+  animation-delay: calc(var(--rk-ear-delay) - 6.5s);
+}
+.racky[data-motion="full"][data-status="healthy"] .rk-glint {
+  display: inline;
+  stroke-dasharray: 12 110;
+  animation: rk-trace 3.2s linear infinite;
+}
+.racky[data-motion="full"][data-status="healthy"] .rk-led-glow {
+  animation: rk-led-pulse 3.6s ease-in-out infinite;
+}
+.racky[data-motion="full"][data-status="checking"] .rk-dot-1 {
+  animation: rk-hop 1.15s ease-in-out infinite;
+}
+.racky[data-motion="full"][data-status="checking"] .rk-dot-2 {
+  animation: rk-hop 1.15s ease-in-out infinite 0.15s;
+}
+.racky[data-motion="full"][data-status="checking"] .rk-dot-3 {
+  animation: rk-hop 1.15s ease-in-out infinite 0.3s;
+}
+.racky[data-motion="full"][data-status="checking"] .rk-head {
+  animation: rk-head-tilt 4.8s ease-in-out infinite;
+}
+.racky[data-motion="full"][data-status="degraded"] .rk-wave {
+  animation: rk-heart-flutter 2.6s ease-in-out infinite;
+}
+.racky[data-motion="full"][data-status="incident"] .rk-head {
+  animation: rk-incident-enter 650ms cubic-bezier(0.22, 0.8, 0.3, 1) both;
+}
+.racky[data-motion="full"][data-status="incident"] .rk-led-glow {
+  animation: rk-led-pulse 4s ease-in-out infinite;
+}
+.racky[data-motion="full"][data-status="maintenance"] .rk-head {
+  animation: rk-doze 6s ease-in-out infinite;
+}
+.racky[data-motion="full"][data-status="maintenance"] .rk-z-1 {
+  animation: rk-float-z 4.2s ease-in-out infinite;
+}
+.racky[data-motion="full"][data-status="maintenance"] .rk-z-2 {
+  animation: rk-float-z 4.2s ease-in-out infinite 1.1s;
+}
+.racky[data-motion="full"][data-status="maintenance"] .rk-z-3 {
+  animation: rk-float-z 4.2s ease-in-out infinite 2.2s;
+}
+.racky[data-motion="full"][data-status="disconnected"] .rk-head {
+  animation: rk-head-idle 6.5s ease-in-out infinite;
+}
+.racky[data-motion="full"][data-status="updating"] .rk-gear {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: rk-spin 4s linear infinite;
+}
+.racky[data-motion="full"][data-status="updating"] .rk-wave-glow {
+  animation: rk-activity-pulse 1.8s ease-in-out infinite;
+}
+.racky[data-motion="full"][data-status="updating"] .rk-display-activity {
+  animation: rk-activity-pulse 1.6s ease-in-out infinite;
+}
+.racky[data-motion="full"][data-status="updating"] .rk-led-glow {
+  animation: rk-led-pulse 1.8s ease-in-out infinite;
+}
+.racky[data-motion="full"][data-status="empty"] .rk-pupil {
+  animation: rk-look-around 4.6s ease-in-out infinite;
+}
+.racky[data-motion="full"][data-status="empty"] .rk-head {
+  animation: rk-head-tilt 5.4s ease-in-out infinite;
+}
+.racky[data-motion="full"][data-reaction="wave"] .rk-wave-paw {
+  animation: rk-wave-paw 1.25s ease-in-out;
+}
+.racky[data-motion="full"][data-reaction="success"] .rk-head {
+  animation: rk-success-lift 1.1s ease-out;
+}
+.racky[data-motion="full"][data-reaction="success"] .rk-ear-left,
+.racky[data-motion="full"][data-reaction="failure"] .rk-ear-left,
+.racky[data-motion="full"][data-reaction="recovery"] .rk-ear-left {
+  animation: rk-ear-bounce 0.55s ease-out;
+}
+.racky[data-motion="full"][data-reaction="failure"] .rk-head {
+  animation: rk-failure-recoil 0.9s ease-out;
+}
+.racky[data-motion="full"][data-reaction="recovery"] .rk-head {
+  animation: rk-recovery-nod 1.25s ease-out;
+}
+.racky[data-motion="full"][data-reaction="success"] .rk-check,
+.racky[data-motion="full"][data-reaction="recovery"] .rk-check {
+  animation: rk-symbol-pop 0.4s ease-out;
+}
+
+/* Reduced/static motion: meaningful static expressions remain, decorative motion stops. */
+.racky[data-motion="reduced"],
+.racky[data-motion="static"],
+.racky[data-motion="reduced"] *,
+.racky[data-motion="static"] * {
+  animation: none !important;
+  transition: none !important;
+}
+.racky[data-motion="reduced"] .rk-glint,
+.racky[data-motion="static"] .rk-glint,
+.racky[data-motion="reduced"] .rk-wave-glow,
+.racky[data-motion="static"] .rk-wave-glow,
+.racky[data-motion="reduced"] .rk-display-activity,
+.racky[data-motion="static"] .rk-display-activity {
+  display: none !important;
+}
+.racky[data-motion="reduced"] .rk-wave-paw,
+.racky[data-motion="static"] .rk-wave-paw,
+.racky[data-motion="reduced"] .rk-cover-arms,
+.racky[data-motion="static"] .rk-cover-arms {
+  transition: none !important;
+}
+.racky[data-paused="true"],
+.racky[data-paused="true"] * {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .racky *,
+  .racky {
+    animation: none !important;
+    transition: none !important;
+  }
+  .racky .rk-glint,
+  .racky .rk-wave-glow,
+  .racky .rk-display-activity {
+    display: none !important;
+  }
+}
+
+@keyframes rk-blink {
+  0%,
+  87%,
+  90%,
+  94%,
+  97%,
+  100% {
+    transform: scaleY(1);
+  }
+  88.5%,
+  91.5%,
+  95.5% {
+    transform: scaleY(0.1);
+  }
+}
+@keyframes rk-head-idle {
+  0%,
+  100% {
+    transform: rotate(calc(var(--rk-head-tilt, 0deg) + var(--rk-status-tilt, 0deg))) translateY(0px);
+  }
+  50% {
+    transform: rotate(calc(var(--rk-head-tilt, 0deg) + var(--rk-status-tilt, 0deg) + 0.8deg))
+      translateY(-1.5px);
+  }
+}
+@keyframes rk-head-tilt {
+  0%,
+  100% {
+    transform: rotate(calc(var(--rk-head-tilt, 0deg) + var(--rk-status-tilt, 0deg) - 2deg));
+  }
+  50% {
+    transform: rotate(calc(var(--rk-head-tilt, 0deg) + var(--rk-status-tilt, 0deg) + 2.5deg));
+  }
+}
+@keyframes rk-ear-twitch-left {
+  0%,
+  94%,
+  100% {
+    transform: rotate(0deg);
+  }
+  96% {
+    transform: rotate(-5deg);
+  }
+  98% {
+    transform: rotate(2deg);
+  }
+}
+@keyframes rk-ear-twitch-right {
+  0%,
+  95%,
+  100% {
+    transform: rotate(0deg);
+  }
+  97% {
+    transform: rotate(5deg);
+  }
+}
+@keyframes rk-ear-bounce {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  45% {
+    transform: rotate(-7deg);
+  }
+  70% {
+    transform: rotate(3deg);
+  }
+}
+@keyframes rk-trace {
+  0% {
+    stroke-dashoffset: 16;
+  }
+  65%,
+  100% {
+    stroke-dashoffset: -105;
+  }
+}
+@keyframes rk-hop {
+  0%,
+  50%,
+  100% {
+    transform: translateY(0);
+  }
+  25% {
+    transform: translateY(-12px);
+  }
+}
+@keyframes rk-heart-flutter {
+  0%,
+  100% {
+    opacity: 0.92;
+  }
+  18% {
+    opacity: 0.58;
+  }
+  30% {
+    opacity: 0.92;
+  }
+  44% {
+    opacity: 0.68;
+  }
+  58% {
+    opacity: 0.92;
+  }
+}
+@keyframes rk-incident-enter {
+  0% {
+    transform: rotate(calc(var(--rk-head-tilt, 0deg))) translateX(0px);
+  }
+  28% {
+    transform: rotate(calc(var(--rk-head-tilt, 0deg) - 7deg)) translateX(-4px);
+  }
+  55% {
+    transform: rotate(calc(var(--rk-head-tilt, 0deg) - 4deg)) translateX(3px);
+  }
+  80% {
+    transform: rotate(calc(var(--rk-head-tilt, 0deg) - 5.4deg)) translateX(-1px);
+  }
+  100% {
+    transform: rotate(calc(var(--rk-head-tilt, 0deg) - 5deg)) translateX(0px);
+  }
+}
+@keyframes rk-doze {
+  0%,
+  100% {
+    transform: rotate(calc(var(--rk-head-tilt, 0deg) + var(--rk-status-tilt, 0deg))) translateY(0px);
+  }
+  50% {
+    transform: rotate(calc(var(--rk-head-tilt, 0deg) + var(--rk-status-tilt, 0deg) + 2deg))
+      translateY(5px);
+  }
+}
+@keyframes rk-float-z {
+  0% {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  30% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-12px);
+  }
+}
+@keyframes rk-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes rk-activity-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@keyframes rk-look-around {
+  0%,
+  100% {
+    transform: translate(-4px, 0px);
+  }
+  30% {
+    transform: translate(5px, -1px);
+  }
+  65% {
+    transform: translate(2px, 2px);
+  }
+}
+@keyframes rk-led-pulse {
+  0%,
+  100% {
+    opacity: 0.16;
+  }
+  50% {
+    opacity: 0.5;
+  }
+}
+@keyframes rk-wave-paw {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  20% {
+    transform: rotate(-22deg);
+  }
+  40% {
+    transform: rotate(8deg);
+  }
+  60% {
+    transform: rotate(-18deg);
+  }
+  80% {
+    transform: rotate(4deg);
+  }
+}
+@keyframes rk-success-lift {
+  0% {
+    transform: translateY(0px) rotate(calc(var(--rk-head-tilt, 0deg) + var(--rk-status-tilt, 0deg)));
+  }
+  35% {
+    transform: translateY(-7px)
+      rotate(calc(var(--rk-head-tilt, 0deg) + var(--rk-status-tilt, 0deg) + 1deg));
+  }
+  100% {
+    transform: translateY(0px) rotate(calc(var(--rk-head-tilt, 0deg) + var(--rk-status-tilt, 0deg)));
+  }
+}
+@keyframes rk-failure-recoil {
+  0%,
+  100% {
+    transform: rotate(calc(var(--rk-head-tilt, 0deg) + var(--rk-status-tilt, 0deg))) translateY(0px);
+  }
+  30% {
+    transform: rotate(calc(var(--rk-head-tilt, 0deg) - 4deg)) translateY(4px);
+  }
+  60% {
+    transform: rotate(calc(var(--rk-head-tilt, 0deg) + 2deg)) translateY(2px);
+  }
+}
+@keyframes rk-recovery-nod {
+  0%,
+  100% {
+    transform: rotate(calc(var(--rk-head-tilt, 0deg) + var(--rk-status-tilt, 0deg))) translateY(0px);
+  }
+  40% {
+    transform: rotate(calc(var(--rk-head-tilt, 0deg) - 1.5deg)) translateY(3px);
+  }
+}
+@keyframes rk-symbol-pop {
+  0% {
+    transform: scale(0.7);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+/* Attentive form focus: look down toward inputs without pointer tracking. */
+.racky[data-gaze="down"] .rk-pupil {
+  transform: translate(0px, 4px);
+}
+.racky[data-gaze="down"] .rk-brow-left {
+  transform: translateY(-2px) rotate(-3deg);
+}
+.racky[data-gaze="down"] .rk-brow-right {
+  transform: translateY(-2px) rotate(3deg);
+}
+.racky[data-gaze="left"] .rk-pupil {
+  transform: translate(-4px, 1px);
+}
+.racky[data-gaze="right"] .rk-pupil {
+  transform: translate(4px, 1px);
+}
+.racky[data-gaze="server"] .rk-pupil {
+  transform: translate(0px, 5px);
+}

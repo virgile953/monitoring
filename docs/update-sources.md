@@ -33,11 +33,16 @@ identifying telemetry.
 
 ## Official source and private forks
 
-`official` source is disabled unless the operator explicitly configures
-`OFFICIAL_RELEASE_SOURCE_URL`; Phase 8A/8B does not configure or claim any official public source.
-Forks and private distributions sign their own catalogs with their own Ed25519 identities and
-configure their own public key and source URL; no official project key is needed. Publication of
-official artifacts is reserved for Phase 8C.
+Official Rackonte builds embed the distribution identity, catalog URL
+(`https://virgile953.github.io/rackonte/release-catalog.json`) and active official public keys
+from `config/official-release-keys.json` (`official-distribution.json` inside the archive/image).
+The catalog itself can never replace the trust root; public keys are operator/official-build
+controlled. Development builds, forks and installations without official metadata do not contact
+the official service. Operators can override the source with `OFFICIAL_RELEASE_SOURCE_URL` and
+`RELEASE_CATALOG_PUBLIC_KEY`, use a custom signed HTTP catalog, private mirror or offline local
+imports. Forks sign their own catalogs with independent Ed25519 identities and never inherit the
+ability to publish releases trusted by official installations. See
+[official-distribution.md](official-distribution.md) and [release-signing.md](release-signing.md).
 
 ## Offline mode
 

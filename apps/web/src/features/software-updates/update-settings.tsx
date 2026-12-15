@@ -294,14 +294,16 @@ export function UpdateSettings({ isAdmin, demoMode }: { isAdmin: boolean; demoMo
             <Badge variant={data.officialSourceAvailable ? 'secondary' : 'outline'}>
               {data.officialSourceAvailable
                 ? 'Official source configured by operator'
-                : 'Official release source unavailable (reserved for Phase 8C)'}
+                : 'Official release source unavailable — use an official build or configure OFFICIAL_RELEASE_SOURCE_URL and a trusted key'}
             </Badge>
             {data.environmentOverrides.map((name) => (
               <Badge key={name} variant="outline">
                 Environment override: {name}
               </Badge>
             ))}
-            <Badge variant="outline">Automatic server replacement: unsupported</Badge>
+            <Badge variant="outline">
+              Unattended installation disabled · See Server for deployment options
+            </Badge>
             <Badge variant="outline">Automatic agent installation: disabled by default</Badge>
           </div>
 

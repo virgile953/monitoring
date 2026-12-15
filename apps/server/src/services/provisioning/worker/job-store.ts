@@ -1,7 +1,7 @@
 import type { AppDatabase } from '@monitoring/database'
 import { maintenanceSuppressions, provisioningJobs, rollouts } from '@monitoring/database'
 import { AGENT_COMMAND_ACTIONS } from '@monitoring/provisioning'
-import { and, eq, inArray, isNull } from 'drizzle-orm'
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { changesOf } from '../../../db-utils.ts'
 import type { EventBus } from '../../../events.ts'
 import type { Logger } from '../../../logger.ts'
@@ -49,10 +49,24 @@ export class ProvisioningJobStore {
   }
 
   claim(now: number): ProvisioningJobRow | null {
+    // Evaluate again in the lease UPDATE so concurrent workers cannot cross
+    // the same canary gate even when their initial reads race.
+    const gate = sql`(${provisioningJobs.rolloutId} IS NULL OR EXISTS (
+      SELECT 1 FROM rollouts r WHERE r.id=${provisioningJobs.rolloutId} AND r.status='running'
+      AND (json_extract(r.options,'$.grouped') IS NOT 1 OR (
+         NOT EXISTS (SELECT 1 FROM provisioning_jobs other WHERE other.rollout_id=r.id AND other.status='running')
+         AND (json_extract(r.options,'$.stopOnFailure')=0 OR (
+           NOT EXISTS (SELECT 1 FROM provisioning_jobs failed WHERE failed.rollout_id=r.id AND failed.status='failed')
+           AND (${provisioningJobs.machineId}=json_extract(r.options,'$.canaryMachineId') OR EXISTS (
+             SELECT 1 FROM provisioning_jobs canary WHERE canary.rollout_id=r.id AND canary.machine_id=json_extract(r.options,'$.canaryMachineId') AND canary.status='completed'
+           ))
+         ))
+      ))
+    ))`
     const candidates = this.db
       .select()
       .from(provisioningJobs)
-      .where(inArray(provisioningJobs.status, ['queued', 'retrying']))
+      .where(and(gate, inArray(provisioningJobs.status, ['queued', 'retrying'])))
       .orderBy(provisioningJobs.createdAt)
       .limit(20)
       .all()
@@ -77,6 +91,7 @@ export class ProvisioningJobStore {
       })
       .where(
         and(
+          gate,
           eq(provisioningJobs.id, job.id),
           inArray(provisioningJobs.status, ['queued', 'retrying']),
         ),

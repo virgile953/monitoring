@@ -155,3 +155,10 @@ export const SEVERITY_RANK: Record<AlertSeverity, number> = {
   warning: 1,
   critical: 2,
 }
+
+export const PRODUCT = {
+  name: 'Rackonte',
+  slug: 'rackonte',
+  tagline: 'Every server has a story.',
+  description: 'Self-hosted infrastructure monitoring and fleet management.',
+} as const

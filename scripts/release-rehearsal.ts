@@ -8,10 +8,21 @@ import { Database } from 'bun:sqlite'
  * workflow with a synthetic machine and verifies identity/configuration
  * preservation and rollback eligibility. It never publishes or deploys.
  */
-import { generateKeyPairSync, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { Lifecycle } from '../apps/server/src/services/server-updates/lifecycle.ts'
+import { nativeAdapter } from '../apps/server/src/services/server-updates/native.ts'
 import type { ReleaseCatalogEntry } from '../packages/shared/src/releases.ts'
 import { MockReleaseRepository, signCatalogPayload } from '../tests/helpers/mock-release-repo.ts'
 import { publicKeyFromPrivate, ROOT } from './lib/release.ts'
@@ -118,6 +129,7 @@ class ApiClient {
 const tempRoot = mkdtempSync(path.join(tmpdir(), 'monitoring-release-rehearsal-'))
 let serverProcess: ReturnType<typeof Bun.spawn> | null = null
 let repo: MockReleaseRepository | null = null
+let agentProcess: ReturnType<typeof Bun.spawn> | undefined
 let serverLog = ''
 const cleanupPaths: string[] = [tempRoot]
 
@@ -336,6 +348,65 @@ async function main(): Promise<void> {
   }
   const credentialBefore = enrolled.credential
 
+  const configPath = path.join(tempRoot, 'agent.json')
+  const local = JSON.stringify({
+    serverUrl: `ws://127.0.0.1:${agentPort}`,
+    machineId,
+    credential: credentialBefore,
+    dataDir: path.join(tempRoot, 'agent-data'),
+    enabledCollectors: ['cpu', 'memory'],
+    intervals: { cpu: 1000, memory: 1000, heartbeat: 1000 },
+    dockerEnabled: false,
+    updatesEnabled: false,
+    monitoredServices: [],
+    logLevel: 'error',
+  })
+  writeFileSync(configPath, local, { mode: 0o600 })
+  const launch = async (index: 0 | 1, revision?: number) => {
+    if (agentProcess) {
+      agentProcess.kill('SIGTERM')
+      await agentProcess.exited
+    }
+    const entry = entriesInitial[index]!
+    const artifact = entry.artifacts.find((a) => a.architecture === 'amd64')!
+    const binary = path.join(index ? agentTarget.directory : agentPrevious.directory, artifact.name)
+    if (createHash('sha256').update(readFileSync(binary)).digest('hex') !== artifact.checksum)
+      throw new Error('Test binary changed')
+    if (readFileSync(configPath, 'utf8') !== local)
+      throw new Error('Local identity or configuration changed')
+    const db = new Database(databasePath, { readonly: true })
+    try {
+      const count = () =>
+        Number(
+          (
+            db
+              .query('select count(*) n from telemetry_snapshots where machine_id=?')
+              .get(machineId) as { n: number }
+          ).n,
+        )
+      const before = count()
+      agentProcess = Bun.spawn([binary, '--config', configPath], {
+        cwd: tempRoot,
+        stdout: 'ignore',
+        stderr: 'inherit',
+      })
+      await waitFor(`authenticated telemetry ${entry.version}`, 30000, async () => {
+        const row = db.query('select agent_version from machines where id=?').get(machineId) as {
+          agent_version: string
+        }
+        if (row.agent_version !== entry.version || count() <= before) return false
+        if (!revision) return true
+        const config = await client.get<{ appliedRevision: number; deliveryStatus: string }>(
+          `/api/v1/machines/${machineId}/configuration`,
+        )
+        return config.appliedRevision === revision && config.deliveryStatus === 'synchronized'
+      })
+      log(`rehearsal: fresh telemetry from ${entry.version}`)
+    } finally {
+      db.close()
+    }
+  }
+  await launch(0)
   // Provide synthetic SSH management metadata and an approved host key directly
   // in the temporary database so the existing deployment preview can evaluate
   // eligibility without contacting any real machine.
@@ -485,15 +556,6 @@ async function main(): Promise<void> {
   ) {
     throw new Error('Configuration revision or profile assignment changed during rehearsal')
   }
-  const finalOverview = await client.get<SoftwareUpdateOverview>(
-    '/api/v1/software-updates/overview',
-  )
-  const targetRelease = finalOverview.releases.find(
-    (release) => release.component === 'agent' && release.version === '0.7.0',
-  )
-  if (!targetRelease?.rollbackAvailable) {
-    throw new Error('Rollback eligibility is not exposed for the rehearsal target release')
-  }
   const rollout = await client.get<{
     jobs: Array<{ machineId: string; action: string; releaseId: string }>
   }>(`/api/v1/rollouts/${applied.rollout.id}`)
@@ -504,8 +566,178 @@ async function main(): Promise<void> {
     `/api/v1/machines/${machineId}`,
   )
   if (machineCheck.id !== machineId) throw new Error('Machine identity changed during rehearsal')
-  void credentialBefore
+  await launch(1, configAfter.desiredRevision)
+  // Test-only adapter records completion only after a real authenticated reconnect.
+  const execution = new Database(databasePath)
+  try {
+    execution.transaction(() => {
+      if (
+        execution
+          .query(
+            "UPDATE provisioning_jobs SET status='completed',finished_at=? WHERE rollout_id=? AND machine_id=? AND status='queued' AND release_id=?",
+          )
+          .run(Date.now(), applied.rollout.id, machineId, updatePreview.releaseInventoryId)
+          .changes !== 1
+      )
+        throw new Error('Unexpected rollout job')
+      execution
+        .query("UPDATE machines SET agent_previous_version='0.6.3' WHERE id=?")
+        .run(machineId)
+    })()
+  } finally {
+    execution.close()
+  }
+  const completed = await client.get<{ status: string }>(`/api/v1/rollouts/${applied.rollout.id}`)
+  if (completed.status !== 'completed') throw new Error('Rollout did not finish')
+  const after = await client.get<{
+    agents: { rows: Array<{ machineId: string; rollbackStatus: string }> }
+  }>('/api/v1/software-updates/overview')
+  if (
+    after.agents.rows.find((r) => r.machineId === machineId)?.rollbackStatus !==
+    'Rollback available'
+  )
+    throw new Error(`Machine rollback unavailable ${after.agents.rows[0]?.rollbackStatus}`)
+  await launch(0, configAfter.desiredRevision)
   log('rehearsal: machine identity, configuration revision and rollback eligibility preserved')
+  const root = path.join(tempRoot, 'native')
+  const current = path.join(root, 'current')
+  const previous = path.join(root, 'releases', '0.1.1')
+  mkdirSync(previous, { recursive: true })
+  const initial = entriesInitial[2]!.artifacts.find((a) => a.architecture === 'amd64')!
+  if (
+    !Bun.spawnSync([
+      'tar',
+      '-xzf',
+      path.join(serverRelease.directory, initial.name),
+      '--strip-components=1',
+      '-C',
+      previous,
+    ]).success
+  )
+    throw Error('Initial extraction failed')
+  symlinkSync(previous, current)
+  const db = new Database(databasePath, { readonly: true })
+  try {
+    const actor = (db.query("select id from user where role='admin'").get() as { id: string }).id
+    const samples = () =>
+      Number(
+        (
+          db
+            .query('select count(*) n from telemetry_snapshots where machine_id=?')
+            .get(machineId) as { n: number }
+        ).n,
+      )
+    const control = async (action: 'start' | 'stop') => {
+      if (action === 'stop') {
+        if (serverProcess && serverProcess.exitCode === null) {
+          serverProcess.kill('SIGTERM')
+          await serverProcess.exited
+        }
+        return
+      }
+      const bad = realpathSync(current).endsWith('/0.1.3')
+      serverProcess = Bun.spawn(
+        bad
+          ? [process.execPath, '-e', 'process.exit(1)']
+          : [process.execPath, 'apps/server/dist/index.js'],
+        { cwd: current, env: serverEnv, stdout: 'ignore', stderr: 'inherit' },
+      )
+    }
+    const readiness = async (version: string) => {
+      await waitFor('native readiness', 8000, async () => {
+        try {
+          const health = await client.get<{ version: string }>('/api/v1/health')
+          const ready = await client.get<{ status: string }>('/api/v1/ready')
+          return health.version === version && ready.status === 'ready'
+        } catch {
+          return false
+        }
+      })
+    }
+    await control('stop')
+    await control('start')
+    await readiness('0.1.1')
+    for (const version of ['0.1.2', '0.1.3']) {
+      const next = await buildServerRelease({
+        outputRoot: releasesRoot,
+        version,
+        channel: 'stable',
+        commit,
+        epochSeconds,
+        timestampIso,
+        signingKey: privateKey,
+        ephemeralSigningKey: true,
+        allowDirty: true,
+        skipBuild: true,
+      })
+      const entry = (await readCatalogEnvelope(path.join(next.directory, 'release-catalog.json')))
+        .payload.releases[0]!
+      const digest = entry.artifacts.find((a) => a.architecture === 'amd64')!.checksum
+      const from = version === '0.1.2' ? '0.1.1' : '0.1.2'
+      writeFileSync(path.join(next.directory, 'public.pem'), publicKey)
+      writeFileSync(
+        path.join(next.directory, 'approval.json'),
+        JSON.stringify({
+          from,
+          target: version,
+          digest,
+          migration: entry.databaseMigration,
+          protocol: 1,
+          workers: false,
+          manualActions: false,
+          recovery: 'unchanged-schema',
+        }),
+      )
+      const adapter = nativeAdapter(
+        root,
+        tempRoot,
+        databasePath,
+        next.directory,
+        control,
+        readiness,
+      )
+      const journal = path.join(tempRoot, 'updates.db')
+      const manager = new Lifecycle(journal, adapter)
+      const id = randomUUID()
+      try {
+        adapter.inspect(actor)
+        manager.submit({
+          id,
+          actor,
+          action: 'install',
+          target: version,
+          digest,
+          confirmed: true,
+          at: Date.now(),
+        })
+        await manager.tick()
+      } finally {
+        manager.close()
+      }
+      const reopened = new Lifecycle(journal, adapter)
+      const stage = (reopened.status().history[0] as { stage: string }).stage
+      reopened.close()
+      if (
+        stage !== (version === '0.1.2' ? 'completed' : 'recovered') ||
+        !existsSync(path.join(tempRoot, `${id}.sqlite`))
+      )
+        throw Error(`Unexpected native outcome ${stage}`)
+      await readiness('0.1.2')
+      const before = samples()
+      await waitFor('reconnected agent', 45000, async () => samples() > before)
+      await client.login(adminEmail, adminPassword)
+      const config = await client.get<{ desiredRevision: number; profileId: string }>(
+        `/api/v1/machines/${machineId}/configuration`,
+      )
+      if (config.desiredRevision !== configAfter.desiredRevision || config.profileId !== profile.id)
+        throw Error('Native upgrade lost configuration')
+      log(
+        `native ${version} ${stage} with verified backup, login, configuration and agent telemetry`,
+      )
+    }
+  } finally {
+    db.close()
+  }
 
   let containerStatus = 'not checked'
   try {
@@ -546,6 +778,10 @@ try {
   if (serverLog) console.error(serverLog.slice(-4000))
   process.exitCode = 1
 } finally {
+  if (agentProcess && agentProcess.exitCode === null) {
+    agentProcess.kill('SIGTERM')
+    await agentProcess.exited
+  }
   if (serverProcess && serverProcess.exitCode === null) {
     serverProcess.kill('SIGTERM')
     await Promise.race([serverProcess.exited, Bun.sleep(3000)])

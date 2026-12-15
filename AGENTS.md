@@ -197,3 +197,11 @@ protocol docs when wire behavior changes and record benchmark methodology and
 limitations rather than only headline numbers.
 Complexity reports support review; they are not a target to game by splitting
 files mechanically.
+
+## Rackonte native updates
+
+Keep installation control in the independent coordinator. Use the temporary process adapter in release:rehearse for lifecycle tests. Never invoke systemd against the development host. See docs/server-updates.md.
+
+## Racky mascot
+
+The canonical Racky SVG artwork lives in `apps/web/src/components/branding/racky/`; `Racky` is presentation-only and must not fetch monitoring data, open sockets, poll, evaluate health thresholds or perform operations. Application state mapping belongs in `use-racky-status.ts`/`resolveRackyStatus` using existing authorized DTOs. Preserve the raccoon silhouette, colors, proportions, server stability, layer ordering and calm incident behaviour. Keep continuous animation in CSS (no animation framework without measured justification), respect `prefers-reduced-motion` and local preferences, keep password privacy pose based only on focus/visibility booleans, and regenerate static assets with `bun run brand:generate`. The `/dev/racky` playground is development-only and must stay excluded from production builds. See `docs/frontend/racky.md`.

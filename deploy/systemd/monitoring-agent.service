@@ -1,5 +1,5 @@
 [Unit]
-Description=Infrastructure Monitoring agent
+Description=Rackonte agent
 Documentation=https://monitoring.example.com/docs/agent
 After=network-online.target
 Wants=network-online.target
@@ -40,3 +40,4 @@ LimitNOFILE=8192
 
 [Install]
 WantedBy=multi-user.target
+Alias=rackonte-agent.service

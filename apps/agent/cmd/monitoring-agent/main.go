@@ -4,35 +4,72 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"sync/atomic"
 	"syscall"
 
-	"github.com/virgile953/monitoring/apps/agent/internal/agent"
-	"github.com/virgile953/monitoring/apps/agent/internal/buildinfo"
-	"github.com/virgile953/monitoring/apps/agent/internal/config"
-	"github.com/virgile953/monitoring/apps/agent/internal/enrollment"
-	"github.com/virgile953/monitoring/apps/agent/internal/logging"
+	"github.com/virgile953/rackonte/apps/agent/internal/agent"
+	"github.com/virgile953/rackonte/apps/agent/internal/buildinfo"
+	"github.com/virgile953/rackonte/apps/agent/internal/config"
+	"github.com/virgile953/rackonte/apps/agent/internal/enrollment"
+	"github.com/virgile953/rackonte/apps/agent/internal/logging"
 )
 
 func main() {
 	os.Exit(run(os.Args[1:]))
 }
 
+func configSummary(path string, out io.Writer) error {
+	cfg, err := config.Load(path)
+	if err != nil {
+		return err
+	}
+	identity := "machine credential configured"
+	if cfg.MachineID == "" {
+		identity = "enrollment token configured"
+	} else if cfg.Credential == "" && cfg.EnrollmentToken != "" {
+		identity = "machine id and enrollment token configured"
+	}
+	fmt.Fprintf(out, "Rackonte Agent monitoring-agent-go %s\n", buildinfo.Version)
+	fmt.Fprintf(out, "config valid: %s\n", path)
+	fmt.Fprintf(out, "serverUrl: %s\n", cfg.ServerURL)
+	fmt.Fprintf(out, "identity: %s\n", identity)
+	fmt.Fprintf(out, "dataDir: %s\n", cfg.DataDir)
+	fmt.Fprintf(out, "logLevel: %s\n", cfg.LogLevel)
+	fmt.Fprintf(out, "bufferLimit: %d\n", cfg.BufferLimit)
+	fmt.Fprintf(out, "dockerEnabled: %t\n", cfg.DockerEnabled)
+	fmt.Fprintf(out, "updatesEnabled: %t\n", cfg.UpdatesEnabled)
+	if len(cfg.EnabledCollectors) == 0 {
+		fmt.Fprintln(out, "enabledCollectors: all")
+	} else {
+		fmt.Fprintf(out, "enabledCollectors: %v\n", cfg.EnabledCollectors)
+	}
+	if cfg.LocalRestrictions != nil && cfg.LocalRestrictions.DisableRemoteManagement {
+		fmt.Fprintln(out, "remoteManagementDisabled: true")
+	} else {
+		fmt.Fprintln(out, "remoteManagementDisabled: false")
+	}
+	return nil
+}
+
 func run(args []string) int {
+	checkConfig := false
 	for _, arg := range args {
 		switch arg {
 		case "--version", "-version":
 			if buildinfo.Commit != "" {
-				fmt.Printf("monitoring-agent-go %s (%s)\n", buildinfo.Version, buildinfo.Commit)
+				fmt.Printf("Rackonte Agent monitoring-agent-go %s (%s)\n", buildinfo.Version, buildinfo.Commit)
 			} else {
-				fmt.Printf("monitoring-agent-go %s\n", buildinfo.Version)
+				fmt.Printf("Rackonte Agent monitoring-agent-go %s\n", buildinfo.Version)
 			}
 			return 0
 		case "--help", "-help":
-			fmt.Println("Usage: monitoring-agent [--config PATH] [--version]")
+			fmt.Println("Rackonte Agent (monitoring-agent-go)\nUsage: rackonte-agent [--config PATH] [--version] [--check-config]")
 			return 0
+		case "--check-config", "-check-config":
+			checkConfig = true
 		}
 	}
 	logger := logging.New("info")
@@ -40,6 +77,13 @@ func run(args []string) int {
 	if err != nil {
 		logger.Error("agent failed to start", map[string]any{"error": err.Error()})
 		return 1
+	}
+	if checkConfig {
+		if err := configSummary(path, os.Stdout); err != nil {
+			fmt.Fprintf(os.Stderr, "Rackonte Agent config check failed: %v\n", err)
+			return 1
+		}
+		return 0
 	}
 	cfg, err := config.Load(path)
 	if err != nil {

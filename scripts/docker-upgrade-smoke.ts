@@ -161,7 +161,26 @@ class UpgradeClient {
   }
 }
 
+const recreate = process.argv.includes('--recreate')
+const trees: string[] = []
 function buildImage(tag: string, version: string): void {
+  if (!recreate) {
+    const previous = tag === previousTag
+    const flag = previous ? '--previous' : '--current'
+    const ref = process.argv.includes(flag)
+      ? process.argv[process.argv.indexOf(flag) + 1]
+      : previous
+        ? '976b442'
+        : 'HEAD'
+    if (!ref || !/^[a-zA-Z0-9][a-zA-Z0-9_./-]*$/.test(ref)) throw new Error('Invalid revision')
+    const commit = run(['git', 'rev-parse', '--verify', `${ref}^{commit}`]).trim()
+    const tree = path.join(workDir, previous ? 'previous' : 'current')
+    run(['git', 'worktree', 'add', '--detach', tree, commit])
+    trees.push(tree)
+    console.log('Building source', commit)
+    run(['docker', 'build', '-f', path.join(tree, 'deploy/docker/Dockerfile'), '-t', tag, tree])
+    return
+  }
   console.log(`upgrade: building ${tag}`)
   run([
     'docker',
@@ -179,7 +198,7 @@ function buildImage(tag: string, version: string): void {
 }
 
 function containerEnv(version: string): Record<string, string> {
-  return { ...envBase, MONITORING_VERSION: version }
+  return recreate ? { ...envBase, MONITORING_VERSION: version } : envBase
 }
 
 function startContainer(
@@ -384,6 +403,19 @@ async function main(): Promise<void> {
   for (const volume of [dataVolume, cacheVolume, backupsVolume])
     run(['docker', 'volume', 'create', volume])
 
+  // Seed ownership of nested volumes absent from the historical image.
+  run([
+    'docker',
+    'run',
+    '--rm',
+    '--entrypoint',
+    'true',
+    '-v',
+    `${backupsVolume}:/var/lib/monitoring/backups`,
+    '-v',
+    `${cacheVolume}:/var/lib/monitoring/artifact-cache`,
+    currentTag,
+  ])
   const appPort = await freePort()
   let agentPort = await freePort()
   while (agentPort === appPort) agentPort = await freePort()
@@ -398,7 +430,7 @@ async function main(): Promise<void> {
   await waitHealthy(base, previousContainer)
   const client = new UpgradeClient(base)
   await client.login()
-  const buildInfoBefore = await client.get<{ version: string }>('/api/v1/system/build-info')
+  const buildInfoBefore = await client.get<{ version: string }>('/api/v1/health')
   if (buildInfoBefore.version !== '0.1.0') {
     throw new Error(`previous image build info version mismatch: ${buildInfoBefore.version}`)
   }
@@ -453,16 +485,20 @@ async function main(): Promise<void> {
   if (!releasesBefore.some((release) => release.version === '0.2.0')) {
     throw new Error('operator-supplied release inventory was not synchronized')
   }
+  const before = Number(
+    dbRows(previousContainer, 'SELECT COUNT(*) AS count FROM __drizzle_migrations')[0]?.count,
+  )
   // Verify cache persistence across container recreation with a marker inside
   // the dedicated artifact-cache volume.
-  run([
-    'docker',
-    'exec',
-    previousContainer,
-    'sh',
-    '-c',
-    'echo cache-persistence-marker > /var/lib/monitoring/artifact-cache/persistence.txt',
-  ])
+  if (recreate)
+    run([
+      'docker',
+      'exec',
+      previousContainer,
+      'sh',
+      '-c',
+      'echo cache-persistence-marker > /var/lib/monitoring/artifact-cache/persistence.txt',
+    ])
   console.log(
     `upgrade: enrolled real agent ${enrolled.machineId}, telemetry=${telemetryBefore}, configuration revision=${configurationBefore.desiredRevision}, backup=${backup.id}`,
   )
@@ -484,6 +520,10 @@ async function main(): Promise<void> {
   }
   const migrations = dbRows(currentContainer, 'SELECT COUNT(*) AS count FROM __drizzle_migrations')
   const migrationCount = Number(migrations[0]?.count ?? 0)
+  if (!recreate && !(before < migrationCount))
+    throw new Error('Historical test requires a pending migration')
+  if (dbRows(currentContainer, 'PRAGMA integrity_check')[0]?.integrity_check !== 'ok')
+    throw new Error('Database integrity failed')
   if (migrationCount !== 12) {
     throw new Error(`expected 12 applied migrations after upgrade, got ${migrationCount}`)
   }
@@ -523,14 +563,15 @@ async function main(): Promise<void> {
   if (!releasesAfter.some((release) => release.version === '0.2.0')) {
     throw new Error('operator release inventory did not survive upgrade')
   }
-  run([
-    'docker',
-    'exec',
-    currentContainer,
-    'sh',
-    '-c',
-    'grep -q cache-persistence-marker /var/lib/monitoring/artifact-cache/persistence.txt',
-  ])
+  if (recreate)
+    run([
+      'docker',
+      'exec',
+      currentContainer,
+      'sh',
+      '-c',
+      'grep -q cache-persistence-marker /var/lib/monitoring/artifact-cache/persistence.txt',
+    ])
   // Shared versioned image must contain both worker entrypoints.
   run([
     'docker',
@@ -573,5 +614,6 @@ try {
     runAllow(['docker', 'volume', 'rm', '-f', volume])
   }
   for (const tag of [previousTag, currentTag]) runAllow(['docker', 'image', 'rm', tag])
+  for (const tree of trees) runAllow(['git', 'worktree', 'remove', '--force', tree])
   rmSync(workDir, { recursive: true, force: true })
 }

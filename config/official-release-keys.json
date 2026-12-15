@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "distribution": "rackonte-official",
+  "keys": [
+    {
+      "keyId": "ed25519:d29560bdd9437f40",
+      "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAIDeHcvCXp/7k2Xa26VZUP7jbzCb8+92RtZO8/Iqm/hg=\n-----END PUBLIC KEY-----",
+      "status": "active"
+    }
+  ]
+}

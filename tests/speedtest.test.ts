@@ -1084,18 +1084,27 @@ describe('speedtest HTTP API', () => {
       expect(defaults.overrides.streams).toBe(2)
       expect(defaults.overrides.downloadDurationSeconds).toBe(5)
 
-      const resetDenied = await admin.request('/api/v1/speedtest/servers/reset', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({}),
-      })
-      expect(resetDenied.status).toBe(400)
+      for (const body of ['{}', '{"confirm":"reset"}', 'null', '[]', '{']) {
+        const resetDenied = await admin.request('/api/v1/speedtest/servers/reset', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body,
+        })
+        expect(resetDenied.status).toBe(400)
+        expect(await resetDenied.json()).toMatchObject({ error: { code: 'confirmation_required' } })
+      }
+      const beforeReset = await viewer.request('/api/v1/speedtest/servers')
+      expect(((await beforeReset.json()) as unknown[]).length).toBe(
+        BUILTIN_SPEEDTEST_SERVERS.length + 1,
+      )
       const reset = await admin.request('/api/v1/speedtest/servers/reset', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ confirm: 'RESET' }),
+        body: JSON.stringify({ confirm: 'RESET', extra: true }),
       })
       expect(reset.status).toBe(200)
+      const afterReset = await viewer.request('/api/v1/speedtest/servers')
+      expect(((await afterReset.json()) as unknown[]).length).toBe(BUILTIN_SPEEDTEST_SERVERS.length)
     } finally {
       context.close()
     }

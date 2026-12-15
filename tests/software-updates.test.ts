@@ -15,13 +15,16 @@ import { createApp } from '../apps/server/src/app.ts'
 import type { Auth } from '../apps/server/src/auth/config.ts'
 import type { AppConfig } from '../apps/server/src/config.ts'
 import { createLogger } from '../apps/server/src/logger.ts'
+import { ProvisioningJobStore } from '../apps/server/src/services/provisioning/worker/job-store.ts'
 import {
   resolveAgentAvailability,
   resolveDeploymentEligibility,
   resolveServerAvailability,
 } from '../apps/server/src/services/software-updates/compatibility.ts'
+import { ArtifactCacheService } from '../apps/server/src/services/software-updates/downloads.ts'
 import {
   agentReleases,
+  appSettings,
   artifactDownloads,
   machines,
   provisioningJobs,
@@ -219,6 +222,16 @@ describe('software update compatibility resolver', () => {
       entries: [stable],
     }
     expect(
+      resolveAgentAvailability({
+        ...base,
+        entries: [
+          { ...stable, minimumServerVersion: '0.2.1' },
+          makeAgentEntry({ version: '0.6.4', channel: 'stable', artifacts }),
+        ],
+        artifactAvailability: () => 'ready',
+      }).availableVersion,
+    ).toBe('0.6.4')
+    expect(
       resolveAgentAvailability({ ...base, artifactAvailability: () => 'not_downloaded' }).state,
     ).toBe('artifact_not_downloaded')
     expect(resolveAgentAvailability({ ...base, artifactAvailability: () => 'ready' }).state).toBe(
@@ -393,14 +406,15 @@ describe('release discovery, verified cache and existing deployment integration'
           artifacts: { amd64: agentAmd, arm64: Buffer.from('arm64') },
         }),
         makeServerEntry({
-          version: '0.2.0',
+          version: '0.2.2',
           channel: 'stable',
           artifacts: { amd64: serverAmd, arm64: Buffer.from('server-arm64') },
         }),
       ],
       artifacts: {
         'monitoring-agent-0.7.0-linux-amd64': agentAmd,
-        'monitoring-server-0.2.0-linux-amd64.tar.gz': serverAmd,
+        'monitoring-agent-0.7.0-linux-arm64': Buffer.from('arm64'),
+        'monitoring-server-0.2.2-linux-amd64.tar.gz': serverAmd,
       },
     })
     await repo.start()
@@ -412,7 +426,13 @@ describe('release discovery, verified cache and existing deployment integration'
     configureManagement(context, machine.machineId)
     context.services.db
       .update(machines)
-      .set({ agentVersion: '0.6.3', architecture: 'x86_64', status: 'online', os: 'Ubuntu' })
+      .set({
+        protocolVersion: 1,
+        agentVersion: '0.6.3',
+        architecture: 'x86_64',
+        status: 'online',
+        os: 'Ubuntu',
+      })
       .where(eq(machines.id, machine.machineId))
       .run()
 
@@ -421,7 +441,7 @@ describe('release discovery, verified cache and existing deployment integration'
     expect(context.services.db.select().from(releaseCatalogEntries).all()).toHaveLength(2)
     let overview = context.services.softwareUpdates.overview()
     expect(overview.serverUpdate.state).toBe('update_available')
-    expect(overview.serverUpdate.availableVersion).toBe('0.2.0')
+    expect(overview.serverUpdate.availableVersion).toBe('0.2.2')
     expect(overview.agents.rows[0]?.updateState).toBe('artifact_not_downloaded')
     expect(overview.agents.rows[0]?.deploymentEligible).toBe(false)
 
@@ -470,12 +490,57 @@ describe('release discovery, verified cache and existing deployment integration'
     expect(repo.requests.some((request) => request.ifNoneMatch?.includes('catalog-v1'))).toBe(true)
     expect(context.services.softwareUpdates.overview().releases).toHaveLength(2)
 
+    const arm = enrollMachine(context)
+    const source = context.services.db
+      .select()
+      .from(machines)
+      .where(eq(machines.id, machine.machineId))
+      .get()!
+    context.services.db
+      .update(machines)
+      .set({
+        managementEnabled: true,
+        sshHost: source.sshHost,
+        sshUsername: source.sshUsername,
+        sshCredentialRef: source.sshCredentialRef,
+        sshHostKeyFingerprint: source.sshHostKeyFingerprint,
+        passwordlessSudo: true,
+        architecture: 'aarch64',
+        protocolVersion: 1,
+        status: 'online',
+        agentVersion: '0.6.3',
+      })
+      .where(eq(machines.id, arm.machineId))
+      .run()
+    const artifact = overview.releases
+      .find((r) => r.component === 'agent')!
+      .artifacts.find((a) => a.architecture === 'arm64')!
+    context.services.softwareUpdates.queueDownload(artifact.id, 'admin')
+    await waitFor(
+      'arm64',
+      5000,
+      () => context.services.softwareUpdates.cache.get(artifact.id)?.status === 'ready',
+    )
+    const mixed = context.services.softwareUpdates.agentUpdatePreview({ version: '0.7.0' })
+    expect(mixed.summary.eligible).toBe(2)
+    const armOnly = context.services.softwareUpdates.agentUpdatePreview({
+      version: '0.7.0',
+      machineIds: [arm.machineId],
+    })
+    expect(armOnly.releaseInventoryId).toBe(armOnly.targets[0]!.releaseId)
     // Preview and apply reuse the existing rollout service and canary semantics.
     const preview = context.services.softwareUpdates.agentUpdatePreview({
       version: '0.7.0',
       machineIds: [machine.machineId],
     })
     expect(preview.summary.eligible).toBe(1)
+    const recheck = (expiry: number) =>
+      context.services.softwareUpdates.agentUpdatePreview(
+        { version: preview.version, machineIds: [machine.machineId] },
+        expiry,
+      ).fingerprint
+    expect(recheck(preview.expiresAt)).toBe(preview.fingerprint)
+    expect(recheck(preview.expiresAt + 1)).not.toBe(preview.fingerprint)
     expect(preview.requiredArtifacts[0]?.status).toBe('ready')
     expect(preview.releaseInventoryId).toBeTruthy()
     expect(() => context.services.softwareUpdates.agentUpdatePreview({ version: '9.9.9' })).toThrow(
@@ -483,20 +548,52 @@ describe('release discovery, verified cache and existing deployment integration'
     )
     const rollout = await context.services.rollouts.create({
       releaseId: preview.releaseInventoryId!,
-      machineIds: [machine.machineId],
-      canaryMachineId: machine.machineId,
+      machineIds: mixed.targets.map((t) => t.machineId),
+      releaseByMachine: new Map(mixed.targets.map((t) => [t.machineId, t.releaseId!])),
+      canaryMachineId: arm.machineId,
       actor: 'admin',
     })
     expect(rollout.status).toBe('running')
-    expect(rollout.jobs).toHaveLength(1)
-    expect(context.services.db.select().from(provisioningJobs).all()[0]?.releaseId).toBe(
-      preview.releaseInventoryId,
-    )
+    expect(rollout.jobs).toHaveLength(2)
+    expect(rollout.architectureProgress?.map((g) => g.architecture).sort()).toEqual([
+      'amd64',
+      'arm64',
+    ])
+    for (const t of mixed.targets)
+      expect(
+        context.services.db
+          .select()
+          .from(provisioningJobs)
+          .where(eq(provisioningJobs.machineId, t.machineId))
+          .get()?.releaseId,
+      ).toBe(t.releaseId)
+    expect(
+      context.services.db
+        .select()
+        .from(provisioningJobs)
+        .where(eq(provisioningJobs.machineId, machine.machineId))
+        .get()?.releaseId,
+    ).toBe(preview.releaseInventoryId)
     // Active rollout protects the artifact from removal.
     expect(() => context.services.softwareUpdates.removeArtifact(agentRow.id, 'admin')).toThrow(
       /active rollout/,
     )
+    const worker = () =>
+      new ProvisioningJobStore(context.services.db, context.services.bus, context.services.logger)
+    const canary = worker().claim(Date.now())!
+    expect(canary.machineId).toBe(arm.machineId)
+    expect(worker().claim(Date.now())).toBeNull()
+    worker().fail(canary.id, null, 'rehearsal failure')
+    expect(worker().claim(Date.now())).toBeNull()
+    context.services.rollouts.retryFailed(rollout.id, 'admin')
+    expect(worker().claim(Date.now())?.id).toBe(canary.id)
+    context.services.db
+      .update(provisioningJobs)
+      .set({ status: 'completed' })
+      .where(eq(provisioningJobs.id, canary.id))
+      .run()
     context.services.rollouts.cancel(rollout.id, 'admin')
+    expect(worker().claim(Date.now())).toBeNull()
     context.services.softwareUpdates.pinArtifact(agentRow.id, true, 'admin')
     expect(() => context.services.softwareUpdates.removeArtifact(agentRow.id, 'admin')).toThrow(
       /pinned/,
@@ -532,12 +629,12 @@ describe('release discovery, verified cache and existing deployment integration'
 
     const bytes = Buffer.from('server-artifact-content-'.repeat(20))
     const serverEntry = makeServerEntry({
-      version: '0.2.0',
+      version: '0.2.1',
       channel: 'stable',
       artifacts: { amd64: bytes, arm64: Buffer.from('arm') },
     })
     repo.updateCatalog([serverEntry])
-    const artifactName = 'monitoring-server-0.2.0-linux-amd64.tar.gz'
+    const artifactName = 'monitoring-server-0.2.1-linux-amd64.tar.gz'
     repo.setArtifact(artifactName, bytes)
     await context.services.softwareUpdates.checkNow({ manual: true, actor: 'admin' })
     const artifact = context.services.softwareUpdates
@@ -645,11 +742,11 @@ describe('release discovery, verified cache and existing deployment integration'
     configureRemote(context, repo.catalogUrl())
     const bytes = Buffer.from('slow-artifact-'.repeat(300))
     const entry = makeServerEntry({
-      version: '0.2.0',
+      version: '0.2.1',
       channel: 'stable',
       artifacts: { amd64: bytes, arm64: Buffer.from('arm') },
     })
-    const name = 'monitoring-server-0.2.0-linux-amd64.tar.gz'
+    const name = 'monitoring-server-0.2.1-linux-amd64.tar.gz'
     repo.setArtifact(name, bytes)
     repo.setBehavior(name, 'slow')
     repo.updateCatalog([entry])
@@ -730,6 +827,72 @@ describe('release discovery, verified cache and existing deployment integration'
     unlinkSync(filePath)
     newServices.reconcileCache()
     expect(newServices.get(artifact.id)?.status).toBe('failed')
+  })
+
+  test('persists artifact verification fingerprints across cache service restarts', async () => {
+    const identity = createTestSigningIdentity()
+    const context = contextWithKey(identity, { demoMode: false })
+    const artifactsDir = context.services.config.artifactsDir
+    mkdirSync(artifactsDir, { recursive: true })
+    const bytes = Buffer.from('cached operator artifact '.repeat(50))
+    const artifactName = 'monitoring-agent-0.9.0-linux-amd64'
+    writeFileSync(path.join(artifactsDir, artifactName), bytes)
+    const entry = makeAgentEntry({
+      version: '0.9.0',
+      channel: 'stable',
+      architecture: 'amd64',
+      artifacts: { amd64: bytes },
+    })
+    entry.artifacts = [
+      {
+        ...entry.artifacts[0]!,
+        name: artifactName,
+        checksum: createHash('sha256').update(bytes).digest('hex'),
+        sizeBytes: bytes.byteLength,
+        artifactFile: artifactName,
+      },
+    ]
+    const first = new ArtifactCacheService(
+      context.runtime.db,
+      context.services.config,
+      createLogger('error'),
+    )
+    const registered = first.registerCatalogEntry({
+      sourceId: 'local',
+      entry,
+      baseUrl: null,
+      operatorArtifactRoot: artifactsDir,
+    })
+    expect(registered[0]?.status).toBe('ready')
+    const stored = context.runtime.db
+      .select()
+      .from(appSettings)
+      .where(eq(appSettings.key, 'internal.artifactVerificationCache'))
+      .get()
+    expect(stored).toBeTruthy()
+
+    let externalCalls = 0
+    const second = new ArtifactCacheService(
+      context.runtime.db,
+      context.services.config,
+      createLogger('error'),
+      undefined,
+      {
+        createDirectories: false,
+        isArtifactVerified: () => {
+          externalCalls += 1
+          return true
+        },
+      },
+    )
+    const reverified = second.registerCatalogEntry({
+      sourceId: 'local',
+      entry,
+      baseUrl: null,
+      operatorArtifactRoot: artifactsDir,
+    })
+    expect(reverified[0]?.status).toBe('ready')
+    expect(externalCalls).toBe(0)
   })
 
   test('retains bounded cache releases while protecting pins, rollback targets and operator-supplied artifacts', async () => {
@@ -827,10 +990,10 @@ describe('release discovery, verified cache and existing deployment integration'
     )
     Object.assign(context.services.config, { agentSigningPublicKey: identity.publicKey })
     const serverBytes = Buffer.from('local-server-archive')
-    const serverName = 'monitoring-server-0.2.0-linux-amd64.tar.gz'
+    const serverName = 'monitoring-server-0.2.1-linux-amd64.tar.gz'
     writeFileSync(path.join(context.services.config.artifactsDir, serverName), serverBytes)
     const serverEntry = makeServerEntry({
-      version: '0.2.0',
+      version: '0.2.1',
       channel: 'stable',
       artifacts: { amd64: serverBytes, arm64: Buffer.from('arm') },
     })
@@ -888,7 +1051,7 @@ describe('release discovery, verified cache and existing deployment integration'
     const demoOverview = demo.services.softwareUpdates.overview()
     expect(demoOverview.discovery.demoMode).toBe(true)
     expect(demoOverview.discovery.offline).toBe(true)
-    expect(demoOverview.serverUpdate.availableVersion).toBe('0.2.0')
+    expect(demoOverview.serverUpdate.availableVersion).toBe('0.2.2')
     expect(demoOverview.releases.length).toBeGreaterThan(0)
     expect(demoOverview.cache.readyArtifacts).toBeGreaterThan(0)
     expect(() =>

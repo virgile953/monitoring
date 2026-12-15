@@ -48,6 +48,10 @@ export interface SoftwareUpdateSettingsDTO {
   demoMode: boolean
   automaticServerReplacementSupported: false
   automaticAgentInstallDisabledByDefault: boolean
+  officialDistributionIdentity?: string | null
+  officialCatalogUrl?: string | null
+  trustedCatalogKeyIds?: string[]
+  discoveryStale?: boolean
 }
 
 export interface UpdateSettingsPatch {
@@ -146,9 +150,14 @@ export interface ServerUpdateSummaryDTO {
   upgradeNotes: string | null
   releaseNotes: string | null
   deploymentAdminUrl: string | null
+  coordinatorManagedUpdates?: boolean
 }
 
 export interface AgentUpdateRowDTO {
+  latestVersion?: string | null
+  previousVersion?: string | null
+  blockers?: string[]
+  rollbackStatus?: string
   machineId: string
   displayName: string
   hostname: string
@@ -199,6 +208,9 @@ export interface SoftwareUpdateOverviewDTO {
     lastError: string | null
     nextCheckAt: number | null
     demoMode: boolean
+    stale?: boolean
+    officialDistributionIdentity?: string | null
+    trustedCatalogKeyConfigured?: boolean
   }
   serverUpdate: ServerUpdateSummaryDTO
   agents: {
@@ -238,4 +250,26 @@ export interface ReleaseVerificationResultDTO {
     expectedChecksum: string
     expectedSizeBytes: number
   }>
+}
+
+export interface UpdatePreferencesDTO {
+  skippedReleases: string[]
+  reminders: Record<string, number>
+}
+export interface UpdatePreferencesPatch {
+  skipRelease?: string
+  clearSkip?: string
+  remindRelease?: string
+  remindAt?: number | null
+  snooze?: 'tomorrow' | 'week'
+}
+export interface ReleaseDownloadRequest {
+  architectures: Array<'amd64' | 'arm64'>
+  confirm: true
+}
+export interface ReleaseDownloadResultDTO {
+  component: 'server' | 'agent'
+  version: string
+  message: string
+  downloads: ArtifactDownloadDTO[]
 }

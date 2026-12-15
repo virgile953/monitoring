@@ -10,11 +10,15 @@ Keep the backup used for this procedure until the upgrade is confirmed healthy.
 
 Docker Compose rollback: stop the stack, restore the pre-upgrade database backup into the persistent
 data volume (or restore the backup file through the documented backup procedure), pin the previous
-`MONITORING_VERSION`, and start the previous image. Native Linux rollback: stop the service, restore
-the backup to `DATABASE_PATH`, replace the application directory with the previous verified archive,
+`MONITORING_VERSION`, and start the previous image. Native Linux rollback: for coordinator-managed
+unchanged-schema failures the coordinator attempts one compatible application rollback and reports
+`recovered` (not success), preserving the pre-upgrade backup; migration-changing or
+`intervention_required` situations require the manual procedure: stop the service, restore the
+backup to `DATABASE_PATH`, replace the application directory with the previous verified archive,
 and start the service. Dokploy rollback follows the platform's previous deployment/image tag and
 requires the same backup restoration when schema migrations ran. The Software updates dashboard
-never performs automatic server replacement, deployment-platform commands or Docker socket actions.
+never performs automatic server replacement outside the narrow native coordinator lifecycle nor
+Docker socket/Dokploy actions.
 
 ## Agent rollback
 
@@ -34,3 +38,5 @@ and current signed agent manifests remain verified by the legacy signature bytes
 (`JSON.stringify(releases)`); the release catalog uses an independent versioned signed envelope.
 Supported private deployments can keep using operator-owned signing keys and local/private release
 sources without official project infrastructure.
+
+See [Rackonte server updates](server-updates.md) for the native coordinator (default for Rackonte native layouts), approval policy, backup ownership and recovery limits.
