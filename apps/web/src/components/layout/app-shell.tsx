@@ -379,7 +379,7 @@ function AppShellLayout() {
           )}
           {!collapsed ? (
             <div className="px-2 text-[10px] text-muted-foreground">
-              Protocol v1 · v{updates.data?.buildInfo.version ?? '0.2.0'}
+              Protocol v1 · v{updates.data?.buildInfo.version ?? '0.2.1'}
             </div>
           ) : null}
         </SidebarFooter>

@@ -6,7 +6,7 @@ agent collector fix does not force a server release.
 
 | Component                                  | Owner                                                                                                        | Current value           |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------ | ----------------------- |
-| Monitoring server and dashboard            | `version.json` → `server`; root/app manifests mirror `0.2.0`; releases may override with an explicit version | `0.2.0`                 |
+| Monitoring server and dashboard            | `version.json` → `server`; root/app manifests mirror `0.2.1`; releases may override with an explicit version | `0.2.1`                 |
 | Monitoring agent                           | `version.json` → `agent` and `apps/agent/internal/buildinfo/version.go` (source lineage preserved)           | `0.6.3`                 |
 | REST API                                   | `version.json` → `api`                                                                                       | `v1`                    |
 | Agent protocol                             | `version.json` → `agentProtocol` and `@monitoring/shared` `PROTOCOL_VERSION`                                 | `1`                     |

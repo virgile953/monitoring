@@ -406,7 +406,7 @@ describe('release discovery, verified cache and existing deployment integration'
           artifacts: { amd64: agentAmd, arm64: Buffer.from('arm64') },
         }),
         makeServerEntry({
-          version: '0.2.1',
+          version: '0.2.2',
           channel: 'stable',
           artifacts: { amd64: serverAmd, arm64: Buffer.from('server-arm64') },
         }),
@@ -414,7 +414,7 @@ describe('release discovery, verified cache and existing deployment integration'
       artifacts: {
         'monitoring-agent-0.7.0-linux-amd64': agentAmd,
         'monitoring-agent-0.7.0-linux-arm64': Buffer.from('arm64'),
-        'monitoring-server-0.2.1-linux-amd64.tar.gz': serverAmd,
+        'monitoring-server-0.2.2-linux-amd64.tar.gz': serverAmd,
       },
     })
     await repo.start()
@@ -441,7 +441,7 @@ describe('release discovery, verified cache and existing deployment integration'
     expect(context.services.db.select().from(releaseCatalogEntries).all()).toHaveLength(2)
     let overview = context.services.softwareUpdates.overview()
     expect(overview.serverUpdate.state).toBe('update_available')
-    expect(overview.serverUpdate.availableVersion).toBe('0.2.1')
+    expect(overview.serverUpdate.availableVersion).toBe('0.2.2')
     expect(overview.agents.rows[0]?.updateState).toBe('artifact_not_downloaded')
     expect(overview.agents.rows[0]?.deploymentEligible).toBe(false)
 
@@ -1051,7 +1051,7 @@ describe('release discovery, verified cache and existing deployment integration'
     const demoOverview = demo.services.softwareUpdates.overview()
     expect(demoOverview.discovery.demoMode).toBe(true)
     expect(demoOverview.discovery.offline).toBe(true)
-    expect(demoOverview.serverUpdate.availableVersion).toBe('0.2.1')
+    expect(demoOverview.serverUpdate.availableVersion).toBe('0.2.2')
     expect(demoOverview.releases.length).toBeGreaterThan(0)
     expect(demoOverview.cache.readyArtifacts).toBeGreaterThan(0)
     expect(() =>
