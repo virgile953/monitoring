@@ -1,8 +1,9 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { useQueryClient } from '@tanstack/react-query'
 import { createRootRouteWithContext, Link, Outlet, useNavigate } from '@tanstack/react-router'
-import { AlertTriangleIcon, HomeIcon, Loader2Icon } from 'lucide-react'
+import { HomeIcon, Loader2Icon } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { RackyBrand } from '@/components/branding/racky-brand'
 import { AppShell } from '@/components/layout/app-shell'
 import { Button } from '@/components/ui/button'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -17,7 +18,8 @@ export interface RouterContext {
 export const rootRoute = createRootRouteWithContext<RouterContext>()({
   component: RootComponent,
   notFoundComponent: () => (
-    <div className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-background text-center">
+    <div className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-background px-4 text-center">
+      <RackyBrand size={104} status="empty" label="Racky could not find that page" />
       <div className="text-sm font-medium">Page not found</div>
       <p className="max-w-sm text-xs text-muted-foreground">
         The requested page does not exist or was moved.
@@ -33,7 +35,11 @@ export const rootRoute = createRootRouteWithContext<RouterContext>()({
     const isAuth = error instanceof Error && /unauthor|forbidden|401|403/i.test(error.message)
     return (
       <div className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-background px-4 text-center">
-        <AlertTriangleIcon className="size-6 text-destructive" />
+        <RackyBrand
+          size={104}
+          status={isAuth ? 'empty' : 'incident'}
+          label={isAuth ? 'Racky at access denied' : 'Racky reports an application error'}
+        />
         <div className="text-sm font-medium">
           {isAuth ? 'Access denied' : 'Something went wrong'}
         </div>

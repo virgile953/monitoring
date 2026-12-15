@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createRoute } from '@tanstack/react-router'
 import { DatabaseBackupIcon, HardDriveIcon } from 'lucide-react'
 import { toast } from 'sonner'
+import { RackyBrand } from '@/components/branding/racky-brand'
 import { EmptyState, ErrorState, LoadingState, PageHeader } from '@/components/page'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -45,9 +46,18 @@ function BackupsPage() {
         title="Backups"
         description="Consistent SQLite snapshots created with VACUUM INTO, then integrity-checked and checksummed. Restore documentation is in docs/backups.md."
         actions={
-          <Button size="sm" onClick={() => create.mutate()} disabled={create.isPending}>
-            <DatabaseBackupIcon /> {create.isPending ? 'Creating…' : 'Create backup'}
-          </Button>
+          <>
+            <RackyBrand
+              size={42}
+              status={create.isPending ? 'updating' : 'idle'}
+              reaction={create.isSuccess ? 'success' : create.isError ? 'failure' : null}
+              reactionKey={create.submittedAt}
+              label={create.isPending ? 'Racky is creating a backup' : 'Racky backup assistant'}
+            />
+            <Button size="sm" onClick={() => create.mutate()} disabled={create.isPending}>
+              <DatabaseBackupIcon /> {create.isPending ? 'Creating…' : 'Create backup'}
+            </Button>
+          </>
         }
       />
       <SettingsTabs active="backups" />

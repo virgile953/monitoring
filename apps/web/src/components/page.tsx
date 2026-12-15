@@ -1,5 +1,7 @@
 import { AlertTriangleIcon, InboxIcon, Loader2Icon, RefreshCwIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { RACKY_STATUS_LABELS, type RackyStatus } from '@/components/branding/racky'
+import { RackyBrand } from '@/components/branding/racky-brand'
 import { InfoTip } from '@/components/info-tip'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -99,7 +101,28 @@ export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () =>
   )
 }
 
-export function LoadingState({ label = 'Loading data' }: { label?: string }) {
+export function LoadingState({
+  label = 'Loading data',
+  mascot,
+}: {
+  label?: string
+  mascot?: RackyStatus
+}) {
+  if (mascot) {
+    return (
+      <div className="flex flex-col items-center justify-center gap-2 py-8 text-xs text-muted-foreground">
+        <RackyBrand
+          size={76}
+          status={mascot}
+          variant="compact"
+          label={RACKY_STATUS_LABELS[mascot]}
+        />
+        <div className="flex items-center gap-2">
+          <Loader2Icon className="size-4 animate-spin" /> {label}
+        </div>
+      </div>
+    )
+  }
   return (
     <div className="flex items-center justify-center gap-2 py-10 text-xs text-muted-foreground">
       <Loader2Icon className="size-4 animate-spin" /> {label}

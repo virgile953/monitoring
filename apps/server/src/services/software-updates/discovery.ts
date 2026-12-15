@@ -603,9 +603,9 @@ export class SoftwareUpdateDiscoveryService {
     }
     const serverEntry: ReleaseCatalogEntry = {
       component: 'server',
-      version: '0.2.0',
+      version: '0.2.1',
       channel: 'stable',
-      releaseId: 'server-0.2.0-demo',
+      releaseId: 'server-0.2.1-demo',
       publishedAt: now - 2 * 86_400_000,
       sourceRevision: 'demo-synthetic',
       notes: syntheticNote,
@@ -631,7 +631,7 @@ export class SoftwareUpdateDiscoveryService {
           artifactFile: 'monitoring-server-linux-arm64.tar.gz',
         },
       ],
-      minimumServerVersion: '0.2.0',
+      minimumServerVersion: '0.2.1',
       protocolRange: null,
       databaseMigration: '0011_software_updates',
       upgradeNotes: 'Demonstration upgrade guidance only.',

@@ -1,4 +1,4 @@
-import { createRouter } from '@tanstack/react-router'
+import { createRoute, createRouter, lazyRouteComponent } from '@tanstack/react-router'
 import { agentVersionsRoute } from '@/pages/agent-versions'
 import { alertsRoute } from '@/pages/alerts'
 import { auditRoute } from '@/pages/audit'
@@ -30,6 +30,17 @@ import { softwareUpdatesRoute } from '@/pages/settings/software-updates'
 import { speedtestSettingsRoute } from '@/pages/settings/speedtests'
 import { rootRoute } from '@/routes/root'
 
+const rackyPlaygroundRoute = import.meta.env.DEV
+  ? createRoute({
+      getParentRoute: () => rootRoute,
+      path: '/dev/racky',
+      component: lazyRouteComponent(
+        () => import('@/pages/dev/racky-playground'),
+        'RackyPlayground',
+      ),
+    })
+  : null
+
 export const routeTree = rootRoute.addChildren([
   overviewRoute,
   machinesRoute,
@@ -56,6 +67,7 @@ export const routeTree = rootRoute.addChildren([
   settingsAgentConfigurationSynchronizationRoute,
   speedtestSettingsRoute,
   loginRoute,
+  ...(rackyPlaygroundRoute ? [rackyPlaygroundRoute] : []),
 ])
 
 export const router = createRouter({

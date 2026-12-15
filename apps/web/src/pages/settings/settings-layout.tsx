@@ -9,6 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
+import { RackySettingsCard } from '@/features/racky-settings-card'
 import { ApiError, api, queryKeys } from '@/lib/api'
 import { useSessionQuery } from '@/lib/session'
 import { cn } from '@/lib/utils'
@@ -366,6 +367,7 @@ export function GenericSettingsPage({ section }: { section: SettingsSection }) {
   const copy = sectionCopy[section]
   return (
     <SettingsFormPage section={section} title={copy.title} description={copy.description}>
+      {section === 'general' ? <RackySettingsCard /> : null}
       {section === 'authentication' ? (
         <>
           <ChangePasswordCard />

@@ -2,6 +2,7 @@ import type { ProvisioningJobDTO } from '@monitoring/protocol'
 import { formatDate } from '@monitoring/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2Icon, CircleIcon, Loader2Icon, XCircleIcon } from 'lucide-react'
+import { RackyBrand } from '@/components/branding/racky-brand'
 import { EmptyState, ErrorState } from '@/components/page'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -32,14 +33,33 @@ export function JobsAndKeys() {
     mutationFn: (id: string) => api.post(`/provisioning/jobs/${id}/cancel`),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.provisioningJobs }),
   })
+  const activeJob = jobs.data?.find((job) => ['queued', 'retrying', 'running'].includes(job.status))
+  const latestJob = jobs.data?.[0]
   return (
     <div className="space-y-3">
       <Card>
-        <CardHeader>
-          <CardTitle>Provisioning jobs</CardTitle>
-          <CardDescription>
-            Persistent, retryable and auditable. Jobs require the separate provisioner process.
-          </CardDescription>
+        <CardHeader className="flex-row items-center justify-between gap-2">
+          <div>
+            <CardTitle>Provisioning jobs</CardTitle>
+            <CardDescription>
+              Persistent, retryable and auditable. Jobs require the separate provisioner process.
+            </CardDescription>
+          </div>
+          <RackyBrand
+            size={44}
+            status={activeJob ? 'updating' : 'idle'}
+            reaction={
+              latestJob?.status === 'completed'
+                ? 'success'
+                : latestJob?.status === 'failed'
+                  ? 'failure'
+                  : null
+            }
+            reactionKey={latestJob ? `${latestJob.id}:${latestJob.status}` : undefined}
+            label={
+              activeJob ? 'Racky is following a provisioning job' : 'Racky deployment assistant'
+            }
+          />
         </CardHeader>
         <CardContent>
           {jobs.error ? (

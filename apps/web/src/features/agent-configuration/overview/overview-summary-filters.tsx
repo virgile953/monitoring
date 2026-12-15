@@ -4,7 +4,7 @@ import type {
 } from '@monitoring/protocol'
 import { RefreshCwIcon, SearchIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { CardHeader, CardTitle } from '@/components/ui/card'
+import { CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { type OverviewFilters, type OverviewSort, STATUS_FILTERS } from './overview-utils'
 
@@ -73,84 +73,86 @@ export function OverviewFiltersHeader({
           </Button>
         </CardTitle>
       </CardHeader>
-      <div className="mb-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-6">
-        <div className="relative lg:col-span-2">
-          <SearchIcon className="pointer-events-none absolute left-2.5 top-2.5 size-3.5 text-muted-foreground" />
-          <Input
-            aria-label="Search machines"
-            value={filters.search}
-            onChange={(event) => onChange({ search: event.target.value })}
-            placeholder="Search machines, hosts, profiles…"
-            className="pl-8"
-          />
+      <CardContent className="space-y-3">
+        <div className="mb-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-6">
+          <div className="relative lg:col-span-2">
+            <SearchIcon className="pointer-events-none absolute left-2.5 top-2.5 size-3.5 text-muted-foreground" />
+            <Input
+              aria-label="Search machines"
+              value={filters.search}
+              onChange={(event) => onChange({ search: event.target.value })}
+              placeholder="Search machines, hosts, profiles…"
+              className="pl-8"
+            />
+          </div>
+          <select
+            aria-label="Filter by synchronization status"
+            className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+            value={filters.statusFilter}
+            onChange={(event) => onChange({ statusFilter: event.target.value })}
+          >
+            {STATUS_FILTERS.map((value) => (
+              <option key={value} value={value}>
+                {value === 'all'
+                  ? 'All statuses'
+                  : value === 'offline-pending'
+                    ? 'Offline — pending delivery'
+                    : value === 'pending'
+                      ? 'Pending / applying'
+                      : value.charAt(0).toUpperCase() + value.slice(1)}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Filter by ownership"
+            className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+            value={filters.ownershipFilter}
+            onChange={(event) => onChange({ ownershipFilter: event.target.value })}
+          >
+            <option value="all">All ownership</option>
+            <option value="managed">Centrally managed</option>
+            <option value="local">Locally configured</option>
+          </select>
+          <select
+            aria-label="Filter by profile"
+            className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+            value={filters.profileFilter}
+            onChange={(event) => onChange({ profileFilter: event.target.value })}
+          >
+            <option value="all">All profiles</option>
+            <option value="none">No profile</option>
+            {profiles.map((profile) => (
+              <option key={profile.id} value={profile.id}>
+                {profile.name}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Filter by platform"
+            className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+            value={filters.platformFilter}
+            onChange={(event) => onChange({ platformFilter: event.target.value })}
+          >
+            <option value="all">All platforms</option>
+            {platforms.map((platform) => (
+              <option key={platform} value={platform}>
+                {platform}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Sort machines"
+            className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+            value={filters.sortBy}
+            onChange={(event) => onChange({ sortBy: event.target.value as OverviewSort })}
+          >
+            <option value="name">Sort by name</option>
+            <option value="status">Sort by status</option>
+            <option value="profile">Sort by profile</option>
+            <option value="revision">Sort by desired revision</option>
+          </select>
         </div>
-        <select
-          aria-label="Filter by synchronization status"
-          className="h-8 rounded-md border border-input bg-background px-2 text-xs"
-          value={filters.statusFilter}
-          onChange={(event) => onChange({ statusFilter: event.target.value })}
-        >
-          {STATUS_FILTERS.map((value) => (
-            <option key={value} value={value}>
-              {value === 'all'
-                ? 'All statuses'
-                : value === 'offline-pending'
-                  ? 'Offline — pending delivery'
-                  : value === 'pending'
-                    ? 'Pending / applying'
-                    : value.charAt(0).toUpperCase() + value.slice(1)}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="Filter by ownership"
-          className="h-8 rounded-md border border-input bg-background px-2 text-xs"
-          value={filters.ownershipFilter}
-          onChange={(event) => onChange({ ownershipFilter: event.target.value })}
-        >
-          <option value="all">All ownership</option>
-          <option value="managed">Centrally managed</option>
-          <option value="local">Locally configured</option>
-        </select>
-        <select
-          aria-label="Filter by profile"
-          className="h-8 rounded-md border border-input bg-background px-2 text-xs"
-          value={filters.profileFilter}
-          onChange={(event) => onChange({ profileFilter: event.target.value })}
-        >
-          <option value="all">All profiles</option>
-          <option value="none">No profile</option>
-          {profiles.map((profile) => (
-            <option key={profile.id} value={profile.id}>
-              {profile.name}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="Filter by platform"
-          className="h-8 rounded-md border border-input bg-background px-2 text-xs"
-          value={filters.platformFilter}
-          onChange={(event) => onChange({ platformFilter: event.target.value })}
-        >
-          <option value="all">All platforms</option>
-          {platforms.map((platform) => (
-            <option key={platform} value={platform}>
-              {platform}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="Sort machines"
-          className="h-8 rounded-md border border-input bg-background px-2 text-xs"
-          value={filters.sortBy}
-          onChange={(event) => onChange({ sortBy: event.target.value as OverviewSort })}
-        >
-          <option value="name">Sort by name</option>
-          <option value="status">Sort by status</option>
-          <option value="profile">Sort by profile</option>
-          <option value="revision">Sort by desired revision</option>
-        </select>
-      </div>
+      </CardContent>
     </>
   )
 }

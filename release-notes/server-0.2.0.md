@@ -1,0 +1,1 @@
+Rackonte 0.2.0 introduces the Racky mascot system across login, the sidebar, software updates and empty states, local appearance preferences including reduced and static motion, the development-only /dev/racky playground, and refreshed Rackonte favicon and branding assets. It also fixes the Overview filters layout by wrapping filter controls in CardContent.

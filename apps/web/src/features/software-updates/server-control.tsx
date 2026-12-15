@@ -1,6 +1,7 @@
 import type { ServerUpdateSummaryDTO } from '@monitoring/protocol'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
+import { RackyBrand } from '@/components/branding/racky-brand'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -82,10 +83,41 @@ export function ServerControl({ server }: { server: ServerUpdateSummaryDTO }) {
     plan.from === server.installedVersion &&
     plan.target === server.availableVersion &&
     server.availableRelease?.artifacts.some((a) => a.checksum === plan.digest)
+  const activeStage = latest && !terminal.includes(latest.stage)
+  const coordinatorStatus = status.error
+    ? 'degraded'
+    : latest?.stage === 'intervention' || latest?.stage === 'failed'
+      ? 'degraded'
+      : activeStage
+        ? 'updating'
+        : 'idle'
+  const coordinatorReaction =
+    latest?.stage === 'completed'
+      ? 'success'
+      : latest?.stage === 'failed'
+        ? 'failure'
+        : latest?.stage === 'recovered'
+          ? 'recovery'
+          : null
   return (
     <Card className="mb-3">
-      <CardHeader>
+      <CardHeader className="flex-row items-center justify-between gap-2">
         <CardTitle>Native update coordinator · {data?.mode ?? 'Checking'}</CardTitle>
+        <RackyBrand
+          size={54}
+          status={coordinatorStatus}
+          reaction={coordinatorReaction}
+          reactionKey={latest ? `${latest.id}:${latest.stage}` : undefined}
+          label={
+            activeStage
+              ? 'Racky is coordinating the server update'
+              : latest?.stage === 'completed'
+                ? 'Racky reports the server update completed'
+                : latest?.stage === 'failed' || latest?.stage === 'intervention'
+                  ? 'Racky reports an update problem'
+                  : 'Racky coordinator assistant'
+          }
+        />
       </CardHeader>
       <CardContent className="space-y-3 text-xs" aria-live="polite">
         {status.error ? (

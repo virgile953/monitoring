@@ -15,7 +15,7 @@ export interface VersionManifest {
 
 const FALLBACK_VERSION: VersionManifest = {
   schemaVersion: 1,
-  server: '0.1.2',
+  server: '0.2.0',
   agent: '0.6.3',
   api: 'v1',
   agentProtocol: 1,
