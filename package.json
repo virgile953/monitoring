@@ -43,6 +43,7 @@
     "db:generate": "bunx drizzle-kit generate --config packages/database/drizzle.config.ts",
     "db:migrate": "bun run packages/database/src/migrate-cli.ts",
     "agent:build": "bun run scripts/build-agent.ts",
+    "brand:generate": "bun run scripts/generate-racky-assets.ts",
     "release:build": "bun run scripts/release-cli.ts build",
     "release:build:server": "bun run scripts/release-cli.ts build --component server",
     "release:build:agent": "bun run scripts/release-cli.ts build --component agent",

@@ -5,6 +5,7 @@ import ReactDOM from 'react-dom/client'
 import { Toaster } from 'sonner'
 import { routeTree } from './router'
 import './styles.css'
+import './components/branding/racky/racky.css'
 
 const queryClient = new QueryClient({
   defaultOptions: {
