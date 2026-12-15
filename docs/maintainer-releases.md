@@ -67,6 +67,11 @@ key as the `RELEASE_SIGNING_PRIVATE_KEY` secret in both GitHub environments `rel
 
 ## Publish through GitHub Actions
 
+Release Git tags are ordinary annotated tags (`git tag -a`). The Ed25519 release
+signing key (`~/keys/rackonte-release-key.pem` or `RELEASE_SIGNING_PRIVATE_KEY`) signs release
+artifacts/catalogs inside the workflow; it is not a GPG key and is not used with `git tag -s`.
+GPG or SSH-signed Git tags are optional if you have a configured signing key for Git.
+
 Official tags are strictly:
 
 - `server-v<semver>` (for example `server-v0.2.1` or `server-v0.4.0-beta.1`)
@@ -92,7 +97,7 @@ official tag workflow after activation. Push a tag only when the maintainer has 
 bun run release:prepare server patch
 # edit release-notes/server-<version>.md, run checks, commit the preparation
 bun run release:validate --tag server-v<version>
-git tag -s server-v<version> -m "Rackonte Server <version>"
+git tag -a server-v<version> -m "Rackonte Server <version>"
 git push origin server-v<version>
 ```
 
@@ -102,7 +107,7 @@ git push origin server-v<version>
 bun run release:prepare agent patch
 # edit release-notes/agent-<version>.md, run checks, commit the preparation
 bun run release:validate --tag agent-v<version>
-git tag -s agent-v<version> -m "Rackonte Agent <version>"
+git tag -a agent-v<version> -m "Rackonte Agent <version>"
 git push origin agent-v<version>
 ```
 

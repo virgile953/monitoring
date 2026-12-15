@@ -36,6 +36,7 @@ import {
 import {
   publicKeyFromPrivate,
   sha256File,
+  signingKeyIdFor,
   signPayload,
   verifyPayloadSignature,
   writeChecksums,
@@ -77,6 +78,13 @@ test('release notes reject unresolved drafts and missing guidance', () => {
       '## Added\n- Improve agent reconnect handling for slower networks.\n\n## Upgrade instructions\nDownload and verify the agent artifact, then deploy it through the existing rollout workflow.',
     ).valid,
   ).toBe(true)
+})
+
+test('signing key identifiers ignore surrounding PEM whitespace', () => {
+  const { publicKey } = generateKeyPairSync('ed25519')
+  const pem = publicKey.export({ type: 'spki', format: 'pem' }).toString()
+  expect(signingKeyIdFor(pem)).toBe(signingKeyIdFor(pem.trim()))
+  expect(signingKeyIdFor(`\n${pem}\n`)).toBe(signingKeyIdFor(pem))
 })
 
 test('independent component version progression', () => {
@@ -560,7 +568,7 @@ test('catalog publication script creates branch, preserves entries and is idempo
       distribution: 'rackonte-official',
       keys: [
         {
-          keyId: `ed25519:${(await import('node:crypto')).createHash('sha256').update(publicPem).digest('hex').slice(0, 16)}`,
+          keyId: signingKeyIdFor(publicPem),
           publicKey: publicPem,
           status: 'active',
         },
@@ -971,7 +979,7 @@ test('unhealthy fixture helper re-signs metadata and preserves release verificat
       schemaVersion: 1,
       payload,
       signature: signPayload(payload, privatePem),
-      signingKeyId: `ed25519:${(await import('node:crypto')).createHash('sha256').update(publicPem).digest('hex').slice(0, 16)}`,
+      signingKeyId: signingKeyIdFor(publicPem),
     }),
   )
   writeFileSync(

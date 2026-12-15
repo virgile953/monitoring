@@ -236,7 +236,9 @@ export function resolveVerificationPublicKey(
 }
 
 export function signingKeyIdFor(publicKeyPem: string): string {
-  return `ed25519:${createHash('sha256').update(publicKeyPem).digest('hex').slice(0, 16)}`
+  // Normalize surrounding whitespace so the key ID is identical whether the
+  // PEM came from createPublicKey(), a file with a trailing newline, or JSON.
+  return `ed25519:${createHash('sha256').update(publicKeyPem.trim()).digest('hex').slice(0, 16)}`
 }
 
 export function signPayload(payload: unknown, privateKeyPem: string): string {

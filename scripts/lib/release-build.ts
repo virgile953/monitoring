@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, readdirSync, statSync } from 'node:fs'
 import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { basename, join, relative } from 'node:path'
@@ -21,6 +20,7 @@ import {
   ROOT,
   SUPPORTED_ARCHITECTURES,
   sha256File,
+  signingKeyIdFor,
   signPayload,
   validateVersionInput,
   walkFiles,
@@ -61,8 +61,7 @@ function officialFlag(options: BuildOptions): boolean {
 }
 
 function signingKeyId(privateKeyPem: string): string {
-  const publicKey = publicKeyFromPrivate(privateKeyPem)
-  return `ed25519:${createHash('sha256').update(publicKey).digest('hex').slice(0, 16)}`
+  return signingKeyIdFor(publicKeyFromPrivate(privateKeyPem))
 }
 
 async function releaseNotes(
