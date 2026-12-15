@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/virgile953/monitoring/apps/agent/internal/protocol"
+	"github.com/virgile953/rackonte/apps/agent/internal/protocol"
 )
 
 const DefaultPath = "/etc/monitoring-agent/agent.json"

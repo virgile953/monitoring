@@ -147,7 +147,9 @@ export async function buildAgentRelease(options: BuildOptions): Promise<{
       'Go agent source is missing under apps/agent; install Go >= 1.23 and clone the repository or release source archive',
     )
   }
-  const modulePath = 'github.com/virgile953/monitoring/apps/agent'
+  const goMod = await readFile(join(agentDir, 'go.mod'), 'utf8')
+  const modulePath = /^module\s+(\S+)/m.exec(goMod)?.[1]
+  if (!modulePath) throw new Error('Unable to determine Go module path from apps/agent/go.mod')
   const ldflags = [
     '-s',
     '-w',

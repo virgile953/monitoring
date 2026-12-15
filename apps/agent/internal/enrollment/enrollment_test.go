@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/virgile953/monitoring/apps/agent/internal/buildinfo"
-	"github.com/virgile953/monitoring/apps/agent/internal/config"
+	"github.com/virgile953/rackonte/apps/agent/internal/buildinfo"
+	"github.com/virgile953/rackonte/apps/agent/internal/config"
 )
 
 func TestURLMapping(t *testing.T) {

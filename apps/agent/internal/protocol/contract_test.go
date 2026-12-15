@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/virgile953/monitoring/apps/agent/internal/protocol"
+	"github.com/virgile953/rackonte/apps/agent/internal/protocol"
 )
 
 // TestProtocolFixtures emits representative agent->server messages so the
