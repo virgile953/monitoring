@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite'
-import { createHash } from 'node:crypto'
+import { createHash, sign } from 'node:crypto'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -18,7 +18,7 @@ process.env.AGENT_BIND_HOST = '127.0.0.1'
 process.env.AGENT_PUBLIC_URL = 'http://127.0.0.1:4174'
 process.env.DATABASE_PATH = join(root, 'monitoring.sqlite')
 process.env.DATA_DIR = join(root, 'data')
-process.env.ARTIFACTS_DIR = join(root, 'artifacts')
+process.env.AGENT_ARTIFACTS_DIR = join(root, 'artifacts')
 process.env.ADMIN_EMAIL = 'admin@example.com'
 process.env.ADMIN_PASSWORD = 'correct-horse-battery'
 process.env.SIMULATOR_ENABLED = 'true'
@@ -35,6 +35,7 @@ const { createTestSigningIdentity, MockReleaseRepository } = await import(
 )
 const identity = createTestSigningIdentity()
 process.env.RELEASE_CATALOG_PUBLIC_KEY = identity.publicKey
+process.env.AGENT_SIGNING_PUBLIC_KEY = identity.publicKey
 
 function sha256(bytes: Buffer): string {
   return createHash('sha256').update(bytes).digest('hex')
@@ -57,6 +58,30 @@ const agentBetaAmd = artifact('monitoring-agent-0.8.0-beta.1-linux-amd64', 'agen
 const agentBetaArm = artifact('monitoring-agent-0.8.0-beta.1-linux-arm64', 'agent beta arm64')
 const server011Amd = artifact('monitoring-server-0.1.1-linux-amd64.tar.gz', 'server 0.1.1 amd64')
 const server011Arm = artifact('monitoring-server-0.1.1-linux-arm64.tar.gz', 'server 0.1.1 arm64')
+const legacyAgent = artifact('monitoring-agent-0.5.0-linux-amd64', 'agent 0.5.0 amd64')
+const legacyReleases = [
+  {
+    version: '0.5.0',
+    arch: 'amd64',
+    checksum: legacyAgent.checksum,
+    sizeBytes: legacyAgent.sizeBytes,
+    protocolVersion: 1,
+    buildTimestamp: 1_796_000_000_000,
+    artifactFile: legacyAgent.name,
+  },
+]
+writeFileSync(join(root, 'artifacts', legacyAgent.name), mockArtifacts[legacyAgent.name]!)
+writeFileSync(
+  join(root, 'artifacts', 'manifest.json'),
+  JSON.stringify({
+    releases: legacyReleases,
+    signature: sign(
+      null,
+      Buffer.from(JSON.stringify(legacyReleases)),
+      identity.privateKey,
+    ).toString('base64'),
+  }),
+)
 const mockRepo = MockReleaseRepository.create({
   privateKey: identity.privateKey,
   releases: [],
