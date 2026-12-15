@@ -11,6 +11,10 @@ over Tailscale or HTTPS.
 **Deployment:** single self-hosted Bun process; dashboard and agent ingress are separate listeners that
 can be published under different hostnames. See [`docs/deployment.md`](docs/deployment.md).
 
+## Racky mascot
+
+Racky, the Rackonte raccoon, appears in the login experience, sidebar, empty states, software updates, backups and application error pages, with animated monitoring states, password-privacy eye covering and local reduced-motion/static/hidden preferences. The mascot is presentation-only and never determines health or performs operations. See [docs/frontend/racky.md](docs/frontend/racky.md) and run `bun run brand:generate` to rebuild derived branding assets.
+
 ## What is implemented
 
 - Machine inventory with stable machine identities, enrollment tokens, approval and recovery.
@@ -180,6 +184,7 @@ redistributing the project.
 - [Releases](docs/releases.md)
 - [Release engineering](docs/release-engineering.md)
 - [Software updates](docs/software-updates.md)
+- [Racky mascot](docs/frontend/racky.md)
 - [Update sources and offline operation](docs/update-sources.md)
 - [Upgrading](docs/upgrading.md)
 - [Rollback](docs/rollback.md)
