@@ -1,0 +1,16 @@
+# Reviewed historical intentional fictional test-fixture findings.
+# Exact Gitleaks fingerprints only; no path, rule or generic detection exclusions.
+e386ebcae0e070bf8c32c615d82ae57a4eaff385:scripts/compatibility-test.ts:generic-api-key:23
+1eafb29efa139a19aeaabce85f8a6ad61cef844d:scripts/soak.ts:generic-api-key:28
+ace17acea8b8f7eb9b1cbd66d661949057a64e6f:apps/agent-go/internal/config/config_test.go:generic-api-key:111
+ace17acea8b8f7eb9b1cbd66d661949057a64e6f:apps/agent-go/internal/enrollment/enrollment_test.go:generic-api-key:83
+ace17acea8b8f7eb9b1cbd66d661949057a64e6f:apps/agent-go/internal/enrollment/enrollment_test.go:generic-api-key:119
+ae3cd5138a66855ec3e98678d40ccd619d884b43:after first big pass.txt:generic-api-key:9422
+ae3cd5138a66855ec3e98678d40ccd619d884b43:after first big pass.txt:generic-api-key:9740
+ae3cd5138a66855ec3e98678d40ccd619d884b43:after first big pass.txt:generic-api-key:9776
+# Current tracked copies of the same reviewed fictional test fixtures.
+apps/agent/internal/config/config_test.go:generic-api-key:111
+apps/agent/internal/enrollment/enrollment_test.go:generic-api-key:83
+apps/agent/internal/enrollment/enrollment_test.go:generic-api-key:119
+scripts/compatibility-test.ts:generic-api-key:33
+scripts/soak.ts:generic-api-key:43
