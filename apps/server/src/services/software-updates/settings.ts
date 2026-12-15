@@ -96,7 +96,9 @@ export class SoftwareUpdateSettingsService {
       offline,
       effectiveSource,
       environmentOverrides: overrides,
-      officialSourceAvailable: Boolean(this.config.officialUpdateSourceUrl),
+      officialSourceAvailable: Boolean(
+        this.config.officialUpdateSourceUrl && this.config.releaseCatalogPublicKey,
+      ),
     }
   }
 
@@ -268,7 +270,10 @@ export class SoftwareUpdateSettingsService {
         )
       }
     }
-    if (next.activeSource === 'official' && !this.config.officialUpdateSourceUrl) {
+    if (
+      next.activeSource === 'official' &&
+      (!this.config.officialUpdateSourceUrl || !this.config.releaseCatalogPublicKey)
+    ) {
       throw new SoftwareUpdateError(
         'official_source_unavailable',
         'No official release source is configured. This installation has no official distribution configuration embedded; use an official release build, configure OFFICIAL_RELEASE_SOURCE_URL and a trusted public key, or select a custom signed source.',

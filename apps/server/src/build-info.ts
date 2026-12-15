@@ -178,6 +178,7 @@ export function loadOfficialDistributionConfig(
           status: entry.status,
           algorithm: entry.algorithm,
         }))
+      if (keys.length === 0) continue
       return {
         identity: OFFICIAL_DISTRIBUTION.identity,
         catalogUrl: parsed.distribution.catalogUrl ?? OFFICIAL_DISTRIBUTION.catalogUrl,

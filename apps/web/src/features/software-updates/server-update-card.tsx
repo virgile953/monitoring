@@ -11,7 +11,7 @@ import { UpdateStatusBadge } from './update-status-badge'
 
 function CodeBlock({ children }: { children: string }) {
   return (
-    <div className="relative">
+    <div className="relative min-w-0 max-w-full">
       <pre className="overflow-x-auto rounded-md border bg-muted/40 p-3 pr-10 font-mono text-[11px] leading-relaxed">
         {children}
       </pre>
@@ -162,7 +162,7 @@ export function ServerUpdateCard({
 }) {
   const release = server.availableRelease
   return (
-    <div className="space-y-3">
+    <div className="min-w-0 space-y-3">
       <Card>
         <CardHeader className="flex-row items-start justify-between gap-2">
           <div>
@@ -242,7 +242,7 @@ export function ServerUpdateCard({
         </Alert>
       ) : null}
 
-      <div className="grid gap-3 lg:grid-cols-2">
+      <div className="grid min-w-0 gap-3 [&>div]:min-w-0 lg:grid-cols-2">
         <Card>
           <CardHeader>
             <CardTitle className="text-sm">Release notes &amp; operator actions</CardTitle>
