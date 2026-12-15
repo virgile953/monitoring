@@ -314,8 +314,9 @@ jobs:
             --release-dir "$RUNNER_TEMP/server-release/server/$VERSION" \
             --container-digest "$IMAGE_DIGEST" \
             --key-file "$KEY_FILE" \
+            --repo-root "$GITHUB_WORKSPACE" \
             --trusted-keys config/official-release-keys.json \
-            --confirm-push
+            --confirm-push --allow-remote-push
   deploy:
     name: Deploy signed catalog to GitHub Pages and verify
     needs: [validate, publish]

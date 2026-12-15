@@ -26,10 +26,19 @@ import type {
   ReleaseCatalogPayload,
 } from '../packages/shared/src/releases.ts'
 import {
+  buildRehearsalCatalog,
+  createRehearsalProvider,
+  makeServerReleaseUnhealthy,
+  stageRehearsalArtifacts,
+  verifyProviderArtifacts,
+  verifyRehearsalCatalogEnvelope,
+} from '../scripts/lib/native-systemd-rehearsal-support.ts'
+import {
   publicKeyFromPrivate,
   sha256File,
   signPayload,
   verifyPayloadSignature,
+  writeChecksums,
 } from '../scripts/lib/release.ts'
 import {
   containerImagesForEntry,
@@ -38,6 +47,7 @@ import {
 } from '../scripts/lib/release-catalog.ts'
 import { validateReleaseNotes } from '../scripts/lib/release-notes.ts'
 import { nextVersion } from '../scripts/lib/release-prepare.ts'
+import { verifyReleaseDirectory } from '../scripts/lib/release-verify.ts'
 import { createTestContext } from './helpers.ts'
 
 const cleanup: Array<() => void> = []
@@ -657,6 +667,64 @@ test('catalog publication script creates branch, preserves entries and is idempo
   )
   expect(unconfirmed.exitCode).not.toBe(0)
   expect(runGit(['--git-dir', bare, 'branch', '--list', 'gh-pages'], dir)).toBe('')
+  const fakeNetworkRepo = join(dir, 'network-work')
+  mkdirSync(fakeNetworkRepo, { recursive: true })
+  Bun.spawnSync(['git', 'init'], { cwd: fakeNetworkRepo })
+  Bun.spawnSync(['git', 'config', 'user.email', 'test@example.invalid'], { cwd: fakeNetworkRepo })
+  Bun.spawnSync(['git', 'config', 'user.name', 'Test'], { cwd: fakeNetworkRepo })
+  writeFileSync(join(fakeNetworkRepo, 'README.md'), 'isolated test repo\n')
+  Bun.spawnSync(['git', 'add', 'README.md'], { cwd: fakeNetworkRepo })
+  Bun.spawnSync(['git', 'commit', '-m', 'init'], { cwd: fakeNetworkRepo })
+  Bun.spawnSync(['git', 'remote', 'add', 'origin', 'https://github.com/virgile953/rackonte.git'], {
+    cwd: fakeNetworkRepo,
+  })
+  const publishAt = (repoRoot: string, extra: string[] = [], env: Record<string, string> = {}) =>
+    Bun.spawnSync(
+      [
+        'bun',
+        'run',
+        join(import.meta.dir, '..', 'scripts/release-catalog-publish.ts'),
+        '--component',
+        'server',
+        '--version',
+        '0.2.1',
+        '--release-dir',
+        serverDir,
+        '--container-digest',
+        `sha256:${'c'.repeat(64)}`,
+        '--key-file',
+        keyFile,
+        '--trusted-keys',
+        keysFile,
+        '--repo-root',
+        repoRoot,
+        '--confirm-push',
+        ...extra,
+      ],
+      { stdout: 'pipe', stderr: 'pipe', env: { ...process.env, NODE_ENV: 'test', ...env } },
+    )
+  const noRemoteFlag = publishAt(fakeNetworkRepo)
+  expect(noRemoteFlag.exitCode).not.toBe(0)
+  expect(noRemoteFlag.stderr.toString()).toContain('--allow-remote-push')
+  const testRuntimeBlocked = publishAt(fakeNetworkRepo, ['--allow-remote-push'], {
+    NODE_ENV: 'test',
+  })
+  expect(testRuntimeBlocked.exitCode).not.toBe(0)
+  expect(testRuntimeBlocked.stderr.toString()).toContain('test runtime')
+  const testAncestorBlocked = publishAt(fakeNetworkRepo, ['--allow-remote-push'], {
+    NODE_ENV: 'production',
+  })
+  expect(testAncestorBlocked.exitCode).not.toBe(0)
+  expect(testAncestorBlocked.stderr.toString()).toContain('test runtime')
+  Bun.spawnSync(['git', 'remote', 'set-url', 'origin', 'https://github.com/example/other.git'], {
+    cwd: fakeNetworkRepo,
+  })
+  const unexpectedRemote = publishAt(fakeNetworkRepo, ['--allow-remote-push'], {
+    NODE_ENV: 'production',
+  })
+  expect(unexpectedRemote.exitCode).not.toBe(0)
+  expect(unexpectedRemote.stderr.toString()).toContain('unexpected network git remote')
+  // Local bare repositories remain the only publication path in tests.
   const first = publish([
     '--component',
     'server',
@@ -668,6 +736,15 @@ test('catalog publication script creates branch, preserves entries and is idempo
     `sha256:${'c'.repeat(64)}`,
   ])
   expect(first.exitCode).toBe(0)
+  const firstCatalog = JSON.parse(
+    Bun.spawnSync(['git', '--git-dir', bare, 'show', 'gh-pages:release-catalog.json'], {
+      stdout: 'pipe',
+    }).stdout.toString(),
+  ) as ReleaseCatalogEnvelope
+  expect(firstCatalog.payload.releases.map((item) => `${item.component}@${item.version}`)).toEqual([
+    'server@0.2.1',
+  ])
+  expect(firstCatalog.payload.generation).toBe(1)
   const agentDir = await makeReleaseDir('agent', '0.6.4', 'd'.repeat(64))
   const second = publish(['--component', 'agent', '--version', '0.6.4', '--release-dir', agentDir])
   expect(second.exitCode).toBe(0)
@@ -717,6 +794,7 @@ test('official workflows deploy Pages through pinned Actions in workflow mode wi
     expect(text).toContain('actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346')
     expect(text).toContain('include-hidden-files: true')
     expect(text).toContain('group: release-pages-deployment')
+    expect(text).toContain('--allow-remote-push')
     const deployJob = text.slice(text.indexOf('  deploy:'))
     expect(deployJob).not.toContain('RELEASE_SIGNING_PRIVATE_KEY')
     expect(deployJob).toContain('pages: write')
@@ -731,4 +809,228 @@ test('official workflows deploy Pages through pinned Actions in workflow mode wi
   expect(setup).not.toContain('build_type=legacy')
   const docs = fs.readFileSync(join(import.meta.dir, '..', 'docs/release-publishing.md'), 'utf8')
   expect(docs).not.toContain('build_type=legacy')
+})
+
+test('systemd rehearsal stages version-specific artifacts and validates provider integrity', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rackonte-rehearsal-provider-'))
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }))
+  const key = generateKeyPairSync('ed25519')
+  const privatePem = key.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
+  const publicPem = publicKeyFromPrivate(privatePem)
+  const makeRelease = async (version: string, content: string) => {
+    const directory = join(dir, `release-${version}`)
+    mkdirSync(directory, { recursive: true })
+    const name = 'monitoring-server-linux-amd64.tar.gz'
+    writeFileSync(join(directory, name), content)
+    const bytes = Buffer.from(content)
+    const checksum = (await import('node:crypto')).createHash('sha256').update(bytes).digest('hex')
+    const entry: ReleaseCatalogEntry = {
+      component: 'server',
+      version,
+      channel: 'stable',
+      releaseId: `server-${version}-abcdef123456`,
+      publishedAt: 1000,
+      sourceRevision: 'abcdef123456',
+      notes: 'Rehearsal fixture notes.',
+      platforms: ['linux'],
+      architectures: ['amd64'],
+      artifacts: [
+        {
+          id: `server-${version}-amd64`,
+          name,
+          platform: 'linux',
+          architecture: 'amd64',
+          checksum,
+          sizeBytes: bytes.byteLength,
+        },
+      ],
+      minimumServerVersion: version,
+      protocolRange: null,
+      databaseMigration: '0011_software_updates',
+      upgradeNotes: 'Back up the database before upgrading.',
+      rollbackNotes: 'Restore the verified backup if recovery is required.',
+    }
+    return { directory, entry }
+  }
+  const releaseA = await makeRelease('0.2.0', 'first version artifact contents')
+  const releaseB = await makeRelease('0.2.1', 'second version different contents')
+  const artifactsRoot = join(dir, 'provider/artifacts')
+  const staged = await stageRehearsalArtifacts(artifactsRoot, [releaseA, releaseB])
+  expect([...staged.basePaths.keys()].sort()).toEqual(['0.2.0', '0.2.1'])
+  const paths = staged.registered.map((item) => item.urlPath).sort()
+  expect(paths).toEqual([
+    '/artifacts/0.2.0/monitoring-server-linux-amd64.tar.gz',
+    '/artifacts/0.2.1/monitoring-server-linux-amd64.tar.gz',
+  ])
+  expect(
+    readFileSync(join(artifactsRoot, '0.2.0/monitoring-server-linux-amd64.tar.gz'), 'utf8'),
+  ).toBe('first version artifact contents')
+  expect(
+    readFileSync(join(artifactsRoot, '0.2.1/monitoring-server-linux-amd64.tar.gz'), 'utf8'),
+  ).toBe('second version different contents')
+  const catalogFile = join(dir, 'provider/release-catalog.json')
+  // Provider needs the base URL before building the catalog; port is known after creation.
+  const bootstrap = createRehearsalProvider({
+    catalogFile,
+    artifactsRoot,
+    registered: staged.registered,
+  })
+  cleanup.push(() => bootstrap.stop())
+  buildRehearsalCatalog({
+    baseUrl: bootstrap.baseUrl,
+    catalogFile,
+    releases: [releaseA, releaseB],
+    signingKey: privatePem,
+  })
+  const verified = await verifyProviderArtifacts({
+    baseUrl: bootstrap.baseUrl,
+    releases: [releaseA, releaseB],
+    publicKey: publicPem,
+  })
+  expect(verified.artifacts).toHaveLength(2)
+  expect(verified.artifacts.map((item) => `${item.version}:${item.url}`).sort()).toEqual([
+    `0.2.0:${bootstrap.baseUrl}/artifacts/0.2.0/monitoring-server-linux-amd64.tar.gz`,
+    `0.2.1:${bootstrap.baseUrl}/artifacts/0.2.1/monitoring-server-linux-amd64.tar.gz`,
+  ])
+  expect((await fetch(`${bootstrap.baseUrl}/artifacts/0.2.0/unknown.tar.gz`)).status).toBe(404)
+  expect(
+    (
+      await fetch(
+        `${bootstrap.baseUrl}/artifacts/0.2.0/..%2F0.2.1%2Fmonitoring-server-linux-amd64.tar.gz`,
+      )
+    ).status,
+  ).toBe(404)
+  await expect(
+    stageRehearsalArtifacts(join(dir, 'duplicate'), [releaseA, releaseA]),
+  ).rejects.toThrow(/Duplicate rehearsal release version/)
+  // Tampering with a staged file is detected by the same provider integrity verification.
+  writeFileSync(
+    join(artifactsRoot, '0.2.1/monitoring-server-linux-amd64.tar.gz'),
+    'second version DIFFERENT contents',
+  )
+  await expect(
+    verifyProviderArtifacts({
+      baseUrl: bootstrap.baseUrl,
+      releases: [releaseA, releaseB],
+      publicKey: publicPem,
+    }),
+  ).rejects.toThrow(/SHA-256 mismatch|size mismatch/)
+})
+
+test('unhealthy fixture helper re-signs metadata and preserves release verification', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rackonte-unhealthy-fixture-'))
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }))
+  const { privateKey } = generateKeyPairSync('ed25519')
+  const privatePem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
+  const publicPem = publicKeyFromPrivate(privatePem)
+  const releaseDir = join(dir, 'release')
+  const source = join(dir, 'source')
+  const top = 'monitoring-server-linux-amd64'
+  mkdirSync(join(source, top, 'apps/server/dist'), { recursive: true })
+  writeFileSync(join(source, top, 'apps/server/dist/index.js'), '// healthy server bundle\n')
+  const archivePath = join(releaseDir, 'monitoring-server-linux-amd64.tar.gz')
+  mkdirSync(releaseDir, { recursive: true })
+  const tar = Bun.spawnSync(['tar', '-czf', archivePath, '-C', source, top])
+  expect(tar.success).toBe(true)
+  const archiveChecksum = await sha256File(archivePath)
+  const archiveSize = readFileSync(archivePath).byteLength
+  const entry: ReleaseCatalogEntry = {
+    component: 'server',
+    version: '0.2.2',
+    channel: 'stable',
+    releaseId: 'server-0.2.2-abcdef123456',
+    publishedAt: 1000,
+    sourceRevision: 'abcdef123456',
+    notes: 'Rehearsal fixture notes.',
+    platforms: ['linux'],
+    architectures: ['amd64'],
+    artifacts: [
+      {
+        id: 'server-0.2.2-amd64',
+        name: 'monitoring-server-linux-amd64.tar.gz',
+        platform: 'linux',
+        architecture: 'amd64',
+        checksum: archiveChecksum,
+        sizeBytes: archiveSize,
+      },
+    ],
+    minimumServerVersion: '0.2.2',
+    protocolRange: null,
+    databaseMigration: '0011_software_updates',
+    upgradeNotes: 'Back up database before upgrade.',
+    rollbackNotes: 'Restore verified backup if required.',
+  }
+  const payload: ReleaseCatalogPayload = {
+    schemaVersion: 1,
+    generatedAt: 1000,
+    releases: [entry],
+  }
+  writeFileSync(
+    join(releaseDir, 'release-catalog.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      payload,
+      signature: signPayload(payload, privatePem),
+      signingKeyId: `ed25519:${(await import('node:crypto')).createHash('sha256').update(publicPem).digest('hex').slice(0, 16)}`,
+    }),
+  )
+  writeFileSync(
+    join(releaseDir, 'server-manifest.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      component: 'server',
+      version: '0.2.2',
+      channel: 'stable',
+      releaseId: entry.releaseId,
+      publishedAt: 1000,
+      sourceRevision: entry.sourceRevision,
+      minimumServerVersion: '0.2.2',
+      databaseMigration: '0011_software_updates',
+      official: true,
+      artifacts: [
+        {
+          name: entry.artifacts[0]!.name,
+          component: 'server',
+          version: '0.2.2',
+          platform: 'linux',
+          architecture: 'amd64',
+          sizeBytes: archiveSize,
+          checksum: archiveChecksum,
+        },
+      ],
+    }),
+  )
+  writeFileSync(
+    join(releaseDir, 'sbom.spdx.json'),
+    JSON.stringify({ spdxVersion: 'SPDX-2.3', name: 'rehearsal' }),
+  )
+  await writeChecksums(releaseDir, [
+    'monitoring-server-linux-amd64.tar.gz',
+    'release-catalog.json',
+    'server-manifest.json',
+    'sbom.spdx.json',
+  ])
+  const before = await verifyReleaseDirectory(releaseDir, {
+    publicKey: publicPem,
+    requireOfficialFiles: true,
+  })
+  expect(before.official).toBe(true)
+  const unhealthy = await makeServerReleaseUnhealthy({
+    releaseDir,
+    signingKey: privatePem,
+    architecture: 'amd64',
+  })
+  expect(unhealthy.checksum).not.toBe(archiveChecksum)
+  const envelope = JSON.parse(readFileSync(join(releaseDir, 'release-catalog.json'), 'utf8'))
+  expect(await verifyRehearsalCatalogEnvelope(envelope, publicPem)).toBe(true)
+  const manifest = JSON.parse(readFileSync(join(releaseDir, 'server-manifest.json'), 'utf8'))
+  expect(manifest.artifacts[0].checksum).toBe(unhealthy.checksum)
+  expect(manifest.artifacts[0].sizeBytes).toBe(unhealthy.sizeBytes)
+  const checksums = readFileSync(join(releaseDir, 'checksums.txt'), 'utf8')
+  expect(checksums).toContain(`${unhealthy.checksum}  monitoring-server-linux-amd64.tar.gz`)
+  const after = await verifyReleaseDirectory(releaseDir, {
+    publicKey: publicPem,
+    requireOfficialFiles: true,
+  })
+  expect(after.version).toBe('0.2.2')
 })

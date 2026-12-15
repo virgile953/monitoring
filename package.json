@@ -54,6 +54,7 @@
     "test:release": "bun run scripts/test-release.ts",
     "release:rehearse": "bun run scripts/release-rehearsal.ts",
     "rehearse:systemd": "bun run scripts/native-systemd-rehearsal.ts",
+    "rehearse:systemd:fixtures": "bun run scripts/native-systemd-rehearsal-fixtures.ts",
     "release:prepare": "bun run scripts/release-cli.ts prepare",
     "release:validate": "bun run scripts/release-cli.ts validate",
     "release:catalog": "bun run scripts/release-cli.ts catalog",

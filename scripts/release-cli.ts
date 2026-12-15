@@ -83,6 +83,14 @@ function isolatedOutputFlag(flags: Map<string, string | true>, fallback: string)
   return resolve(out ?? output ?? fallback)
 }
 
+function signingEnvironment(flags: Map<string, string | true>): Record<string, string | undefined> {
+  const keyFile = flagString(flags, 'signing-key')
+  if (!keyFile) return Bun.env
+  const resolved = resolve(keyFile)
+  if (!existsSync(resolved)) throw new Error(`Signing key file not found: ${resolved}`)
+  return { ...Bun.env, RELEASE_SIGNING_PRIVATE_KEY: readFileSync(resolved, 'utf8') }
+}
+
 function resolveChannel(flags: Map<string, string | true>, version: string): ReleaseChannelName {
   const requested = flagString(flags, 'channel')
   const inferred = requested ?? (version.includes('-') ? 'beta' : 'stable')
@@ -123,7 +131,7 @@ async function buildCommand(
       'release: working tree is dirty; this build will be marked development/non-official',
     )
   }
-  const signing = resolveSigningPrivateKey(Bun.env, {
+  const signing = resolveSigningPrivateKey(signingEnvironment(flags), {
     allowEphemeral: options.ephemeralKey,
     keyName: 'RELEASE_SIGNING_PRIVATE_KEY',
   })
@@ -176,7 +184,7 @@ async function manifestCommand(flags: Map<string, string | true>): Promise<void>
     throw new Error(`No existing release catalog found at ${catalogPath}; run release:build first`)
   }
   const envelope = await readCatalogEnvelope(catalogPath)
-  const signing = resolveSigningPrivateKey(Bun.env, {
+  const signing = resolveSigningPrivateKey(signingEnvironment(flags), {
     allowEphemeral: false,
     keyName: 'RELEASE_SIGNING_PRIVATE_KEY',
   })
@@ -410,7 +418,7 @@ try {
     }
     case 'catalog': {
       const subcommand = positional[0] ?? 'merge'
-      const signing = resolveSigningPrivateKey(Bun.env, {
+      const signing = resolveSigningPrivateKey(signingEnvironment(flags), {
         allowEphemeral: false,
         keyName: 'RELEASE_SIGNING_PRIVATE_KEY',
       })
@@ -556,7 +564,7 @@ try {
     }
     default:
       console.log(`Usage:
-  bun run release:build [--component server|agent|all] [--version <semver>] [--channel stable|beta|legacy] [--out <dir>|--output <dir>]
+  bun run release:build [--component server|agent|all] [--version <semver>] [--channel stable|beta|legacy] [--signing-key <file>] [--out <dir>|--output <dir>]
   bun run release:build:server / release:build:agent ...
   bun run release:manifest --release <dir>
   bun run release:verify [<path>] [--out <dir>|--output <dir>] [--public-key <pem-file>] [--allow-unsigned]

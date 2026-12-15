@@ -76,6 +76,71 @@ function readReleaseEntry(directory: string): ReleaseCatalogEntry {
   return catalog.payload.releases[0]!
 }
 
+type RemoteKind = 'local' | 'network'
+
+function runningUnderTestHarness(): boolean {
+  if (process.env.NODE_ENV === 'test' || process.env.BUN_TEST) return true
+  try {
+    let pid = process.ppid
+    for (let depth = 0; depth < 6 && pid > 1; depth += 1) {
+      const cmdline = readFileSync(`/proc/${pid}/cmdline`, 'utf8').replaceAll('\0', ' ')
+      if (/\b(bun test|bun-test|playwright|vitest)\b/.test(cmdline)) return true
+      const status = readFileSync(`/proc/${pid}/status`, 'utf8')
+      const match = /^PPid:\s+(\d+)/m.exec(status)
+      if (!match) break
+      pid = Number(match[1])
+    }
+  } catch {
+    // If process ancestry cannot be inspected, fall back to environment checks.
+  }
+  return false
+}
+
+function inspectOriginRemote(): { kind: RemoteKind; url: string; repository: string | null } {
+  const remote = git(['remote', 'get-url', 'origin'])
+  if (!remote.ok || !remote.stdout) {
+    throw new Error('Catalog publication requires an explicit git origin remote')
+  }
+  const url = remote.stdout
+  const isLocal =
+    url.startsWith('/') ||
+    url.startsWith('./') ||
+    url.startsWith('../') ||
+    url.startsWith('file://') ||
+    (!url.includes('://') && !/^[^/\s]+@[^:]+:/.test(url))
+  if (isLocal) return { kind: 'local', url, repository: null }
+  let repository: string | null = null
+  const httpsMatch = /^https:\/\/github\.com\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/i.exec(url)
+  const sshMatch = /^(?:ssh:\/\/git@|git@)github\.com[:/]([^/]+)\/([^/]+?)(?:\.git)?$/i.exec(url)
+  const match = httpsMatch ?? sshMatch
+  if (match) repository = `${match[1]!.toLowerCase()}/${match[2]!.toLowerCase()}`
+  return { kind: 'network', url, repository }
+}
+
+function assertRemoteSafety(writeIntent: boolean): ReturnType<typeof inspectOriginRemote> {
+  const remote = inspectOriginRemote()
+  if (remote.kind === 'local') return remote
+  const expected =
+    `${OFFICIAL_DISTRIBUTION.owner}/${OFFICIAL_DISTRIBUTION.repository}`.toLowerCase()
+  if (remote.repository !== expected) {
+    throw new Error(
+      `Refusing unexpected network git remote for catalog publication (expected ${expected}); use a disposable local bare repository for tests`,
+    )
+  }
+  if (!writeIntent) return remote
+  if (!flags.get('allow-remote-push')) {
+    throw new Error(
+      'Refusing network catalog push without explicit --allow-remote-push (in addition to --confirm-push). Use a local bare repository for tests.',
+    )
+  }
+  if (runningUnderTestHarness()) {
+    throw new Error(
+      'Refusing network catalog push from a test runtime; tests must use isolated local bare repositories',
+    )
+  }
+  return remote
+}
+
 function remoteBranchExists(): boolean {
   const result = git(['ls-remote', '--exit-code', '--heads', 'origin', 'gh-pages'])
   return result.ok
@@ -112,10 +177,12 @@ if (flags.get('help')) {
   --component server|agent --version <semver> --release-dir <verified-release-dir> \\
   [--container-digest <sha256>] [--container-image <image>] \\
   [--trusted-keys config/official-release-keys.json] [--key-file <private-key.pem>] \\
-  [--artifact-base-url <https-base>] [--repo-root <git-root>] [--preflight-only] [--confirm-push] [--max-attempts 10]
+  [--artifact-base-url <https-base>] [--repo-root <git-root>] [--preflight-only] [--confirm-push] [--allow-remote-push] [--max-attempts 10]
 Verifies the existing catalog with active trusted keys, merges immutably, signs and
 pushes the persistent gh-pages catalog with optimistic git push retries. --preflight-only
-performs all validation without writing or pushing.`)
+performs all validation without writing or pushing.
+Network pushes to the official GitHub repository additionally require --allow-remote-push
+and are refused from test runtimes; tests must use disposable local bare repositories.`)
   process.exit(0)
 }
 const repoRootFlag = flagString(flags, 'repo-root')
@@ -136,6 +203,7 @@ if (!preflightOnly && !flags.get('confirm-push')) {
     'Refusing to push a catalog commit without --confirm-push. Use --preflight-only to validate without writing.',
   )
 }
+assertRemoteSafety(!preflightOnly)
 const attemptLimit = Number(flagString(flags, 'max-attempts') ?? '10')
 if (!Number.isInteger(attemptLimit) || attemptLimit < 1 || attemptLimit > 30) {
   throw new Error('--max-attempts must be between 1 and 30')
@@ -273,6 +341,7 @@ try {
       ],
       worktree,
     )
+    assertRemoteSafety(true)
     const push = git(['push', 'origin', 'HEAD:refs/heads/gh-pages'], worktree)
     if (!push.ok) {
       if (
