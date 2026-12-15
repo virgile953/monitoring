@@ -225,7 +225,7 @@ describe('software update compatibility resolver', () => {
       resolveAgentAvailability({
         ...base,
         entries: [
-          { ...stable, minimumServerVersion: '0.2.0' },
+          { ...stable, minimumServerVersion: '0.2.1' },
           makeAgentEntry({ version: '0.6.4', channel: 'stable', artifacts }),
         ],
         artifactAvailability: () => 'ready',
@@ -406,7 +406,7 @@ describe('release discovery, verified cache and existing deployment integration'
           artifacts: { amd64: agentAmd, arm64: Buffer.from('arm64') },
         }),
         makeServerEntry({
-          version: '0.2.0',
+          version: '0.2.1',
           channel: 'stable',
           artifacts: { amd64: serverAmd, arm64: Buffer.from('server-arm64') },
         }),
@@ -414,7 +414,7 @@ describe('release discovery, verified cache and existing deployment integration'
       artifacts: {
         'monitoring-agent-0.7.0-linux-amd64': agentAmd,
         'monitoring-agent-0.7.0-linux-arm64': Buffer.from('arm64'),
-        'monitoring-server-0.2.0-linux-amd64.tar.gz': serverAmd,
+        'monitoring-server-0.2.1-linux-amd64.tar.gz': serverAmd,
       },
     })
     await repo.start()
@@ -441,7 +441,7 @@ describe('release discovery, verified cache and existing deployment integration'
     expect(context.services.db.select().from(releaseCatalogEntries).all()).toHaveLength(2)
     let overview = context.services.softwareUpdates.overview()
     expect(overview.serverUpdate.state).toBe('update_available')
-    expect(overview.serverUpdate.availableVersion).toBe('0.2.0')
+    expect(overview.serverUpdate.availableVersion).toBe('0.2.1')
     expect(overview.agents.rows[0]?.updateState).toBe('artifact_not_downloaded')
     expect(overview.agents.rows[0]?.deploymentEligible).toBe(false)
 
@@ -629,12 +629,12 @@ describe('release discovery, verified cache and existing deployment integration'
 
     const bytes = Buffer.from('server-artifact-content-'.repeat(20))
     const serverEntry = makeServerEntry({
-      version: '0.2.0',
+      version: '0.2.1',
       channel: 'stable',
       artifacts: { amd64: bytes, arm64: Buffer.from('arm') },
     })
     repo.updateCatalog([serverEntry])
-    const artifactName = 'monitoring-server-0.2.0-linux-amd64.tar.gz'
+    const artifactName = 'monitoring-server-0.2.1-linux-amd64.tar.gz'
     repo.setArtifact(artifactName, bytes)
     await context.services.softwareUpdates.checkNow({ manual: true, actor: 'admin' })
     const artifact = context.services.softwareUpdates
@@ -742,11 +742,11 @@ describe('release discovery, verified cache and existing deployment integration'
     configureRemote(context, repo.catalogUrl())
     const bytes = Buffer.from('slow-artifact-'.repeat(300))
     const entry = makeServerEntry({
-      version: '0.2.0',
+      version: '0.2.1',
       channel: 'stable',
       artifacts: { amd64: bytes, arm64: Buffer.from('arm') },
     })
-    const name = 'monitoring-server-0.2.0-linux-amd64.tar.gz'
+    const name = 'monitoring-server-0.2.1-linux-amd64.tar.gz'
     repo.setArtifact(name, bytes)
     repo.setBehavior(name, 'slow')
     repo.updateCatalog([entry])
@@ -990,10 +990,10 @@ describe('release discovery, verified cache and existing deployment integration'
     )
     Object.assign(context.services.config, { agentSigningPublicKey: identity.publicKey })
     const serverBytes = Buffer.from('local-server-archive')
-    const serverName = 'monitoring-server-0.2.0-linux-amd64.tar.gz'
+    const serverName = 'monitoring-server-0.2.1-linux-amd64.tar.gz'
     writeFileSync(path.join(context.services.config.artifactsDir, serverName), serverBytes)
     const serverEntry = makeServerEntry({
-      version: '0.2.0',
+      version: '0.2.1',
       channel: 'stable',
       artifacts: { amd64: serverBytes, arm64: Buffer.from('arm') },
     })
@@ -1051,7 +1051,7 @@ describe('release discovery, verified cache and existing deployment integration'
     const demoOverview = demo.services.softwareUpdates.overview()
     expect(demoOverview.discovery.demoMode).toBe(true)
     expect(demoOverview.discovery.offline).toBe(true)
-    expect(demoOverview.serverUpdate.availableVersion).toBe('0.2.0')
+    expect(demoOverview.serverUpdate.availableVersion).toBe('0.2.1')
     expect(demoOverview.releases.length).toBeGreaterThan(0)
     expect(demoOverview.cache.readyArtifacts).toBeGreaterThan(0)
     expect(() =>
