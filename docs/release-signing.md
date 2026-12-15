@@ -58,8 +58,13 @@ version/architecture context, never signing material.
   reuses the existing release manifest so historical binaries remain available for
   rollback.
 
-Official public release keys and release infrastructure are reserved for Phase 8. No
-production key or release artifact was created or replaced during this phase.
+Official public keys live in `config/official-release-keys.json` (public only) and are embedded in
+official builds as `official-distribution.json`; private keys are provisioned only as GitHub
+environment secrets `RELEASE_SIGNING_PRIVATE_KEY` in `release-server`/`release-agent`. No production
+key or official release artifact was generated during implementation. Use `bun run release:keygen`
+after maintainer approval to create a new key securely; multiple active keys with distinct key IDs
+allow rotation, and compromised keys can be marked revoked/removed for future builds without
+trusting catalog-supplied keys. See [maintainer-releases.md](maintainer-releases.md).
 
 ## Rotation, retention and recovery
 
@@ -97,7 +102,8 @@ configured public keys and local/private sources.
 
 Local dry runs, CI dry runs and `release:rehearse` generate ephemeral test-only Ed25519 keys in
 memory/temporary directories and never commit or log private key material. Test identities never
-establish production trust. Production publication, official signing identity, public verification
-key, key custody/rotation procedure and release approval process remain Phase 8C maintainer decisions;
-do not paste private keys into chat or source. See [release-engineering.md](release-engineering.md)
-and [releases.md](releases.md).
+establish production trust; official workflows fail closed without the trusted environment secret
+and both catalog and server artifact verifiers trust configured/embedded public keys, never a key
+downloaded beside an unverified release. Key custody, rotation, revocation and emergency release
+procedures are documented in [maintainer-releases.md](maintainer-releases.md) and
+[release-publishing.md](release-publishing.md).

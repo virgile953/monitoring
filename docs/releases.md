@@ -26,11 +26,12 @@ filesystem layout, a pushed tag, a public registry or live GitHub releases:
   configuration preservation, rollback eligibility and cleanup.
 - `bun run test:release` runs release engineering regression tests.
 
-See [release-engineering.md](release-engineering.md) for layout, signing bytes, SBOM, reproducibility
-and CI workflow definitions. No production publication is enabled in Phase 8A/8B. Official public
-container images, registry namespace, official signing identity/public verification key, official
-release source and release tag publication are Phase 8C maintainer decisions. Do not treat placeholder
-registry strings as operational services.
+See [release-engineering.md](release-engineering.md), [maintainer-releases.md](maintainer-releases.md)
+and [release-publishing.md](release-publishing.md) for layout, signing bytes, SBOM, reproducibility,
+release preparation/publication workflows and GitHub activation. Official distribution targets the
+public repository `virgile953/rackonte`: GitHub Releases, `ghcr.io/virgile953/rackonte` and
+`https://virgile953.github.io/rackonte/release-catalog.json`. No official tag, image, Pages branch
+or production signing key has been published yet; activation requires explicit maintainer approval.
 
 ## Installation artifacts
 

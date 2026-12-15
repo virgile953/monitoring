@@ -180,8 +180,9 @@ Docker daemon. CI runs it in the container job after the normal image build.
 Local development still uses `deploy/docker/compose.yaml` with `monitoring:local` and the local build
 context. Production distribution uses prebuilt versioned images and
 `deploy/docker/compose.production.yaml`; it requires no source checkout, Bun, Go or frontend build on
-the operator host. Pin `MONITORING_IMAGE` and `MONITORING_VERSION` in the environment (generic
-placeholders until Phase 8C registry ownership is chosen; no public image is claimed to exist yet):
+the operator host. Official releases publish to `ghcr.io/virgile953/rackonte` once GitHub release
+activation is complete; no production image is claimed to exist before that. Pin `MONITORING_IMAGE`
+and `MONITORING_VERSION` in the environment (use `ghcr.io/virgile953/rackonte` or a private mirror):
 
 ```bash
 export MONITORING_IMAGE="<registry-or-local-image>"
