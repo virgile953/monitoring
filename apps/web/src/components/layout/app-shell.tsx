@@ -31,6 +31,12 @@ import {
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import {
+  RACKY_STATUS_LABELS,
+  type RackyReaction,
+  shouldTriggerRecovery,
+} from '@/components/branding/racky'
+import { RackyBrand } from '@/components/branding/racky-brand'
 import { CommandPalette } from '@/components/layout/command-palette'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -52,6 +58,7 @@ import {
 } from '@/components/ui/sidebar'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { resetLiveState, useLive } from '@/hooks/use-live'
+import { useRackyStatus } from '@/hooks/use-racky-status'
 import { useTheme } from '@/hooks/use-theme'
 import { ApiError, api, queryKeys } from '@/lib/api'
 import { useCurrentPath, useSessionQuery } from '@/lib/session'
@@ -183,6 +190,19 @@ function AppShellLayout() {
     }
   })()
   const { status } = useLive()
+  const racky = useRackyStatus()
+  const [rackyReaction, setRackyReaction] = useState<{
+    kind: RackyReaction
+    key: number
+  } | null>(null)
+  const previousRackyStatus = useRef(racky.status)
+  useEffect(() => {
+    const previous = previousRackyStatus.current
+    previousRackyStatus.current = racky.status
+    if (shouldTriggerRecovery(previous, racky.status)) {
+      setRackyReaction({ kind: 'recovery', key: Date.now() })
+    }
+  }, [racky.status])
   const { theme, setTheme } = useTheme()
   const [paletteOpen, setPaletteOpen] = useState(false)
   const openButtonRef = useRef<HTMLButtonElement>(null)
@@ -238,12 +258,31 @@ function AppShellLayout() {
   return (
     <>
       <Sidebar collapsible="icon" id="app-navigation-root">
-        <SidebarHeader className="h-12 shrink-0 flex-row items-center gap-2 border-b px-2 py-0">
-          {!collapsed ? (
-            <div className="flex min-w-0 flex-1 items-center gap-2">
-              <div className="flex size-7 shrink-0 items-center justify-center rounded-md border bg-background">
-                <ActivityIcon className="size-4 text-primary" />
-              </div>
+        <SidebarHeader
+          className={cn(
+            'h-12 shrink-0 flex-row items-center border-b py-0',
+            collapsed ? 'relative justify-center px-1' : 'gap-2 px-2',
+          )}
+        >
+          <button
+            type="button"
+            onClick={() => setRackyReaction({ kind: 'wave', key: Date.now() })}
+            aria-label={`Racky: ${RACKY_STATUS_LABELS[racky.status]}. Activate to wave.`}
+            title={`Racky: ${RACKY_STATUS_LABELS[racky.status]}`}
+            className={cn(
+              'flex min-w-0 items-center gap-2 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+              !collapsed && 'flex-1 text-left',
+            )}
+          >
+            <RackyBrand
+              size={collapsed ? 30 : 38}
+              variant={collapsed ? 'compact' : 'full'}
+              status={racky.status}
+              interaction="none"
+              reaction={rackyReaction?.kind ?? null}
+              reactionKey={rackyReaction?.key}
+            />
+            {!collapsed ? (
               <div className="min-w-0 flex-1">
                 <div className="truncate text-xs font-semibold">{PRODUCT.name}</div>
                 <div className="truncate text-[10px] text-muted-foreground">
@@ -252,12 +291,15 @@ function AppShellLayout() {
                     : 'Infrastructure monitoring'}
                 </div>
               </div>
-            </div>
-          ) : null}
+            ) : null}
+          </button>
           <Button
             variant="ghost"
             size="icon-sm"
-            className={cn('hidden md:inline-flex', collapsed ? 'mx-auto' : 'ml-auto')}
+            className={cn(
+              'hidden md:inline-flex',
+              collapsed ? 'absolute top-1 right-0.5 size-5 p-0' : 'ml-auto',
+            )}
             onClick={toggleSidebar}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           >

@@ -11,6 +11,7 @@ import { useQuery } from '@tanstack/react-query'
 import { createRoute, Link } from '@tanstack/react-router'
 import { LayoutGridIcon, ListIcon, SearchIcon } from 'lucide-react'
 import { useState } from 'react'
+import { RackyBrand } from '@/components/branding/racky-brand'
 import { MachineCard } from '@/components/machine-card'
 import { EmptyState, ErrorState, LoadingState, PageHeader } from '@/components/page'
 import { MachineStatusBadge } from '@/components/status'
@@ -146,14 +147,20 @@ function MachinesPage() {
         </Select>
       </div>
       {!filtered.length ? (
-        <EmptyState
-          title="No machines found"
-          description={
-            machines.length
-              ? 'Adjust the filters to see machines.'
-              : 'Enroll a machine from Agent deployments to begin monitoring.'
-          }
-        />
+        machines.length === 0 ? (
+          <EmptyState
+            icon={<RackyBrand size={92} status="empty" label="Racky is curious: no machines yet" />}
+            title="No machines registered yet"
+            description="Enroll a machine from Agent deployments to begin monitoring. Existing monitoring and alert settings are kept."
+            action={
+              <Button asChild size="sm">
+                <Link to="/deployments">Set up agent deployment</Link>
+              </Button>
+            }
+          />
+        ) : (
+          <EmptyState title="No machines found" description="Adjust the filters to see machines." />
+        )
       ) : view === 'cards' ? (
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
           {filtered.map((machine) => (

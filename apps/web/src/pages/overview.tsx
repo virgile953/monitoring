@@ -74,7 +74,8 @@ function OverviewPage() {
     () => (localStorage.getItem('monitoring-view') as ViewMode) || 'cards',
   )
 
-  if (query.isLoading) return <LoadingState label="Loading infrastructure overview" />
+  if (query.isLoading)
+    return <LoadingState label="Loading infrastructure overview" mascot="checking" />
   if (query.error) return <ErrorState error={query.error} onRetry={() => query.refetch()} />
   const data = query.data
   if (!data) return null
