@@ -37,16 +37,20 @@ export class SoftwareUpdateSettingsService {
       .get()
     if (existing) return existing
     const now = Date.now()
+    const officialDefault = Boolean(
+      this.config.officialUpdateSourceUrl && this.config.releaseCatalogPublicKey,
+    )
+    const intervalMs = 360 * 60_000
     const row: SettingsRow = {
       id: 'default',
       enabled: true,
       offline: false,
-      activeSource: 'local',
+      activeSource: officialDefault ? 'official' : 'local',
       sourceUrl: null,
-      sourceName: 'Local operator artifacts',
+      sourceName: officialDefault ? 'Official project release source' : 'Local operator artifacts',
       serverChannel: 'stable',
       agentChannel: 'stable',
-      automaticChecks: false,
+      automaticChecks: officialDefault,
       checkIntervalMinutes: 360,
       automaticDownload: false,
       cacheRetention: 3,
@@ -54,7 +58,7 @@ export class SoftwareUpdateSettingsService {
       lastAttemptAt: null,
       lastSuccessAt: null,
       lastError: null,
-      nextCheckAt: null,
+      nextCheckAt: officialDefault ? now + intervalMs + (now % 300_000) : null,
       updatedAt: now,
     }
     this.db.insert(softwareUpdateSettings).values(row).run()
@@ -124,6 +128,11 @@ export class SoftwareUpdateSettingsService {
       demoMode: this.config.demoMode,
       automaticServerReplacementSupported: false,
       automaticAgentInstallDisabledByDefault: true,
+      officialDistributionIdentity: this.config.officialDistribution?.identity ?? null,
+      officialCatalogUrl:
+        this.config.officialDistribution?.catalogUrl ?? this.config.officialUpdateSourceUrl ?? null,
+      trustedCatalogKeyIds: this.config.officialDistribution?.keyIds ?? [],
+      discoveryStale: discoverIsStale(row),
     }
   }
 
@@ -262,7 +271,7 @@ export class SoftwareUpdateSettingsService {
     if (next.activeSource === 'official' && !this.config.officialUpdateSourceUrl) {
       throw new SoftwareUpdateError(
         'official_source_unavailable',
-        'No official release source is configured. Maintainer publication is reserved for Phase 8C; use a local operator artifact directory or a configured signed HTTP catalog.',
+        'No official release source is configured. This installation has no official distribution configuration embedded; use an official release build, configure OFFICIAL_RELEASE_SOURCE_URL and a trusted public key, or select a custom signed source.',
         422,
       )
     }
@@ -328,10 +337,13 @@ export class SoftwareUpdateSettingsService {
       .run()
   }
 
-  recordFailure(at: number, message: string): void {
+  recordFailure(at: number, message: string, retryDelayMs?: number): void {
     const row = this.ensureRow()
+    const baseInterval = row.checkIntervalMinutes * 60_000
     const nextCheckAt =
-      row.automaticChecks && row.enabled ? at + row.checkIntervalMinutes * 60_000 : null
+      row.automaticChecks && row.enabled
+        ? at + Math.min(24 * 60 * 60_000, Math.max(30_000, retryDelayMs ?? baseInterval))
+        : null
     this.db
       .update(softwareUpdateSettings)
       .set({
@@ -342,4 +354,10 @@ export class SoftwareUpdateSettingsService {
       .where(eq(softwareUpdateSettings.id, 'default'))
       .run()
   }
+}
+
+function discoverIsStale(row: SettingsRow): boolean {
+  if (!row.lastSuccessAt) return false
+  const interval = Math.max(row.checkIntervalMinutes, 5) * 60_000
+  return Date.now() - row.lastSuccessAt > interval * 2
 }

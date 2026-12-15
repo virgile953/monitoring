@@ -305,6 +305,72 @@ function validateEntry(raw: unknown): ReleaseCatalogEntry {
   const databaseMigration = textField('databaseMigration', 128)
   const upgradeNotes = textField('upgradeNotes', 16_000)
   const rollbackNotes = textField('rollbackNotes', 16_000)
+  let revokedAt: number | null | undefined
+  if (raw.revokedAt !== undefined && raw.revokedAt !== null) {
+    if (typeof raw.revokedAt !== 'number' || !Number.isFinite(raw.revokedAt) || raw.revokedAt < 0) {
+      throw new SoftwareUpdateError(
+        'invalid_catalog',
+        `Release ${raw.version} has invalid revokedAt`,
+        422,
+      )
+    }
+    revokedAt = raw.revokedAt
+  } else if (raw.revokedAt === null) {
+    revokedAt = null
+  }
+  const revocationReason =
+    typeof raw.revocationReason === 'string'
+      ? raw.revocationReason.slice(0, 1000)
+      : raw.revocationReason === null || raw.revocationReason === undefined
+        ? null
+        : (() => {
+            throw new SoftwareUpdateError(
+              'invalid_catalog',
+              `Release ${raw.version} has invalid revocationReason`,
+              422,
+            )
+          })()
+  let containerImages: ReleaseCatalogEntry['containerImages']
+  if (raw.containerImages !== undefined) {
+    if (!Array.isArray(raw.containerImages) || raw.containerImages.length > 64) {
+      throw new SoftwareUpdateError(
+        'invalid_catalog',
+        `Release ${raw.version} has invalid containerImages`,
+        422,
+      )
+    }
+    containerImages = raw.containerImages.map((image) => {
+      if (
+        !isRecord(image) ||
+        typeof image.registry !== 'string' ||
+        typeof image.image !== 'string' ||
+        typeof image.tag !== 'string' ||
+        typeof image.digest !== 'string' ||
+        !/^sha256:[a-f0-9]{64}$/.test(image.digest) ||
+        image.platform !== 'linux' ||
+        !Array.isArray(image.architectures) ||
+        image.architectures.length === 0 ||
+        image.architectures.some((arch) => arch !== 'amd64' && arch !== 'arm64') ||
+        image.registry.includes('/') ||
+        image.image.includes('..') ||
+        image.tag.length > 128
+      ) {
+        throw new SoftwareUpdateError(
+          'invalid_catalog',
+          `Release ${raw.version} has invalid container image metadata`,
+          422,
+        )
+      }
+      return {
+        registry: image.registry,
+        image: image.image,
+        tag: image.tag,
+        digest: image.digest,
+        architectures: image.architectures as Array<'amd64' | 'arm64'>,
+        platform: 'linux' as const,
+      }
+    })
+  }
   return {
     component: raw.component,
     version: raw.version,
@@ -321,6 +387,10 @@ function validateEntry(raw: unknown): ReleaseCatalogEntry {
     databaseMigration,
     upgradeNotes,
     rollbackNotes,
+    ...(typeof raw.signingKeyId === 'string' ? { signingKeyId: raw.signingKeyId } : {}),
+    ...(containerImages ? { containerImages } : {}),
+    ...(revokedAt !== undefined ? { revokedAt } : {}),
+    ...(revocationReason !== undefined ? { revocationReason } : {}),
   }
 }
 
@@ -362,10 +432,49 @@ export function validateCatalogPayload(raw: unknown): ReleaseCatalogPayload {
     }
     seen.add(key)
   }
+  let generation: number | undefined
+  if (raw.generation !== undefined) {
+    if (!Number.isInteger(raw.generation) || (raw.generation as number) < 1) {
+      throw new SoftwareUpdateError(
+        'invalid_catalog',
+        'Release catalog generation must be a positive integer',
+        422,
+      )
+    }
+    generation = raw.generation as number
+  }
+  const distribution =
+    raw.distribution === undefined
+      ? undefined
+      : typeof raw.distribution === 'string' && raw.distribution.length <= 120
+        ? raw.distribution
+        : (() => {
+            throw new SoftwareUpdateError(
+              'invalid_catalog',
+              'Release catalog distribution is invalid',
+              422,
+            )
+          })()
+  const previousGenerationSha256 =
+    raw.previousGenerationSha256 === undefined
+      ? undefined
+      : typeof raw.previousGenerationSha256 === 'string' &&
+          /^[a-f0-9]{64}$/.test(raw.previousGenerationSha256)
+        ? raw.previousGenerationSha256
+        : (() => {
+            throw new SoftwareUpdateError(
+              'invalid_catalog',
+              'Release catalog previousGenerationSha256 is invalid',
+              422,
+            )
+          })()
   return {
     schemaVersion: raw.schemaVersion,
     generatedAt: raw.generatedAt,
     releases,
+    ...(generation !== undefined ? { generation } : {}),
+    ...(distribution ? { distribution } : {}),
+    ...(previousGenerationSha256 ? { previousGenerationSha256 } : {}),
   }
 }
 
@@ -405,10 +514,10 @@ export function verifyCatalogEnvelope(
   // validation normalizes/reorders fields into canonical typed objects.
   const signedPayloadBytes = Buffer.from(JSON.stringify(raw.payload))
   const payload = validateCatalogPayload(raw.payload)
-  let keyPem = publicKey.trim()
-  if (!keyPem.includes('BEGIN PUBLIC KEY') && !keyPem.includes('BEGIN ED25519')) {
+  let keyText = publicKey.trim()
+  if (!keyText.includes('BEGIN PUBLIC KEY') && !keyText.includes('BEGIN ED25519')) {
     try {
-      keyPem = readFileSync(keyPem, 'utf8')
+      keyText = readFileSync(keyText, 'utf8')
     } catch (error) {
       throw new SoftwareUpdateError(
         'verification_key_invalid',
@@ -417,25 +526,52 @@ export function verifyCatalogEnvelope(
       )
     }
   }
-  try {
-    const valid = verify(
-      null,
-      signedPayloadBytes,
-      keyPem.replace(/\\n/g, '\n'),
-      Buffer.from(raw.signature, 'base64'),
+  const keyPems =
+    keyText
+      .replace(/\\n/g, '\n')
+      .match(/-----BEGIN [A-Z0-9 ]*PUBLIC KEY-----[\s\S]*?-----END [A-Z0-9 ]*PUBLIC KEY-----/g) ??
+    []
+  if (keyPems.length === 0) {
+    throw new SoftwareUpdateError(
+      'verification_key_invalid',
+      'Trusted release catalog public key is not a valid public key PEM',
+      422,
     )
-    if (!valid) {
+  }
+  const signatureBytes = Buffer.from(raw.signature, 'base64')
+  let verified = false
+  let lastError: unknown = null
+  for (const keyPem of keyPems) {
+    try {
+      if (verify(null, signedPayloadBytes, keyPem, signatureBytes)) {
+        verified = true
+        break
+      }
+    } catch (error) {
+      lastError = error
+    }
+  }
+  if (!verified) {
+    if (
+      lastError &&
+      !(lastError instanceof Error && /invalid|malformed|key/i.test(lastError.message))
+    ) {
       throw new SoftwareUpdateError(
-        'signature_invalid',
-        'Release catalog signature verification failed: unexpected signing identity or modified metadata',
+        'verification_key_invalid',
+        `Trusted release catalog public key is invalid: ${lastError instanceof Error ? lastError.message : String(lastError)}`,
         422,
       )
     }
-  } catch (error) {
-    if (error instanceof SoftwareUpdateError) throw error
+    if (lastError && keyPems.length === 1) {
+      throw new SoftwareUpdateError(
+        'signature_invalid',
+        `Release catalog signature could not be verified with the configured trusted key(s): ${lastError instanceof Error ? lastError.message : String(lastError)}`,
+        422,
+      )
+    }
     throw new SoftwareUpdateError(
       'signature_invalid',
-      `Release catalog signature could not be verified: ${error instanceof Error ? error.message : String(error)}`,
+      'Release catalog signature verification failed: unexpected signing identity or modified metadata',
       422,
     )
   }

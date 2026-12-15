@@ -78,6 +78,7 @@ const LOCAL_ONLY_MUTATIONS: Rule[] = [
   // Real artifact downloads are still denied at the service execution boundary.
   { method: 'PATCH', path: /^\/api\/v1\/software-updates\/settings\/?$/ },
   { method: 'POST', path: /^\/api\/v1\/software-updates\/check\/?$/ },
+  { method: 'PATCH', path: /^\/api\/v1\/software-updates\/preferences\/?$/ },
   { method: 'POST', path: /^\/api\/v1\/software-updates\/import-local\/?$/ },
   { method: 'POST', path: /^\/api\/v1\/software-updates\/artifacts\/[^/]+\/(verify|pin)\/?$/ },
   { method: 'DELETE', path: /^\/api\/v1\/software-updates\/artifacts\/[^/]+\/?$/ },

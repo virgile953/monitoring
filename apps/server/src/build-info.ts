@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { PROTOCOL_VERSION } from '@monitoring/shared/constants.ts'
+import { OFFICIAL_DISTRIBUTION } from '@monitoring/shared/distribution.ts'
 
 export interface VersionManifest {
   schemaVersion: number
@@ -62,6 +63,24 @@ interface ReleaseMetadata {
   channel?: string
   commit?: string
   buildTimestamp?: string
+  official?: boolean
+  distribution?: string
+  architecture?: string
+  signingKeyId?: string
+}
+
+export interface OfficialDistributionConfig {
+  identity: string
+  catalogUrl: string
+  keys: Array<{ keyId: string; publicKey: string; status?: string; algorithm?: string }>
+}
+
+interface OfficialDistributionFile {
+  distribution?: {
+    identity?: string
+    catalogUrl?: string
+  }
+  keys?: Array<{ keyId?: string; publicKey?: string; status?: string; algorithm?: string }>
 }
 
 const releaseMetadataCache = new Map<string, ReleaseMetadata | null>()
@@ -101,6 +120,10 @@ function loadReleaseMetadata(
           commit: typeof parsed.commit === 'string' ? parsed.commit : undefined,
           buildTimestamp:
             typeof parsed.buildTimestamp === 'string' ? parsed.buildTimestamp : undefined,
+          official: parsed.official === true,
+          distribution: typeof parsed.distribution === 'string' ? parsed.distribution : undefined,
+          architecture: typeof parsed.architecture === 'string' ? parsed.architecture : undefined,
+          signingKeyId: typeof parsed.signingKeyId === 'string' ? parsed.signingKeyId : undefined,
         }
         releaseMetadataCache.set(candidate, metadata)
         return metadata
@@ -108,6 +131,60 @@ function loadReleaseMetadata(
       releaseMetadataCache.set(candidate, null)
     } catch {
       releaseMetadataCache.set(candidate, null)
+    }
+  }
+  return null
+}
+
+export function loadReleaseMetadataForDistribution(
+  env: Record<string, string | undefined> = process.env,
+): ReleaseMetadata | null {
+  return loadReleaseMetadata(env)
+}
+
+/**
+ * Official distribution configuration is embedded into official server archives
+ * during the release build. Development builds and forks never receive it
+ * implicitly and therefore do not contact the official release service.
+ */
+export function loadOfficialDistributionConfig(
+  env: Record<string, string | undefined> = process.env,
+): OfficialDistributionConfig | null {
+  const release = loadReleaseMetadata(env)
+  if (!release?.official || release.distribution !== OFFICIAL_DISTRIBUTION.identity) return null
+  const candidates = [
+    env.MONITORING_OFFICIAL_DISTRIBUTION_FILE,
+    resolve(import.meta.dir, '../../../official-distribution.json'),
+    resolve(process.cwd(), 'official-distribution.json'),
+    resolve(import.meta.dir, '../official-distribution.json'),
+  ].filter((value): value is string => Boolean(value))
+  for (const candidate of candidates) {
+    if (!existsSync(candidate)) continue
+    try {
+      const parsed = JSON.parse(readFileSync(candidate, 'utf8')) as OfficialDistributionFile
+      if (!parsed.distribution || parsed.distribution.identity !== OFFICIAL_DISTRIBUTION.identity)
+        continue
+      const keys = (parsed.keys ?? [])
+        .filter(
+          (entry) =>
+            typeof entry.publicKey === 'string' &&
+            typeof entry.keyId === 'string' &&
+            (entry.status === undefined || entry.status === 'active') &&
+            entry.publicKey.includes('BEGIN PUBLIC KEY'),
+        )
+        .map((entry) => ({
+          keyId: entry.keyId!,
+          publicKey: entry.publicKey!,
+          status: entry.status,
+          algorithm: entry.algorithm,
+        }))
+      return {
+        identity: OFFICIAL_DISTRIBUTION.identity,
+        catalogUrl: parsed.distribution.catalogUrl ?? OFFICIAL_DISTRIBUTION.catalogUrl,
+        keys,
+      }
+    } catch {
+      // Try the next candidate.
     }
   }
   return null
@@ -154,6 +231,8 @@ export interface ServerBuildInfo {
   installationMethod: InstallationMethod
   development: boolean
   verifiedOfficial: boolean
+  distribution?: string
+  official: boolean
 }
 
 function normalizeChannel(value: string | undefined): {
@@ -187,6 +266,8 @@ export function getServerBuildInfo(
       ? new Date(parsed < 10_000_000_000 ? parsed * 1000 : parsed).toISOString()
       : rawTimestamp
   }
+  const verifiedOfficial =
+    release?.official === true && release.distribution === OFFICIAL_DISTRIBUTION.identity
   return {
     application: 'monitoring-server',
     version,
@@ -205,8 +286,10 @@ export function getServerBuildInfo(
     releaseCatalogSchema: manifest.releaseCatalogSchema,
     installationMethod: normalizeInstallationMethod(env.INSTALLATION_METHOD),
     development,
-    // Official verification is established by the signed release distribution,
-    // not by unauthenticated runtime environment variables.
-    verifiedOfficial: false,
+    // Official identity is derived from embedded, build-time release metadata;
+    // it is never inferred solely from a matching version string or env override.
+    verifiedOfficial,
+    distribution: release?.distribution,
+    official: verifiedOfficial,
   }
 }

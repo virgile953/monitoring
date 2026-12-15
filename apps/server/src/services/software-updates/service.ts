@@ -1,18 +1,21 @@
 import { createHmac, randomBytes } from 'node:crypto'
 import type { AppDatabase } from '@monitoring/database'
-import { agentReleases, machines, provisioningJobs } from '@monitoring/database'
+import { agentReleases, appSettings, machines, provisioningJobs } from '@monitoring/database'
 import type {
   AgentUpdateRowDTO,
   ArtifactDownloadDTO,
+  ReleaseDownloadResultDTO,
   ReleaseVerificationResultDTO,
   ServerUpdateSummaryDTO,
   SoftwareUpdateOverviewDTO,
   SoftwareUpdateReleaseDTO,
+  UpdatePreferencesDTO,
+  UpdatePreferencesPatch,
   UpdateSettingsPatch,
 } from '@monitoring/protocol'
 import type { ReleaseCatalogEntry } from '@monitoring/shared/releases.ts'
 import { channelAccepts, compareSemVer, type ReleaseChannel } from '@monitoring/shared/semver.ts'
-import { desc, inArray } from 'drizzle-orm'
+import { desc, eq, inArray } from 'drizzle-orm'
 import { getServerBuildInfo } from '../../build-info.ts'
 import type { AppConfig } from '../../config.ts'
 import type { Logger } from '../../logger.ts'
@@ -129,10 +132,43 @@ export class SoftwareUpdatesService {
           channel: this.settings.dto().serverChannel,
           entries: this.allEntries(),
         })
+        const settings = this.settings.dto()
+        const agentAvailable = this.allEntries()
+          .filter(
+            (entry) =>
+              entry.component === 'agent' &&
+              !entry.revokedAt &&
+              entry.channel === settings.agentChannel,
+          )
+          .filter((entry) =>
+            this.db
+              .select()
+              .from(machines)
+              .all()
+              .some((machine) => {
+                const resolution = resolveAgentAvailability({
+                  installedVersion: machine.agentVersion,
+                  channel: settings.agentChannel,
+                  architecture: machine.architecture,
+                  os: machine.os,
+                  protocolVersion: machine.protocolVersion,
+                  installedServerVersion: getServerBuildInfo().version,
+                  entries: [entry],
+                  artifactAvailability: () => 'not_downloaded',
+                })
+                return (
+                  resolution.state === 'update_available' ||
+                  resolution.state === 'artifact_not_downloaded'
+                )
+              }),
+          )
+          .map((entry) => entry.version)
         await reconcileNotifications(
           this.db,
           this.config,
           result.state === 'update_available' ? result.availableVersion : null,
+          undefined,
+          [...new Set(agentAvailable)],
         )
       } catch {
         this.logger.warn('software_updates.notification_sync_failed', {})
@@ -608,6 +644,9 @@ export class SoftwareUpdatesService {
         lastError: settings.lastError,
         nextCheckAt: settings.nextCheckAt,
         demoMode: demo,
+        stale: settings.discoveryStale ?? false,
+        officialDistributionIdentity: settings.officialDistributionIdentity ?? null,
+        trustedCatalogKeyConfigured: settings.trustedCatalogKeyConfigured,
       },
       serverUpdate,
       agents: {
@@ -655,12 +694,46 @@ export class SoftwareUpdatesService {
       )
     }
     if (this.settings.ensureRow().automaticDownload && !this.config.demoMode) {
+      const settings = this.settings.dto()
+      const sourceId = this.discovery.currentSourceId()
+      const entries = this.allEntries()
       const rows = this.cache.list()
       for (const row of rows) {
         if (row.status !== 'available' || row.operatorSupplied) continue
-        if (row.component === 'server' && row.channel !== this.settings.dto().serverChannel)
-          continue
-        if (row.component === 'agent' && row.channel !== this.settings.dto().agentChannel) continue
+        if (row.sourceId !== sourceId) continue
+        if (row.component === 'server' && row.channel !== settings.serverChannel) continue
+        if (row.component === 'agent' && row.channel !== settings.agentChannel) continue
+        const entry = entries.find(
+          (item) => item.component === row.component && item.version === row.version,
+        )
+        if (!entry || entry.revokedAt) continue
+        if (row.component === 'server') {
+          if (row.architecture !== normalizeArchitecture(process.arch)) continue
+          const resolution = resolveServerAvailability({
+            installedVersion: getServerBuildInfo().version,
+            channel: settings.serverChannel,
+            entries: [entry],
+          })
+          if (resolution.state !== 'update_available') continue
+        } else {
+          const machineRows = this.db.select().from(machines).all()
+          const needed = machineRows.some((machine) => {
+            const arch = normalizeArchitecture(machine.architecture)
+            if (arch !== row.architecture) return false
+            const resolution = resolveAgentAvailability({
+              installedVersion: machine.agentVersion,
+              channel: settings.agentChannel,
+              architecture: machine.architecture,
+              os: machine.os,
+              protocolVersion: machine.protocolVersion,
+              installedServerVersion: getServerBuildInfo().version,
+              entries: [entry],
+              artifactAvailability: () => 'not_downloaded',
+            })
+            return resolution.compatible && resolution.state === 'update_available'
+          })
+          if (!needed) continue
+        }
         try {
           this.cache.queueDownload(row.id)
         } catch {
@@ -1032,6 +1105,208 @@ export class SoftwareUpdatesService {
       },
       requiredArtifacts,
       rollbackTargets,
+    }
+  }
+
+  private preferenceKey(userId: string): string {
+    return `internal.updatePreferences:${userId}`
+  }
+
+  preferences(userId: string): UpdatePreferencesDTO {
+    const row = this.db
+      .select({ value: appSettings.value })
+      .from(appSettings)
+      .where(eq(appSettings.key, this.preferenceKey(userId)))
+      .get()
+    const value = (row?.value ?? {}) as Partial<UpdatePreferencesDTO>
+    const skipped = Array.isArray(value.skippedReleases)
+      ? value.skippedReleases
+          .filter((item): item is string => typeof item === 'string')
+          .slice(0, 500)
+      : []
+    const reminders: Record<string, number> = {}
+    if (value.reminders && typeof value.reminders === 'object') {
+      for (const [key, at] of Object.entries(value.reminders)) {
+        if (typeof at === 'number' && Number.isFinite(at)) reminders[key] = at
+      }
+    }
+    const now = Date.now()
+    for (const [key, at] of Object.entries(reminders)) if (at <= now) delete reminders[key]
+    return { skippedReleases: skipped, reminders }
+  }
+
+  updatePreferences(
+    userId: string,
+    patch: UpdatePreferencesPatch,
+    actor: string,
+  ): UpdatePreferencesDTO {
+    const current = this.preferences(userId)
+    let skipped = [...current.skippedReleases]
+    const reminders = { ...current.reminders }
+    const releaseKey = patch.skipRelease ?? patch.clearSkip ?? patch.remindRelease
+    if (releaseKey !== undefined && !/^(server|agent):[0-9A-Za-z.+-]{1,64}$/.test(releaseKey)) {
+      throw new SoftwareUpdateError(
+        'invalid_release_key',
+        'Release identity must look like server:0.2.1 or agent:0.6.4',
+        422,
+      )
+    }
+    if (patch.skipRelease) {
+      if (!skipped.includes(patch.skipRelease)) skipped.push(patch.skipRelease)
+      delete reminders[patch.skipRelease]
+    }
+    if (patch.clearSkip) skipped = skipped.filter((key) => key !== patch.clearSkip)
+    if (patch.snooze) {
+      const key = patch.remindRelease
+      if (!key) {
+        throw new SoftwareUpdateError(
+          'invalid_reminder',
+          'remindRelease is required when snoozing a release',
+          422,
+        )
+      }
+      const until = Date.now() + (patch.snooze === 'tomorrow' ? 24 * 3600_000 : 7 * 24 * 3600_000)
+      reminders[key] = until
+    }
+    if (patch.remindAt !== undefined) {
+      const key = patch.remindRelease
+      if (!key) {
+        throw new SoftwareUpdateError(
+          'invalid_reminder',
+          'remindRelease is required when setting a reminder',
+          422,
+        )
+      }
+      if (patch.remindAt === null) delete reminders[key]
+      else if (!Number.isFinite(patch.remindAt) || patch.remindAt < Date.now() - 60_000) {
+        throw new SoftwareUpdateError(
+          'invalid_reminder',
+          'Reminder time must be a future timestamp',
+          422,
+        )
+      } else reminders[key] = patch.remindAt
+    }
+    const value: UpdatePreferencesDTO = { skippedReleases: skipped.slice(-500), reminders }
+    this.db
+      .insert(appSettings)
+      .values({ key: this.preferenceKey(userId), value, updatedAt: Date.now() })
+      .onConflictDoUpdate({
+        target: appSettings.key,
+        set: { value, updatedAt: Date.now() },
+      })
+      .run()
+    this.audit.log(
+      { type: 'user', id: actor },
+      'software_updates.preferences.updated',
+      { type: 'user', id: userId },
+      { skipped: value.skippedReleases.length, reminders: Object.keys(value.reminders).length },
+    )
+    return value
+  }
+
+  acquireRelease(input: {
+    component: 'server' | 'agent'
+    version: string
+    architectures: Array<'amd64' | 'arm64'>
+    actor: string
+  }): ReleaseDownloadResultDTO {
+    if (this.config.demoMode) {
+      throw new SoftwareUpdateError(
+        'demo_mode',
+        'Real release downloads are disabled in demonstration mode; no machine was changed.',
+        403,
+      )
+    }
+    const entry = this.findCatalogEntry(input.component, input.version)
+    if (!entry || entry.revokedAt) {
+      throw new SoftwareUpdateError(
+        'release_not_found',
+        `Release ${input.component} ${input.version} is not available from the verified catalog`,
+        404,
+      )
+    }
+    const selected = [...new Set(input.architectures)]
+    if (!selected.length) {
+      throw new SoftwareUpdateError(
+        'invalid_architectures',
+        'Select at least one supported architecture (amd64 or arm64)',
+        422,
+      )
+    }
+    for (const architecture of selected) {
+      if (architecture !== 'amd64' && architecture !== 'arm64') {
+        throw new SoftwareUpdateError(
+          'unsupported_architecture',
+          `Architecture ${String(architecture)} is not supported`,
+          422,
+        )
+      }
+      if (!entry.artifacts.some((artifact) => artifact.architecture === architecture)) {
+        throw new SoftwareUpdateError(
+          'artifact_not_found',
+          `Release ${input.version} does not provide a ${architecture} artifact`,
+          422,
+        )
+      }
+    }
+    const effective = this.settings.effective()
+    const sourceId = this.discovery.currentSourceId()
+    if (
+      !this.cache
+        .forRelease(entry.component, entry.version)
+        .some((row) => row.sourceId === sourceId)
+    ) {
+      this.cache.registerCatalogEntry({
+        sourceId,
+        entry,
+        baseUrl: effective.sourceUrl,
+      })
+    }
+    const queued: ArtifactDownloadDTO[] = []
+    for (const architecture of selected) {
+      const artifact = entry.artifacts.find((item) => item.architecture === architecture)!
+      const row = this.cache.findIdentity({
+        component: entry.component,
+        version: entry.version,
+        platform: artifact.platform,
+        architecture,
+        checksum: artifact.checksum,
+      })
+      if (!row) {
+        throw new SoftwareUpdateError(
+          'artifact_unavailable',
+          `Artifact ${artifact.name} has no download URL or verified local copy`,
+          409,
+        )
+      }
+      if (row.status === 'ready') {
+        queued.push(this.cache.get(row.id)!)
+        continue
+      }
+      if (row.status === 'queued' || row.status === 'downloading' || row.status === 'verifying') {
+        queued.push(this.cache.get(row.id)!)
+        continue
+      }
+      if (row.status === 'failed') {
+        queued.push(this.cache.retryDownload(row.id))
+      } else {
+        queued.push(this.cache.queueDownload(row.id))
+      }
+    }
+    this.audit.log(
+      { type: 'user', id: input.actor },
+      'software_updates.release.download',
+      { type: 'release', id: `${entry.component}:${entry.version}` },
+      { component: entry.component, version: entry.version, architectures: selected },
+    )
+    return {
+      component: entry.component,
+      version: entry.version,
+      message:
+        entry.component === 'agent'
+          ? 'Downloading this release will not update any machines. Verified artifacts become available for later deployment.'
+          : 'Downloading this release does not install it. Installation requires a separate reviewed update request.',
+      downloads: this.cache.forRelease(entry.component, entry.version),
     }
   }
 

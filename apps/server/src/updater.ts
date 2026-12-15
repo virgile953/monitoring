@@ -2,7 +2,12 @@ import { chmodSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { z } from 'zod'
 import { Lifecycle, request } from './services/server-updates/lifecycle.ts'
-import { nativeAdapter } from './services/server-updates/native.ts'
+import {
+  coordinatorPolicySummary,
+  nativeAdapter,
+  prepareCoordinatorRelease,
+  prepareRequest,
+} from './services/server-updates/native.ts'
 
 function envValue(name: string, fallback: string): string {
   return process.env[name]?.trim() || fallback
@@ -100,15 +105,36 @@ const manager = new Lifecycle(
 const order = request.extend({ actor: z.string().min(1).max(128) })
 const server = Bun.serve({
   unix: socket,
-  maxRequestBodySize: 2048,
+  maxRequestBodySize: 4096,
   async fetch(req) {
-    if (req.method === 'GET') return Response.json(manager.status())
+    if (req.method === 'GET')
+      return Response.json({ ...manager.status(), coordinator: coordinatorPolicySummary(inbox) })
     if (req.method !== 'POST') return new Response(null, { status: 405 })
+    let body: unknown
     try {
-      manager.submit(order.parse(await req.json()))
-      return Response.json({ accepted: true })
+      body = await req.json()
     } catch {
-      return new Response(null, { status: 409 })
+      return Response.json({ error: 'Invalid request body' }, { status: 400 })
+    }
+    try {
+      if (body && typeof body === 'object' && 'operation' in body && body.operation === 'prepare') {
+        const parsed = prepareRequest.parse(body)
+        const plan = await prepareCoordinatorRelease({
+          root,
+          state,
+          source: databasePath,
+          inbox,
+          request: parsed,
+        })
+        return Response.json({ accepted: true, plan })
+      }
+      manager.submit(order.parse(body))
+      return Response.json({ accepted: true })
+    } catch (error) {
+      return Response.json(
+        { error: error instanceof Error ? error.message : 'Update request rejected' },
+        { status: 409 },
+      )
     }
   },
 })

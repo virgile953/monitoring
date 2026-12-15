@@ -1,8 +1,11 @@
 import type {
   ArtifactDownloadDTO,
+  ReleaseDownloadResultDTO,
   ReleaseVerificationResultDTO,
   RolloutDTO,
   SoftwareUpdateOverviewDTO,
+  UpdatePreferencesDTO,
+  UpdatePreferencesPatch,
   UpdateSettingsPatch,
 } from '@monitoring/protocol'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
@@ -22,6 +25,7 @@ function useInvalidateSoftwareUpdates() {
 }
 
 export function useSoftwareUpdateActions() {
+  const queryClient = useQueryClient()
   const invalidate = useInvalidateSoftwareUpdates()
   const check = useMutation({
     mutationFn: () =>
@@ -117,6 +121,35 @@ export function useSoftwareUpdateActions() {
     onError: (error) =>
       toast.error(error instanceof Error ? error.message : 'Retention enforcement failed'),
   })
+
+  const downloadRelease = useMutation({
+    mutationFn: (input: {
+      component: 'server' | 'agent'
+      version: string
+      architectures: Array<'amd64' | 'arm64'>
+    }) =>
+      api.post<ReleaseDownloadResultDTO>(
+        `/software-updates/releases/${input.component}/${input.version}/download`,
+        { architectures: input.architectures, confirm: true },
+      ),
+    onSuccess: (result) => {
+      toast.success(result.message, { duration: 6000 })
+      void invalidate()
+    },
+    onError: (error) =>
+      toast.error(error instanceof Error ? error.message : 'Release download failed'),
+  })
+  const updatePreferences = useMutation({
+    mutationFn: (patch: UpdatePreferencesPatch) =>
+      api.patch<UpdatePreferencesDTO>('/software-updates/preferences', patch),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.softwareUpdates.preferences })
+      void invalidate()
+    },
+    onError: (error) =>
+      toast.error(error instanceof Error ? error.message : 'Reminder preference failed'),
+  })
+
   const previewAgentUpdates = useMutation({
     mutationFn: (body: { version: string; machineIds?: string[] }) =>
       api.post<AgentUpdatePreviewResponse>('/software-updates/agent-updates/preview', body),
@@ -151,6 +184,8 @@ export function useSoftwareUpdateActions() {
     enforceRetention,
     previewAgentUpdates,
     applyAgentUpdates,
+    downloadRelease,
+    updatePreferences,
   }
 }
 
