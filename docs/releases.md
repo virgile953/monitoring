@@ -3,7 +3,7 @@
 ## Release channels and lineage
 
 Server and agent release lineages are independent and owned by `version.json`; see
-[versioning.md](versioning.md). Existing agent lineage is preserved (`0.6.3` current; versions are
+[versioning.md](versioning.md). Existing agent lineage is preserved (`0.7.0` current; versions are
 not reset for branding). Channels are `stable`, `beta` and historical `legacy`; prereleases require
 the beta channel and stable installations do not opt into beta implicitly. Unknown channels fail
 validation.

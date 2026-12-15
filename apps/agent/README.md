@@ -40,14 +40,14 @@ Local development binaries:
 cd apps/agent
 make build
 # or
-VERSION=0.6.3 ./scripts/build.sh
+VERSION=0.7.0 ./scripts/build.sh
 ```
 
 The build uses `CGO_ENABLED=0`, `GOOS=linux`, `-trimpath`, and writes:
 
 ```text
-dist/monitoring-agent-go-0.6.3-linux-amd64
-dist/monitoring-agent-go-0.6.3-linux-arm64
+dist/monitoring-agent-go-0.7.0-linux-amd64
+dist/monitoring-agent-go-0.7.0-linux-arm64
 dist/SHA256SUMS
 ```
 
@@ -93,7 +93,13 @@ Configuration path precedence is identical to the legacy Bun agent:
 2. `AGENT_CONFIG`
 3. `/etc/monitoring-agent/agent.json`
 
-`--version` prints the Go agent version; `--help` prints usage.
+`--version` prints the Go agent version; `--help` prints usage. `--check-config` validates the
+configuration file, prints a non-sensitive summary (including identity availability and local
+restrictions) and exits without enrolling or starting collectors:
+
+```bash
+monitoring-agent-go --check-config --config /etc/monitoring-agent/agent.json
+```
 
 The process runs in the foreground, logs structured JSON to stdout/stderr, exits on `SIGTERM` or
 `SIGINT`, sends a `shutdown` message when an authenticated session is active, and relies on the
@@ -288,7 +294,7 @@ Unsupported tools/methods produce an explicit error with null RTT where no measu
 
 ## Remaining differences and limitations
 
-- **Release identity:** the Go agent reports `0.6.3`, advertises `monitoring_config.v1` and `speedtest-fallback` and is
+- **Release identity:** the Go agent reports `0.7.0`, advertises `monitoring_config.v1` and `speedtest-fallback` and is
   published in the signed manifest as `stable`; `latestCompatible` selects it over the historical
   Bun `0.3.0` release, which remains in the manifest for verifiability.
 - **Disk field mapping correction:** the legacy Bun collector reads `reads completed` as sectors
