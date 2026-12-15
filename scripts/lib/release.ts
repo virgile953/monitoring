@@ -235,6 +235,10 @@ export function resolveVerificationPublicKey(
   return undefined
 }
 
+export function signingKeyIdFor(publicKeyPem: string): string {
+  return `ed25519:${createHash('sha256').update(publicKeyPem).digest('hex').slice(0, 16)}`
+}
+
 export function signPayload(payload: unknown, privateKeyPem: string): string {
   return sign(null, Buffer.from(JSON.stringify(payload)), privateKeyPem).toString('base64')
 }

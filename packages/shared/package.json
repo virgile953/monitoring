@@ -8,6 +8,7 @@
     "./backoff.ts": "./src/backoff.ts",
     "./constants.ts": "./src/constants.ts",
     "./crypto.ts": "./src/crypto.ts",
+    "./distribution.ts": "./src/distribution.ts",
     "./env.ts": "./src/env.ts",
     "./format.ts": "./src/format.ts",
     "./interfaces.ts": "./src/interfaces.ts",

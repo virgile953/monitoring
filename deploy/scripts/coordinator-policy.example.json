@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "mode": "dashboard-approved",
+  "allowedChannels": ["stable"],
+  "catalogUrl": "https://virgile953.github.io/rackonte/release-catalog.json",
+  "trustedKeyFiles": ["public.pem"],
+  "planTtlMinutes": 30
+}
