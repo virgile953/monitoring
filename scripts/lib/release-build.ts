@@ -2,12 +2,13 @@ import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, readdirSync, statSync } from 'node:fs'
 import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { basename, join, relative } from 'node:path'
+import { OFFICIAL_DISTRIBUTION } from '../../packages/shared/src/distribution.ts'
 import type {
   ReleaseCatalogArtifact,
   ReleaseCatalogEntry,
   ReleaseCatalogEnvelope,
   ReleaseCatalogPayload,
-} from '@monitoring/shared/releases.ts'
+} from '../../packages/shared/src/releases.ts'
 import {
   channelForVersion,
   copyTreeFiltered,
@@ -146,7 +147,9 @@ export async function buildAgentRelease(options: BuildOptions): Promise<{
       'Go agent source is missing under apps/agent; install Go >= 1.23 and clone the repository or release source archive',
     )
   }
-  const modulePath = 'github.com/virgile953/monitoring/apps/agent'
+  const goMod = await readFile(join(agentDir, 'go.mod'), 'utf8')
+  const modulePath = /^module\s+(\S+)/m.exec(goMod)?.[1]
+  if (!modulePath) throw new Error('Unable to determine Go module path from apps/agent/go.mod')
   const ldflags = [
     '-s',
     '-w',
@@ -245,6 +248,7 @@ export async function buildAgentRelease(options: BuildOptions): Promise<{
     upgradeNotes: notes,
     rollbackNotes:
       'Roll back through the existing rollout mechanism to a previously verified agent release.',
+    signingKeyId: signingKeyId(options.signingKey),
   }
   await writeCatalog(directory, catalog, options.signingKey, options.timestampIso)
 
@@ -312,6 +316,25 @@ async function stageServer(
   }
   const envExample = existsSync(join(root, '.env.example')) ? join(root, '.env.example') : null
   if (envExample) await copyFile(envExample, join(stage, 'env.example'))
+  const keysPath = join(root, 'config/official-release-keys.json')
+  let officialKeys: unknown[] = []
+  if (existsSync(keysPath)) {
+    try {
+      const parsed = JSON.parse(await readFile(keysPath, 'utf8')) as { keys?: unknown[] }
+      officialKeys = Array.isArray(parsed.keys) ? parsed.keys : []
+    } catch {
+      officialKeys = []
+    }
+  }
+  await writeJson(join(stage, 'official-distribution.json'), {
+    schemaVersion: 1,
+    distribution: OFFICIAL_DISTRIBUTION,
+    keys: officialKeys,
+  })
+  const notesFile = join(root, 'release-notes', `server-${options.version}.md`)
+  if (existsSync(notesFile)) {
+    await copyFile(notesFile, join(stage, 'RELEASE_NOTES.md'))
+  }
 
   await mkdir(join(stage, 'bin'), { recursive: true })
   await writeFile(
@@ -339,6 +362,11 @@ exec bun apps/server/dist/index.js "$@"
     buildTimestamp: options.timestampIso,
     runtime: 'bun >= 1.3 (required on target host)',
     official: officialFlag(options),
+    distribution: officialFlag(options) ? OFFICIAL_DISTRIBUTION.identity : 'development',
+    signingKeyId: signingKeyId(options.signingKey),
+    protocolVersion: 1,
+    databaseMigration: JSON.parse(await readFile(join(root, 'version.json'), 'utf8'))
+      .databaseMigration,
   })
   for (const file of await walkFiles(stage)) fixedPermissions(file)
   // Keep the runtime-dependent launcher executable after normalizing the rest
@@ -462,6 +490,7 @@ export async function buildServerRelease(options: BuildOptions): Promise<{
     upgradeNotes: `${serverDevelopmentPrefix}${notes ?? 'Back up the SQLite database, then replace the running version and restart. Migrations run at startup.'}`,
     rollbackNotes:
       'Application rollback requires restoring the pre-upgrade database backup when a newer schema migration has been applied.',
+    signingKeyId: signingKeyId(options.signingKey),
   }
   await writeCatalog(directory, catalog, options.signingKey, options.timestampIso)
 

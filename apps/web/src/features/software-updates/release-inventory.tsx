@@ -2,8 +2,10 @@ import type {
   ArtifactDownloadDTO,
   SoftwareUpdateOverviewDTO,
   SoftwareUpdateReleaseDTO,
+  UpdatePreferencesDTO,
 } from '@monitoring/protocol'
 import { formatBytes, formatDate } from '@monitoring/shared'
+import { useQuery } from '@tanstack/react-query'
 import { HardDriveIcon, RefreshCwIcon, ShieldCheckIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
@@ -25,7 +27,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { api, queryKeys } from '@/lib/api'
 import { useSoftwareUpdateActions } from './mutations'
+import { ReleaseMarkdown } from './release-markdown'
 import { DownloadStatusBadge, UpdateStatusBadge } from './update-status-badge'
 
 export function ReleaseInventory({
@@ -40,6 +44,10 @@ export function ReleaseInventory({
   const [versionSearch, setVersionSearch] = useState('')
   const [selectedRelease, setSelectedRelease] = useState<SoftwareUpdateReleaseDTO | null>(null)
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null)
+  const preferences = useQuery({
+    queryKey: queryKeys.softwareUpdates.preferences,
+    queryFn: () => api.get<UpdatePreferencesDTO>('/software-updates/preferences'),
+  })
 
   const releases = useMemo(() => {
     const term = versionSearch.trim().toLowerCase()
@@ -239,10 +247,12 @@ export function ReleaseInventory({
         <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
           {currentSelected ? (
             <ReleaseDetails
+              key={currentSelected.id}
               release={currentSelected}
               isAdmin={isAdmin}
               demoMode={data.discovery.demoMode}
               actions={actions}
+              preferences={preferences.data}
               confirmRemoveId={confirmRemoveId}
               setConfirmRemoveId={setConfirmRemoveId}
             />
@@ -258,6 +268,7 @@ function ReleaseDetails({
   isAdmin,
   demoMode,
   actions,
+  preferences,
   confirmRemoveId,
   setConfirmRemoveId,
 }: {
@@ -265,6 +276,7 @@ function ReleaseDetails({
   isAdmin: boolean
   demoMode: boolean
   actions: ReturnType<typeof useSoftwareUpdateActions>
+  preferences?: UpdatePreferencesDTO
   confirmRemoveId: string | null
   setConfirmRemoveId: (id: string | null) => void
 }) {
@@ -318,7 +330,21 @@ function ReleaseDetails({
             </div>
           ) : null}
         </div>
-        <Section title="Release notes" text={release.notes} />
+        <ReleaseAcquisition
+          release={release}
+          isAdmin={isAdmin}
+          demoMode={demoMode}
+          actions={actions}
+          preferences={preferences}
+        />
+        <div>
+          <div className="mb-1 text-[10px] uppercase tracking-wider text-muted-foreground">
+            Release notes
+          </div>
+          <div className="rounded-md border bg-muted/30 p-2 text-[11px]">
+            <ReleaseMarkdown text={release.notes} />
+          </div>
+        </div>
         <Section title="Upgrade considerations" text={release.upgradeNotes} />
         <Section title="Rollback considerations" text={release.rollbackNotes} />
         {release.catalog.notes ? null : (
@@ -347,12 +373,178 @@ function ReleaseDetails({
   )
 }
 
+function ReleaseAcquisition({
+  release,
+  isAdmin,
+  demoMode,
+  actions,
+  preferences,
+}: {
+  release: SoftwareUpdateReleaseDTO
+  isAdmin: boolean
+  demoMode: boolean
+  actions: ReturnType<typeof useSoftwareUpdateActions>
+  preferences?: UpdatePreferencesDTO
+}) {
+  const [architectures, setArchitectures] = useState<Array<'amd64' | 'arm64'>>([
+    ...release.architectures,
+  ])
+  const [confirming, setConfirming] = useState(false)
+  const releaseKey = `${release.component}:${release.version}`
+  const skipped = preferences?.skippedReleases.includes(releaseKey) ?? false
+  const reminderAt = preferences?.reminders[releaseKey]
+  const reminderActive = Boolean(reminderAt && reminderAt > Date.now())
+  const ready = release.artifacts.filter((artifact) => artifact.status === 'ready')
+  const failed = release.artifacts.filter((artifact) => artifact.status === 'failed')
+  const totalBytes = release.artifacts
+    .filter((artifact) => architectures.includes(artifact.architecture as 'amd64' | 'arm64'))
+    .reduce((sum, artifact) => sum + artifact.sizeBytes, 0)
+  return (
+    <div className="rounded-md border p-2.5">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <div className="font-medium">
+            {release.component === 'agent'
+              ? 'Agent release acquisition'
+              : 'Server release acquisition'}
+          </div>
+          <p className="mt-0.5 text-[11px] text-muted-foreground">
+            Catalog signature verified · {ready.length} of {release.artifacts.length} artifacts
+            downloaded and digest verified
+            {failed.length ? ` · ${failed.length} failed` : ''}. Downloading does not deploy or
+            install anything.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={actions.updatePreferences.isPending}
+            onClick={() =>
+              actions.updatePreferences.mutate({ snooze: 'tomorrow', remindRelease: releaseKey })
+            }
+          >
+            Remind me tomorrow
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={actions.updatePreferences.isPending}
+            onClick={() =>
+              actions.updatePreferences.mutate({ snooze: 'week', remindRelease: releaseKey })
+            }
+          >
+            Remind in 7 days
+          </Button>
+          <Button
+            size="sm"
+            variant={skipped ? 'secondary' : 'outline'}
+            disabled={actions.updatePreferences.isPending}
+            onClick={() =>
+              actions.updatePreferences.mutate(
+                skipped ? { clearSkip: releaseKey } : { skipRelease: releaseKey },
+              )
+            }
+          >
+            {skipped ? 'Clear skip' : 'Skip this version'}
+          </Button>
+        </div>
+      </div>
+      {skipped || reminderActive ? (
+        <p className="mt-1 text-[11px] text-muted-foreground">
+          {skipped ? 'This release is skipped for your user account. ' : ''}
+          {reminderActive ? `Reminder set for ${new Date(reminderAt!).toLocaleString()}. ` : ''}
+          History and manual installation remain available for administrators.
+        </p>
+      ) : null}
+      <div className="mt-2 flex flex-wrap items-center gap-3 text-[11px]">
+        {release.artifacts.map((artifact) => (
+          <label
+            key={artifact.architecture}
+            className="flex items-center gap-1.5"
+            title={artifact.status}
+          >
+            <input
+              type="checkbox"
+              checked={architectures.includes(artifact.architecture as 'amd64' | 'arm64')}
+              onChange={(event) =>
+                setArchitectures((current) =>
+                  event.target.checked
+                    ? [...new Set([...current, artifact.architecture as 'amd64' | 'arm64'])]
+                    : current.filter((item) => item !== artifact.architecture),
+                )
+              }
+            />
+            {artifact.architecture} · {formatBytes(artifact.sizeBytes)} · {artifact.status}
+          </label>
+        ))}
+      </div>
+      {confirming ? (
+        <div
+          role="alertdialog"
+          aria-label="Confirm release download"
+          className="mt-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-[11px]"
+        >
+          <p className="font-medium">
+            {release.component === 'agent'
+              ? 'Downloading this release will not update any machines.'
+              : 'Downloading this release will not install it.'}
+          </p>
+          <p className="mt-0.5 text-muted-foreground">
+            {formatBytes(totalBytes)} · {architectures.join(', ')} · artifacts will be downloaded,
+            checksum-verified and cached only for later reviewed actions.
+          </p>
+          <div className="mt-2 flex gap-2">
+            <Button
+              size="sm"
+              disabled={actions.downloadRelease.isPending}
+              onClick={() => {
+                actions.downloadRelease.mutate({
+                  component: release.component,
+                  version: release.version,
+                  architectures,
+                })
+                setConfirming(false)
+              }}
+            >
+              Confirm download
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => setConfirming(false)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            disabled={
+              !isAdmin ||
+              demoMode ||
+              architectures.length === 0 ||
+              actions.downloadRelease.isPending
+            }
+            onClick={() => setConfirming(true)}
+          >
+            Download selected architectures ({formatBytes(totalBytes)})
+          </Button>
+          <span className="text-[11px] text-muted-foreground">
+            {release.component === 'agent'
+              ? 'Downloading this release will not update any machines. Deployment remains a separate administrator action.'
+              : 'Downloading prepares the verified archive; installation requires a separate reviewed update request.'}
+          </span>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function Section({ title, text }: { title: string; text: string | null }) {
   return (
     <div>
       <div className="text-[10px] uppercase tracking-wider text-muted-foreground">{title}</div>
-      <div className="mt-1 whitespace-pre-wrap rounded-md border bg-muted/30 p-2 text-[11px]">
-        {text?.trim() || 'None provided.'}
+      <div className="mt-1 rounded-md border bg-muted/30 p-2 text-[11px]">
+        <ReleaseMarkdown text={text} />
       </div>
     </div>
   )

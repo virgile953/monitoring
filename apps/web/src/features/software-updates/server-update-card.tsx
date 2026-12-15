@@ -6,11 +6,12 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { ReleaseMarkdown } from './release-markdown'
 import { UpdateStatusBadge } from './update-status-badge'
 
 function CodeBlock({ children }: { children: string }) {
   return (
-    <div className="relative">
+    <div className="relative min-w-0 max-w-full">
       <pre className="overflow-x-auto rounded-md border bg-muted/40 p-3 pr-10 font-mono text-[11px] leading-relaxed">
         {children}
       </pre>
@@ -93,7 +94,11 @@ docker compose ps`}</CodeBlock>
   if (method === 'native-linux') {
     return (
       <div className="space-y-2 text-xs">
-        <p className="font-medium">Native Linux upgrade procedure</p>
+        <p className="font-medium">
+          {server.coordinatorManagedUpdates
+            ? 'Native Linux coordinator upgrade procedure'
+            : 'Native Linux manual upgrade procedure'}
+        </p>
         {release?.artifacts.length ? (
           release.artifacts.map((artifact) => (
             <div key={artifact.id} className="rounded-md border p-2 text-[11px] break-all">
@@ -111,6 +116,9 @@ docker compose ps`}</CodeBlock>
           </p>
         )}
         <p>
+          {server.coordinatorManagedUpdates
+            ? 'Use the native update coordinator review above to prepare, verify and install the release. The application never receives shell or systemd privileges; the independent coordinator verifies the signed catalog and archive, creates a database backup, activates the release and checks readiness and version. If coordinator staging is unavailable, operator approval or the manual procedure below remains supported.'
+            : ''}
           For manual upgrades, verify a database backup and preserve the environment and keys.
           Verify the signed catalog and the archive for this host architecture. Stage it separately.
           Stop enabled workers and the installed server unit. Switch only application files, start
@@ -154,7 +162,7 @@ export function ServerUpdateCard({
 }) {
   const release = server.availableRelease
   return (
-    <div className="space-y-3">
+    <div className="min-w-0 space-y-3">
       <Card>
         <CardHeader className="flex-row items-start justify-between gap-2">
           <div>
@@ -174,7 +182,15 @@ export function ServerUpdateCard({
             label="Available version"
             value={<span className="font-mono">{server.availableVersion ?? '—'}</span>}
           />
-          <Detail label="Installation method" value={server.installationMethod} />
+          <Detail
+            label="Installation method"
+            value={
+              <span>
+                {server.installationMethod}
+                {server.coordinatorManagedUpdates ? ' · coordinator managed' : ' · manual'}
+              </span>
+            }
+          />
           <Detail label="Release channel" value={server.installedChannel} />
           <Detail
             label="Build commit"
@@ -226,7 +242,7 @@ export function ServerUpdateCard({
         </Alert>
       ) : null}
 
-      <div className="grid gap-3 lg:grid-cols-2">
+      <div className="grid min-w-0 gap-3 [&>div]:min-w-0 lg:grid-cols-2">
         <Card>
           <CardHeader>
             <CardTitle className="text-sm">Release notes &amp; operator actions</CardTitle>
@@ -240,8 +256,8 @@ export function ServerUpdateCard({
                     Published {formatDate(release.publishedAt)}
                   </span>
                 </div>
-                <div className="mt-2 whitespace-pre-wrap rounded-md border bg-muted/30 p-2 text-[11px]">
-                  {release.notes?.trim() || 'No release notes provided.'}
+                <div className="mt-2 rounded-md border bg-muted/30 p-2 text-[11px]">
+                  <ReleaseMarkdown text={release.notes} />
                 </div>
               </div>
             ) : (
@@ -264,9 +280,9 @@ export function ServerUpdateCard({
                 <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
                   Rollback considerations
                 </div>
-                <p className="mt-1 whitespace-pre-wrap text-muted-foreground">
-                  {server.rollbackNotes}
-                </p>
+                <div className="mt-1 text-muted-foreground">
+                  <ReleaseMarkdown text={server.rollbackNotes} />
+                </div>
               </div>
             ) : null}
           </CardContent>

@@ -119,15 +119,24 @@ enabled or presented as complete.
 - There is no Redis or multi-node ingestion tier. That is intentional for 5-20 machines; adding one
   requires a demonstrated scaling need.
 
-## Release and update limitations (Phase 8A/8B)
+## Release and update limitations (Phase 8C)
 
-- Official public container images, registry namespace, public GitHub releases/tags, official
-  release source and production signing identity are not published configured services in Phase
-  8A/8B; they are explicitly reserved for Phase 8C. Placeholder registry strings are documentation
-  placeholders only.
-- The optional coordinator supports approved native releases only. The dashboard does not mount the Docker socket, does not execute
-  Dokploy commands or store Dokploy credentials, and provides installation-specific manual guidance
-  plus verified artifact preparation instead.
+- Official distribution is configured for `virgile953/rackonte` (GitHub Releases, GHCR and
+  Pages), but no production signing key, official release tag, package or Pages branch exists
+  until the maintainer activates them. GitHub-side changes require maintainer approval.
+- Native Linux coordinator-managed updates support unchanged database schema migrations with an
+  explicit operator `dashboard-approved` policy. Migration-changing upgrades require the manual
+  procedure. Local rehearsals use a process adapter; production systemd/polkit behavior must be
+  validated on a disposable Linux host. The dashboard never mounts the Docker socket, executes
+  Dokploy commands or stores Dokploy credentials; Compose and Dokploy receive discovery, release
+  notes, immutable image digests and manual guidance only.
+- Coordinator policy must be initialized explicitly on existing installations; they are not
+  silently opted into privileged dashboard-approved updates. Live key provisioning, Pages
+  enabling, container push and first publication are documented remaining maintainer actions.
+- "Update when next online" durable scheduled agent deployment and multi-node catalog/update
+  coordination are not implemented.
+- GitHub private vulnerability reporting, license selection and branch/environment protection
+  review remain maintainer decisions; no license has been selected or changed.
 - Automatic agent installation is disabled by default and automatic unattended fleet updates are not
   performed; rollouts reuse explicit administrator actions, canary support and existing provisioning
   policy. There is no privileged agent self-updater during this phase.

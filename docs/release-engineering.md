@@ -3,7 +3,10 @@
 ## Commands
 
 All release commands are Bun/TypeScript scripts under `scripts/` and accept isolated output
-directories (`--out` or `--output`). They never push tags, publish images or create GitHub releases.
+directories (`--out` or `--output`). Preparation, validation, doctor, build and dry-run never push
+tags, publish images or create GitHub releases; official publication runs only in tag-triggered
+GitHub Actions workflows after trusted signing and verification. See
+[maintainer-releases.md](maintainer-releases.md) and [release-publishing.md](release-publishing.md).
 
 ```bash
 bun run release:build [--component server|agent|all] [--version <semver>] [--channel stable|beta] --out <dir>
@@ -15,11 +18,18 @@ bun run release:verify <release-directory> --key <public-key.pem>
 bun run release:dry-run [--component all|server|agent] [--version <semver>] [--channel stable|beta] --out <dir>
 bun run release:rehearse
 bun run test:release
+bun run release:prepare server patch|minor|major|<semver> [--dry-run]
+bun run release:validate [--tag server-v<version>|agent-v<version>] [--release <dir>]
+bun run release:doctor
+bun run release:catalog merge|revoke ...
+bun run release:publish --tag server-v<version>  # prints/validates plan; remote publication via tag workflow
 ```
 
 `release:manifest` re-signs an existing catalog after explicit metadata follow-up (requires
 `RELEASE_SIGNING_PRIVATE_KEY`). `release:build` uses `RELEASE_SIGNING_PRIVATE_KEY` (or
 `RELEASE_CATALOG_PRIVATE_KEY`/`AGENT_SIGNING_PRIVATE_KEY`), and refuses an unsigned official build.
+Official workflows require `RELEASE_SIGNING_PRIVATE_KEY`, derive the public key and fail unless its
+key ID is active in `config/official-release-keys.json`; they never fall back to an ephemeral key.
 `--ephemeral-key`/dry-run generate an in-memory test-only Ed25519 key and write a public key file for
 verification; the private key is never written to disk, printed or committed. `--allow-dirty` marks
 the output development/non-official. Existing non-empty output is never overwritten without an
@@ -90,12 +100,14 @@ the builder honors `SOURCE_DATE_EPOCH` and `--rewrite-timestamp`/provenance sett
 
 `release:dry-run` runs protocol compatibility preflight, builds the requested components with
 temporary test identity into an isolated directory, verifies the complete set and cleans up
-temporary output unless `--keep` or an explicit output path was requested. Workflows
-`release-verify.yml`, `release-dry-run.yml`, `release-agent.yml` and `release-server.yml` are
-manually triggered (or verification on PR/push) and never publish. They use ephemeral test keys by
-default, upload review artifacts for a bounded retention period, require no production secrets and
-use read-only `contents` permissions. Production publication, official signing keys, official
-container registry namespace and official release source remain Phase 8C maintainer decisions.
+temporary output unless `--keep` or an explicit output path was requested. `release-verify.yml`
+(PR/push) and `release-dry-run.yml` (manual) use ephemeral test keys only, upload bounded review
+artifacts and have read-only permissions. Official `release-server.yml` and `release-agent.yml`
+run only on strictly validated `server-v*` / `agent-v*` tags on the trusted default branch, require
+environment-protected signing secrets, run quality gates, verify signed artifacts, publish immutable
+GitHub Release assets / GHCR image, merge/sign/publish the persistent catalog last and verify it
+anonymously. `release-post-verify.yml` re-checks published catalog signatures and anonymous asset
+downloads. See [release-publishing.md](release-publishing.md).
 
 ## Rackonte verification
 
@@ -110,7 +122,9 @@ container registry namespace and official release source remain Phase 8C maintai
   agent. SSH is never invoked. Native recovery uses the same compiled source packaged under
   fixture versions, process control in a temporary directory, and a deliberately failing process.
   It does not validate production systemd permissions or a historical native migration.
-- The manual server workflow exports an OCI archive with BuildKit SBOM attestations for each
-  platform. OS package visibility depends on scanner support and available package metadata.
-  This complements the existing application SPDX files. A separate QEMU step executes Go protocol
-  tests under ARM64 emulation. Cross-compilation alone provides no runtime coverage.
+- Official server publication builds/pushes multi-architecture images with BuildKit SBOM and
+  provenance enabled and records the immutable image digest in the signed catalog. OS package
+  visibility depends on scanner support and available package metadata; this complements the
+  existing application SPDX files. A QEMU step can execute Go protocol tests under ARM64 emulation;
+  cross-compilation alone provides no runtime coverage. Local process-adapter rehearsals do not
+  validate systemd/polkit or live GitHub Pages/GHCR publication.

@@ -85,12 +85,16 @@ paths are Docker Compose and native Linux with systemd, and each has a complete 
 
 ## Release and distribution
 
-Server and agent versions are independent (`version.json`). Local packaging, signed release
-catalogs, checksums, SPDX SBOMs, production container template and native archives are implemented
-without requiring official infrastructure. No official images or releases have been published yet;
-official source publication is reserved for Phase 8C. See [docs/releases.md](docs/releases.md),
-[docs/release-engineering.md](docs/release-engineering.md), [docs/upgrading.md](docs/upgrading.md)
-and [docs/software-updates.md](docs/software-updates.md).
+Server and agent versions are independent (`version.json`). Official distribution is prepared for
+the public repository `virgile953/rackonte`: GitHub Releases host immutable signed archives,
+GitHub Container Registry hosts multi-architecture server images and GitHub Pages serves the signed
+release catalog. Maintainer commands prepare/validate releases and GitHub Actions publish only
+trusted tagged commits after signing and verification. No production release has been published
+yet; activation requires provisioning the official signing key and enabling Pages as described in
+[docs/release-publishing.md](docs/release-publishing.md). See also
+[docs/maintainer-releases.md](docs/maintainer-releases.md), [docs/official-distribution.md](docs/official-distribution.md),
+[docs/upgrading.md](docs/upgrading.md), [docs/server-updates.md](docs/server-updates.md) and
+[docs/software-updates.md](docs/software-updates.md).
 
 ## Commands
 

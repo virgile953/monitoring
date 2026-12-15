@@ -5,7 +5,7 @@ export const request = z
   .object({
     action: z.enum(['install', 'cancel']),
     id: z.string().uuid(),
-    target: z.string().regex(/^\d+\.\d+\.\d+$/),
+    target: z.string().regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/),
     digest: z.string().regex(/^[a-f0-9]{64}$/),
     at: z.number().int().nonnegative(),
     confirmed: z.literal(true),
@@ -29,9 +29,15 @@ export interface Plan {
   target: string
   digest: string
   migration: string
+  planId?: string
+  releaseId?: string
+  channel?: string
+  expiresAt?: number
+  checks?: string[]
+  downloadSize?: number
 }
 export interface Adapter {
-  inspect(actor?: string): Plan
+  inspect(actor?: string, expected?: { target?: string; digest?: string }): Plan
   prepare(plan: Plan): void
   stop(): Promise<void>
   backup(id: string): void
@@ -73,7 +79,8 @@ export class Lifecycle {
     try {
       plan = this.adapter.inspect()
     } catch {
-      blocker = 'Check approved release, signature, installation, free space and active jobs.'
+      blocker =
+        'Check approved release, coordinator policy, signature, installation, free space and active jobs.'
     }
     return { plan, blocker, history, events }
   }
@@ -103,7 +110,10 @@ export class Lifecycle {
       return
     }
     if (this.busy) throw Error('Update in progress')
-    const plan = this.adapter.inspect(order.actor)
+    const plan = this.adapter.inspect(order.actor, {
+      target: order.target,
+      digest: order.digest,
+    })
     if (
       order.target !== plan.target ||
       order.digest !== plan.digest ||
@@ -137,7 +147,10 @@ export class Lifecycle {
     let stopping = false
     try {
       mark('preparing')
-      const plan = this.adapter.inspect(row.actor)
+      const plan = this.adapter.inspect(row.actor, {
+        target: row.target,
+        digest: row.digest,
+      })
       if (
         Date.now() > row.at + 900000 ||
         row.previous !== plan.from ||

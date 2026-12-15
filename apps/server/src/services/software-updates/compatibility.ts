@@ -46,6 +46,7 @@ export function resolveServerAvailability(input: {
     input.entries,
     (entry) =>
       entry.component === 'server' &&
+      !entry.revokedAt &&
       channelAccepts(input.channel, entry.channel) &&
       entry.platforms.includes('linux') &&
       entry.artifacts.some(
@@ -169,6 +170,7 @@ function resolveSingle(input: AgentInput): ResolvedAvailability {
     input.entries,
     (entry) =>
       entry.component === 'agent' &&
+      !entry.revokedAt &&
       channelAccepts(input.channel, entry.channel) &&
       entry.platforms.includes('linux') &&
       entry.architectures.includes(architecture) &&

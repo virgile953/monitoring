@@ -4,9 +4,9 @@ import (
 	"context"
 	"time"
 
-	"github.com/virgile953/monitoring/apps/agent/internal/collectors"
-	"github.com/virgile953/monitoring/apps/agent/internal/protocol"
-	"github.com/virgile953/monitoring/apps/agent/internal/shared"
+	"github.com/virgile953/rackonte/apps/agent/internal/collectors"
+	"github.com/virgile953/rackonte/apps/agent/internal/protocol"
+	"github.com/virgile953/rackonte/apps/agent/internal/shared"
 )
 
 func (runtime *Runtime) startLoops() {

@@ -127,6 +127,7 @@ export const queryKeys = {
     server: ['software-updates', 'server'] as const,
     releases: ['software-updates', 'releases'] as const,
     settings: ['software-updates', 'settings'] as const,
+    preferences: ['software-updates', 'preferences'] as const,
   },
   tokens: ['enrollment-tokens'] as const,
   hostKeys: ['host-keys'] as const,

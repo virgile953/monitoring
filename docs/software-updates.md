@@ -3,8 +3,10 @@
 The Software updates dashboard (`Settings → Software updates`) provides discovery, compatibility,
 verified artifact caching, installation-specific server upgrade guidance and entry points into the
 existing agent deployment workflows. Existing **Agent versions** (releases, fleet, rollouts) and
-**Agent deployments** remain responsible for execution and history. The server never self-replaces,
-never mounts the Docker socket and never requires Docker or Dokploy credentials.
+**Agent deployments** remain responsible for execution and history. Supported native Linux
+coordinator installations can prepare, review, backup, install, verify and recover server releases
+through the independent coordinator; Docker Compose and Dokploy remain guidance-only. The
+application never mounts the Docker socket or requires Docker/Dokploy credentials.
 
 ## Components
 
@@ -19,16 +21,21 @@ deployed-release inventory; verified downloaded agent artifacts register there t
 ## Release sources and settings
 
 Sources: `local` (operator supplied signed artifacts under `AGENT_ARTIFACTS_DIR`), `http`
-(configured signed catalog URL), `official` (only when `OFFICIAL_RELEASE_SOURCE_URL` is explicitly
-set by the operator), and `offline` mode. With no source configured an installation monitors
-normally; official distribution is not configured in Phase 8A/8B and reports
-`Official release source unavailable (reserved for Phase 8C)`. No placeholder domain is contacted.
+(configured signed catalog URL), `official` (official builds with embedded distribution identity,
+catalog URL and trusted public keys, or explicitly configured by the operator via
+`OFFICIAL_RELEASE_SOURCE_URL` / `RELEASE_CATALOG_PUBLIC_KEY`), and `offline` mode. Development
+builds, forks and installations without official configuration never silently contact the official
+service. With no source configured an installation monitors normally and explains how to configure
+one. No placeholder domain is contacted.
 
 Settings: discovery enabled, offline mode, active source, source URL/name, server/agent channels
 (`stable` or `beta`), automatic checks, check interval (5–10080 minutes), automatic verified
-artifact download, cache retention (1–20 releases per component/architecture). Defaults: automatic
-agent installation disabled, assisted native deployment opt-in, automatic checks disabled,
-automatic downloads disabled, retention 3. Built-in environment precedence:
+artifact download, cache retention (1–20 releases per component/architecture). New official
+installations default to official source, stable channels, automatic checks enabled (6 hour
+interval with scheduling jitter and bounded exponential backoff), automatic downloads disabled,
+automatic installation disabled, retention 3. Existing installations preserve their configured
+preferences; unsigned/custom/development defaults stay local with automatic checks disabled until
+configured. Built-in environment precedence:
 `UPDATE_SOURCE_URL` forces the HTTP source, `UPDATE_OFFLINE` forces offline; these show as
 environment overrides. Trusted signing keys are operator-controlled through
 `RELEASE_CATALOG_PUBLIC_KEY` (fallback `AGENT_SIGNING_PUBLIC_KEY`/`AGENT_SIGNING_PRIVATE_KEY` env for
@@ -86,10 +93,13 @@ recommendation, rollback notes, Docker Compose / Dokploy / Native Linux / develo
 authoritative preview with targets, architecture distribution, required artifacts and rollback
 targets, canary selection, start rollout through existing `RolloutService`), **Releases & cache**
 (component/version/channel/source/architecture/size/status/verification/rollback, detail dialog,
-download/cancel/retry/verify/pin/remove, import/retention) and **Update settings** (explicit save,
-conflict draft table). Release notes are rendered as plain text, never HTML. A subtle navigation
-indicator distinguishes server update available, agent updates available, discovery unavailable and
-verification failure without per-browser polling of external sources.
+download/cancel/retry/verify/pin/remove, import/retention, release-level selected-architecture
+download and explicit no-deployment notice, per-user reminder/skip controls) and **Update settings**
+(explicit save, conflict draft table). Release notes use a restricted safe Markdown renderer (no
+HTML/active content). The navbar update menu shows the count of distinct actionable releases (not
+machines), release rows with review/remind actions, last checked time, discovery unavailable/stale,
+failed downloads/deployments and incompatible counts without contacting external sources from the
+browser.
 
 ## Permissions, audit and demonstration
 

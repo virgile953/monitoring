@@ -37,7 +37,57 @@ contact the socket. A native installation using `/opt/rackonte`, `/var/lib/racko
 and `INSTALLATION_METHOD=native-linux` uses the coordinator automatically; set
 `RACKONTE_UPDATER=disabled` only to return to manual instructions.
 
-This remains a constrained staging feature: the rehearsal uses real local Bun bundles and SQLite
+### Coordinator-managed staging and installation-level policy
+
+Operators choose one installation-level policy in operator-owned `/etc/rackonte/updater/policy.json`
+(root-owned, group-readable by `rackonte-control`; never writable by the application):
+
+```json
+{
+  "schemaVersion": 1,
+  "mode": "dashboard-approved",
+  "allowedChannels": ["stable"],
+  "catalogUrl": "https://virgile953.github.io/rackonte/release-catalog.json",
+  "trustedKeyFiles": ["public.pem"],
+  "planTtlMinutes": 30
+}
+```
+
+`mode` is `disabled`, `manual` or `dashboard-approved`. Existing installations without a policy
+file keep legacy `manual` behavior with `approval.json`; they are never silently opted into
+dashboard-approved updates. New installs can opt in during setup with
+`RACKONTE_COORDINATOR_POLICY=dashboard-approved deploy/scripts/setup-coordinator.sh`, which
+initializes `public.pem` from the release's embedded official public keys only when explicitly
+requested. A custom/private installation supplies its own operator-owned `public.pem` (or
+`trustedKeyFiles`) and catalog URL.
+
+In `dashboard-approved` mode the dashboard does not supply paths, URLs, shell commands, service
+names or public keys. A fresh administrator session requests staging for a specific release
+identity (`releaseId`, `version`, digest and host architecture) through a narrow coordinator
+operation. The coordinator independently loads the operator policy/trusted keys, fetches/verifies
+the signed catalog, checks allowed channel/revocation/architecture/protocol/unchanged database
+migration/active workers and provisioning/rollouts, downloads the exact artifact over HTTPS (HTTP
+allowed only for explicit loopback tests), verifies size and SHA-256, rejects unsafe archive
+paths/links/file types, validates the extracted release layout and migrations, and stores the
+archive in coordinator-owned state with an expiring installation plan (stable id, creation/expiry,
+target digest, schema/state fingerprint, preflight checks). Reviewing the plan and confirming
+requires a fresh admin session; revalidation rejects expired/stale plans, changed digest/version,
+revocation, installation changes or conflicting operations. The existing lifecycle then creates a
+verified SQLite backup, atomically activates, starts and verifies health/readiness/version/database,
+and performs one compatible rollback reported as `recovered` (not success). Migration-changing
+upgrades remain manual; no restore occurs automatically.
+
+Legacy `manual` mode remains supported: stage signed `release-catalog.json`, archive and trusted
+`public.pem` in `/etc/rackonte/updater` and write `approval.json` with the exact release identity.
+Manual approval files are never expanded into broader privileges. Coordinator-managed staging is
+a real local implementation verified with process adapters and isolated tests; verify systemd
+service behavior, permissions and power-loss interruption on a disposable Linux host before
+relying on it in production. The coordinator itself is upgraded from release files only while no
+update operation is active; keep its journal/state compatible and preserve state across upgrades.
+
+### Legacy manual approval workflow
+
+This remains a constrained staging feature: local rehearsals use real local Bun bundles and SQLite
 with a process adapter; verify host service policy, permissions, power-loss recovery and schema
 handling in staging. Supported installations use Linux AMD64 or ARM64, Bun 1.3 or later, GNU tar,
 diff, systemd, one application process, one SQLite database, identical migrations, protocol 1 and
@@ -45,8 +95,7 @@ stable forward releases with no manual actions. An optional `rackonte-provisione
 for SSH provisioning; the coordinator stops it before the application, restarts it only after the
 new version passes readiness, and rejects active provisioning jobs/rollouts during preflight. Use
 `workers: true` in approval metadata when the worker is enabled. Treat every migration, credential
-transition and uncertain downgrade path as manual. No unattended selection or installation policy
-is supported.
+transition and uncertain downgrade path as manual. Unattended automatic installation is not supported; automatic checks remain separate from administrator-approved installation.
 
 1. Prepare /opt/rackonte/releases with a verified release unpacked under its exact version and
    /opt/rackonte/current pointing to that directory. Use deploy/systemd/rackonte.service and
@@ -76,8 +125,9 @@ is supported.
    `RACKONTE_UPDATER_SOCKET`, `RACKONTE_UPDATER_INBOX`, `RACKONTE_HEALTH_URL`,
    `RACKONTE_SERVICE`, `RACKONTE_PROVISIONER_SERVICE`, `RACKONTE_SYSTEMCTL`. For a non-loopback
    listener set `RACKONTE_HEALTH_URL` to the local listener used by the proxy.
-3. Stage the signed release-catalog.json, matching native archive and independently trusted
-   public.pem in /etc/rackonte/updater. Only the operator may write here. Review the exact release,
+3. For legacy `manual` policy (or no policy file), stage the signed release-catalog.json, matching
+   native archive and independently trusted public.pem in /etc/rackonte/updater. Only the operator
+   may write here. Review the exact release,
    runtime, free space, worker state, protocol, schema and recovery path before writing
    approval.json. Set `workers` to true when the provisioner worker is enabled. The following
    illustrates its fields. Replace the digest with the exact 64 lowercase hexadecimal characters
@@ -132,8 +182,8 @@ is supported.
 ### Notifications
 
 Opt in through RACKONTE_UPDATE_DESTINATIONS (comma-separated enabled destination IDs) and
-RACKONTE_UPDATE_EVENTS (comma-separated available, approaching, preparing, completed, failed,
-recovering, recovered, intervention). Existing delivery policy applies. The application polls
+RACKONTE_UPDATE_EVENTS (comma-separated available, agent-available, approaching, preparing, completed, failed,
+recovering, recovered, intervention; notification jobs deduplicate by stable release/request identity). Existing delivery policy applies. The application polls
 once per minute and deduplicates by request or available version and destination. The approaching
 window is one hour. Reconciliation covers up to 100 recent events, with a 24-hour lookback for
 transitions. Messages can be delayed while the server is down. An external monitor is still

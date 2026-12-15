@@ -2,17 +2,18 @@
 
 ## Supported versions
 
-This project is preparing its first public open-source release. Until versioned releases are
-published, security fixes are made on the current development branch and the latest released
-version only. Older snapshots, forks and privately modified builds are not maintained by the
-project; their operators are responsible for backporting fixes.
+This project is preparing its first official public release under `virgile953/rackonte`.
+Until versioned releases are published, security fixes are made on the current development branch
+and the latest released version only. Older snapshots, forks and privately modified builds are not
+maintained by the project; their operators are responsible for backporting fixes.
 
 ## Reporting a vulnerability
 
-**Maintainer configuration still required:** before publishing the repository, enable private
-vulnerability reporting through GitHub Security Advisories (or configure the maintainer's documented
-private contact channel) and replace this section with that exact mechanism. Do not send
-vulnerability details to a public issue, discussion or pull request.
+The repository is public. Use GitHub private vulnerability reporting / Security Advisories when
+the maintainer has enabled it; otherwise contact the maintainer privately through the contact
+mechanism listed on their GitHub profile. Do not send vulnerability details to a public issue,
+discussion or pull request. Enabling private vulnerability reporting is part of the release
+activation checklist in `docs/release-publishing.md`.
 
 When a private reporting channel is configured, include:
 

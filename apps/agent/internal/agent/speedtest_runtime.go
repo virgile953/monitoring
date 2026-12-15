@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/virgile953/monitoring/apps/agent/internal/protocol"
-	"github.com/virgile953/monitoring/apps/agent/internal/shared"
-	"github.com/virgile953/monitoring/apps/agent/internal/speedtest"
+	"github.com/virgile953/rackonte/apps/agent/internal/protocol"
+	"github.com/virgile953/rackonte/apps/agent/internal/shared"
+	"github.com/virgile953/rackonte/apps/agent/internal/speedtest"
 )
 
 const (

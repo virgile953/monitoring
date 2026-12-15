@@ -20,6 +20,15 @@ export interface ReleaseProtocolRange {
   maximum: number
 }
 
+export interface ReleaseContainerImage {
+  registry: string
+  image: string
+  tag: string
+  digest: string
+  architectures: Array<'amd64' | 'arm64'>
+  platform: 'linux'
+}
+
 export interface ReleaseCatalogEntry {
   component: ReleaseComponent
   version: string
@@ -36,12 +45,21 @@ export interface ReleaseCatalogEntry {
   databaseMigration: string | null
   upgradeNotes: string | null
   rollbackNotes: string | null
+  /** Optional additive metadata; existing schema-1 readers safely ignore these. */
+  signingKeyId?: string
+  containerImages?: ReleaseContainerImage[]
+  revokedAt?: number | null
+  revocationReason?: string | null
 }
 
 export interface ReleaseCatalogPayload {
   schemaVersion: number
   generatedAt: number
   releases: ReleaseCatalogEntry[]
+  /** Monotonic signed catalog generation for replay protection. */
+  generation?: number
+  distribution?: string
+  previousGenerationSha256?: string
 }
 
 export interface ReleaseCatalogEnvelope {

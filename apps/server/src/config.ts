@@ -7,6 +7,7 @@ import {
   optionalEnv,
   parseCommaList,
 } from '@monitoring/shared/env.ts'
+import { loadOfficialDistributionConfig } from './build-info.ts'
 import { nativeDataRoot } from './installation.ts'
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error'
@@ -84,6 +85,11 @@ export interface AppConfig {
   updateOffline: boolean
   updateAllowInsecureHttp: boolean
   officialUpdateSourceUrl?: string
+  officialDistribution?: {
+    identity: string
+    catalogUrl: string
+    keyIds: string[]
+  }
   deploymentAdminUrl?: string
   metrics: boolean
 }
@@ -254,6 +260,7 @@ export function createConfig(
     ? `${appUrl.replace(/^http/, 'ws').replace(/:\d+$/, '')}:${agentPort}`
     : `ws://127.0.0.1:${agentPort}`
 
+  const embeddedOfficial = loadOfficialDistributionConfig()
   const trustedOrigins = [
     appUrl,
     ...(isProduction ? [] : ['http://localhost:5173', 'http://127.0.0.1:5173']),
@@ -368,12 +375,24 @@ export function createConfig(
       optionalEnv('ARTIFACT_CACHE_DIR') ?? path.join(dataDir, 'artifact-cache'),
     ),
     releaseCatalogPublicKey:
-      optionalEnv('RELEASE_CATALOG_PUBLIC_KEY') ?? optionalEnv('AGENT_SIGNING_PUBLIC_KEY'),
+      optionalEnv('RELEASE_CATALOG_PUBLIC_KEY') ??
+      optionalEnv('AGENT_SIGNING_PUBLIC_KEY') ??
+      (embeddedOfficial && embeddedOfficial.keys.length > 0
+        ? embeddedOfficial.keys.map((key) => key.publicKey).join('\n')
+        : undefined),
     updateSourceUrl: optionalEnv('UPDATE_SOURCE_URL'),
     updateSourceName: optionalEnv('UPDATE_SOURCE_NAME'),
     updateOffline: envBool('UPDATE_OFFLINE', false),
     updateAllowInsecureHttp: envBool('UPDATE_ALLOW_INSECURE_HTTP', false),
-    officialUpdateSourceUrl: optionalEnv('OFFICIAL_RELEASE_SOURCE_URL'),
+    officialUpdateSourceUrl:
+      optionalEnv('OFFICIAL_RELEASE_SOURCE_URL') ?? embeddedOfficial?.catalogUrl,
+    officialDistribution: embeddedOfficial
+      ? {
+          identity: embeddedOfficial.identity,
+          catalogUrl: embeddedOfficial.catalogUrl,
+          keyIds: embeddedOfficial.keys.map((key) => key.keyId),
+        }
+      : undefined,
     deploymentAdminUrl: optionalEnv('DEPLOYMENT_ADMIN_URL'),
     metrics: envBool('METRICS_ENABLED', false),
   }
@@ -397,5 +416,16 @@ export function createConfig(
   }
   merged.managementEnabled = merged.operatingMode !== 'monitoring'
   merged.provisioningEnabled = merged.operatingMode === 'provisioning'
+  if (
+    overrides.officialDistribution === undefined &&
+    embeddedOfficial &&
+    !overrides.officialUpdateSourceUrl
+  ) {
+    merged.officialDistribution = {
+      identity: embeddedOfficial.identity,
+      catalogUrl: embeddedOfficial.catalogUrl,
+      keyIds: embeddedOfficial.keys.map((key) => key.keyId),
+    }
+  }
   return validateConfig(merged, options.role ?? 'server')
 }

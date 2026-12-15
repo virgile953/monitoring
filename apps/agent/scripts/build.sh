@@ -9,7 +9,8 @@ version="${VERSION:-$default_version}"
 out_dir="${OUT_DIR:-$app_dir/dist}"
 mkdir -p "$out_dir"
 
-ldflags="-s -w -X github.com/virgile953/monitoring/apps/agent/internal/buildinfo.Version=${version}"
+module_path="$(go list -m)"
+ldflags="-s -w -X ${module_path}/internal/buildinfo.Version=${version}"
 
 build() {
   local arch="$1"

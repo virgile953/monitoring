@@ -27,7 +27,7 @@ concurrency:
 
 jobs:
   dry-run:
-    name: Local-style dry run (nothing is published)
+    name: Isolated ephemeral dry run (nothing is published)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -45,16 +45,21 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
       - name: Run isolated release dry run
+        env:
+          COMPONENT: ${{ inputs.component }}
+          VERSION: ${{ inputs.version }}
+          CHANNEL: ${{ inputs.channel }}
         run: |
-          args=(--component "${{ inputs.component }}" --channel "${{ inputs.channel }}" --output "$RUNNER_TEMP/dry-run")
-          if [ -n "${{ inputs.version }}" ]; then args+=(--version "${{ inputs.version }}"); fi
+          set -euo pipefail
+          args=(--component "$COMPONENT" --channel "$CHANNEL" --output "$RUNNER_TEMP/dry-run")
+          if [ -n "$VERSION" ]; then args+=(--version "$VERSION"); fi
           bun run release:dry-run "${args[@]}"
       - name: Verify dry-run release set
         run: bun run release:verify "$RUNNER_TEMP/dry-run" --key "$RUNNER_TEMP/dry-run/dry-run-public-key.pem"
       - name: Upload review artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: release-dry-run-${{ inputs.component }}-test-signed
+          name: release-dry-run-test-signed
           path: ${{ runner.temp }}/dry-run
           retention-days: 14
           if-no-files-found: error

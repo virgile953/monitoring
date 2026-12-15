@@ -30,6 +30,7 @@ export async function reconcileNotifications(
   config: AppConfig,
   available: string | null,
   read: (config: AppConfig) => Promise<unknown> = coordinator,
+  availableAgents: string[] = [],
 ) {
   const ids = config.updateNotificationDestinations
   if (config.demoMode || !ids?.length) return
@@ -61,6 +62,7 @@ export async function reconcileNotifications(
     }
   }
   if (available) queue('available', available, available)
+  for (const version of availableAgents) queue('agent-available', `agent:${version}`, version)
   const status = observation.safeParse(await read(config))
   if (status.success)
     for (const e of status.data.events) {

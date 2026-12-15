@@ -58,8 +58,13 @@ version/architecture context, never signing material.
   reuses the existing release manifest so historical binaries remain available for
   rollback.
 
-Official public release keys and release infrastructure are reserved for Phase 8. No
-production key or release artifact was created or replaced during this phase.
+Official public keys live in `config/official-release-keys.json` (public only) and are embedded in
+official builds as `official-distribution.json`; private keys are provisioned only as GitHub
+environment secrets `RELEASE_SIGNING_PRIVATE_KEY` in `release-server`/`release-agent`. No production
+key or official release artifact was generated during implementation. Use `bun run release:keygen`
+after maintainer approval to create a new key securely; multiple active keys with distinct key IDs
+allow rotation, and compromised keys can be marked revoked/removed for future builds without
+trusting catalog-supplied keys. See [maintainer-releases.md](maintainer-releases.md).
 
 ## Rotation, retention and recovery
 
@@ -74,6 +79,12 @@ production key or release artifact was created or replaced during this phase.
   is suspected compromised, stop distributing its manifest, replace the trusted public
   key, re-sign retained releases with a new key, and use normal agent update/rollback
   controls.
+- Release catalog key rotation: add the new public key entry alongside the old active key in
+  `config/official-release-keys.json`, provision the new private key in both release environments,
+  and publish. `release:catalog-publish.ts` verifies the existing `gh-pages` catalog with any active
+  trusted key, signs the new generation with the new key, and preserves immutable release entries.
+  Remove the old key only after a catalog signed by the new key is live and verified; never let a
+  catalog payload supply its own trust root.
 - Artifact directories are operator-controlled. Do not grant write access to the
   monitoring server process; only the release process should update files there.
 
@@ -97,7 +108,8 @@ configured public keys and local/private sources.
 
 Local dry runs, CI dry runs and `release:rehearse` generate ephemeral test-only Ed25519 keys in
 memory/temporary directories and never commit or log private key material. Test identities never
-establish production trust. Production publication, official signing identity, public verification
-key, key custody/rotation procedure and release approval process remain Phase 8C maintainer decisions;
-do not paste private keys into chat or source. See [release-engineering.md](release-engineering.md)
-and [releases.md](releases.md).
+establish production trust; official workflows fail closed without the trusted environment secret
+and both catalog and server artifact verifiers trust configured/embedded public keys, never a key
+downloaded beside an unverified release. Key custody, rotation, revocation and emergency release
+procedures are documented in [maintainer-releases.md](maintainer-releases.md) and
+[release-publishing.md](release-publishing.md).
