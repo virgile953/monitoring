@@ -26,8 +26,11 @@ from coordinator-controlled state.
   push/digest/SBOM/provenance, branch/environment protections, real `RELEASE_SIGNING_PRIVATE_KEY`,
   anonymous public downloads from GitHub.
 - Requires a disposable real systemd host: polkit start/stop via service manager, ownership/ACL
-  permissions, reboot/crash interruption, real coordinator service restart during update. Process
-  adapter tests and local Bun process replacement do not claim production systemd validation.
+  permissions, reboot/crash interruption, real coordinator service restart during update. Use
+  `bun run rehearse:systemd` (`scripts/native-systemd-rehearsal.ts`) on a throwaway VM as described in
+  [native-systemd-rehearsal.md](native-systemd-rehearsal.md). Process adapter tests and local Bun
+  process replacement do not claim production systemd validation; the systemd harness is not run on
+  the developer workstation.
 - Real ARM64 binary execution under emulation may be limited to Go protocol cross-compiled tests
   and architecture metadata/file checks; mixed-architecture rollouts are validated with
   architecture-aware fixtures and artifact selection.

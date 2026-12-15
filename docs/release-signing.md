@@ -79,6 +79,12 @@ trusting catalog-supplied keys. See [maintainer-releases.md](maintainer-releases
   is suspected compromised, stop distributing its manifest, replace the trusted public
   key, re-sign retained releases with a new key, and use normal agent update/rollback
   controls.
+- Release catalog key rotation: add the new public key entry alongside the old active key in
+  `config/official-release-keys.json`, provision the new private key in both release environments,
+  and publish. `release:catalog-publish.ts` verifies the existing `gh-pages` catalog with any active
+  trusted key, signs the new generation with the new key, and preserves immutable release entries.
+  Remove the old key only after a catalog signed by the new key is live and verified; never let a
+  catalog payload supply its own trust root.
 - Artifact directories are operator-controlled. Do not grant write access to the
   monitoring server process; only the release process should update files there.
 

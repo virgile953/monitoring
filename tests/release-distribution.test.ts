@@ -13,19 +13,29 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { loadOfficialDistributionConfig } from '../apps/server/src/build-info.ts'
+import { createConfig } from '../apps/server/src/config.ts'
 import {
   loadCoordinatorPolicy,
   nativeAdapter,
   prepareCoordinatorRelease,
 } from '../apps/server/src/services/server-updates/native.ts'
-import type { ReleaseCatalogEntry, ReleaseCatalogPayload } from '../packages/shared/src/releases.ts'
+import type {
+  ReleaseCatalogEntry,
+  ReleaseCatalogEnvelope,
+  ReleaseCatalogPayload,
+} from '../packages/shared/src/releases.ts'
 import {
   publicKeyFromPrivate,
   sha256File,
   signPayload,
   verifyPayloadSignature,
 } from '../scripts/lib/release.ts'
-import { mergeReleaseCatalog } from '../scripts/lib/release-catalog.ts'
+import {
+  containerImagesForEntry,
+  mergeReleaseCatalog,
+  verifyCatalogEnvelopeWithKeys,
+} from '../scripts/lib/release-catalog.ts'
 import { validateReleaseNotes } from '../scripts/lib/release-notes.ts'
 import { nextVersion } from '../scripts/lib/release-prepare.ts'
 import { createTestContext } from './helpers.ts'
@@ -366,4 +376,359 @@ test('per-user reminder and skip preferences are persisted independently', () =>
   expect(() => updates.updatePreferences('user-a', { skipRelease: '../bad' }, 'user-a')).toThrow(
     /Release identity/,
   )
+})
+
+test('catalog immutability, idempotent duplicates, container metadata and key rotation', async () => {
+  const first = generateKeyPairSync('ed25519')
+  const second = generateKeyPairSync('ed25519')
+  const firstKey = first.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
+  const secondKey = second.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
+  const firstPublic = publicKeyFromPrivate(firstKey)
+  const secondPublic = publicKeyFromPrivate(secondKey)
+  const entry: ReleaseCatalogEntry = {
+    component: 'server',
+    version: '0.2.1',
+    channel: 'stable',
+    releaseId: 'server-0.2.1-abcdef123456',
+    publishedAt: 1000,
+    sourceRevision: 'abcdef123456',
+    notes: 'Release notes.',
+    platforms: ['linux'],
+    architectures: ['amd64', 'arm64'],
+    artifacts: [
+      {
+        id: 'amd64',
+        name: 'server-amd64.tar.gz',
+        platform: 'linux',
+        architecture: 'amd64',
+        checksum: 'a'.repeat(64),
+        sizeBytes: 100,
+      },
+      {
+        id: 'arm64',
+        name: 'server-arm64.tar.gz',
+        platform: 'linux',
+        architecture: 'arm64',
+        checksum: 'b'.repeat(64),
+        sizeBytes: 100,
+      },
+    ],
+    minimumServerVersion: '0.2.1',
+    protocolRange: null,
+    databaseMigration: '0011_software_updates',
+    upgradeNotes: 'Upgrade notes.',
+    rollbackNotes: 'Rollback notes.',
+  }
+  const digest = `sha256:${'c'.repeat(64)}`
+  const containerImages = containerImagesForEntry(entry, 'ghcr.io/virgile953/rackonte', digest)
+  expect(containerImages?.map((image) => image.tag)).toEqual(['0.2.1', '0.2', 'latest'])
+  expect(
+    containerImagesForEntry(
+      { ...entry, version: '0.3.0-beta.1', channel: 'beta' },
+      'ghcr.io/virgile953/rackonte',
+      digest,
+    )?.map((image) => image.tag),
+  ).toEqual(['0.3.0-beta.1', 'beta'])
+  const initial = mergeReleaseCatalog({ entries: [entry], signingKey: firstKey, containerImages })
+  expect(verifyCatalogEnvelopeWithKeys(initial, [firstPublic])).toBe(true)
+  expect(verifyCatalogEnvelopeWithKeys(initial, [secondPublic])).toBe(false)
+  const duplicate = mergeReleaseCatalog({
+    existing: initial,
+    entries: [entry],
+    signingKey: firstKey,
+    containerImages,
+  })
+  expect(duplicate.payload.generation).toBe(2)
+  expect(duplicate.payload.releases[0]).toEqual(initial.payload.releases[0])
+  expect(() =>
+    mergeReleaseCatalog({
+      existing: initial,
+      entries: [{ ...entry, notes: 'Changed notes.' }],
+      signingKey: firstKey,
+      containerImages,
+    }),
+  ).toThrow(/immutable release/)
+  expect(() =>
+    mergeReleaseCatalog({
+      existing: initial,
+      entries: [entry],
+      signingKey: firstKey,
+      containerImages: [
+        { ...containerImages![0]!, digest: `sha256:${'d'.repeat(64)}` },
+        ...containerImages!.slice(1),
+      ],
+    }),
+  ).toThrow(/immutable release/)
+  const rotated = mergeReleaseCatalog({
+    existing: initial,
+    entries: [
+      {
+        ...entry,
+        component: 'agent',
+        version: '0.6.4',
+        releaseId: 'agent-0.6.4-abcdef123456',
+        artifacts: [
+          { ...entry.artifacts[0]!, id: 'agent', name: 'agent-amd64', architecture: 'amd64' },
+        ],
+        architectures: ['amd64'],
+        protocolRange: { minimum: 1, maximum: 1 },
+        minimumServerVersion: null,
+        databaseMigration: null,
+      },
+    ],
+    signingKey: secondKey,
+  })
+  expect(verifyCatalogEnvelopeWithKeys(rotated, [firstPublic, secondPublic])).toBe(true)
+  expect(verifyCatalogEnvelopeWithKeys(rotated, [firstPublic])).toBe(false)
+  // New key signs the envelope after old-key catalog signature verifies with trusted old key.
+  expect(verifyCatalogEnvelopeWithKeys(initial, [firstPublic, secondPublic])).toBe(true)
+})
+
+test('official distribution metadata with empty keys does not enable official source', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rackonte-official-'))
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }))
+  const releaseFile = join(dir, 'RELEASE.json')
+  const distributionFile = join(dir, 'official-distribution.json')
+  writeFileSync(
+    releaseFile,
+    JSON.stringify({
+      schemaVersion: 1,
+      component: 'server',
+      version: '0.2.1',
+      channel: 'stable',
+      official: true,
+      distribution: 'rackonte-official',
+    }),
+  )
+  writeFileSync(
+    distributionFile,
+    JSON.stringify({
+      schemaVersion: 1,
+      distribution: { identity: 'rackonte-official' },
+      keys: [],
+    }),
+  )
+  const env = {
+    MONITORING_RELEASE_FILE: releaseFile,
+    MONITORING_OFFICIAL_DISTRIBUTION_FILE: distributionFile,
+  }
+  expect(loadOfficialDistributionConfig(env)).toBeNull()
+  const config = createConfig({ env: 'test', isProduction: false, ...env } as never)
+  expect(config.officialUpdateSourceUrl).toBeUndefined()
+  expect(config.releaseCatalogPublicKey).toBeUndefined()
+})
+
+test('catalog publication script creates branch, preserves entries and is idempotent', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rackonte-catalog-git-'))
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }))
+  const bare = join(dir, 'origin.git')
+  const work = join(dir, 'work')
+  const runGit = (args: string[], cwd: string) => {
+    const result = Bun.spawnSync(['git', ...args], { cwd, stdout: 'pipe', stderr: 'pipe' })
+    if (result.exitCode !== 0) throw new Error(result.stderr.toString())
+    return result.stdout.toString().trim()
+  }
+  expect(Bun.spawnSync(['git', 'init', '--bare', bare]).success).toBe(true)
+  expect(Bun.spawnSync(['git', 'init', '-b', 'main', work]).success).toBe(true)
+  runGit(['config', 'user.email', 'test@example.invalid'], work)
+  runGit(['config', 'user.name', 'Test'], work)
+  writeFileSync(join(work, 'README.md'), 'test\n')
+  runGit(['add', 'README.md'], work)
+  runGit(['commit', '-m', 'initial'], work)
+  runGit(['remote', 'add', 'origin', bare], work)
+  runGit(['push', 'origin', 'main'], work)
+  const { privateKey } = generateKeyPairSync('ed25519')
+  const privatePem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
+  const publicPem = publicKeyFromPrivate(privatePem)
+  const keyFile = join(dir, 'key.pem')
+  writeFileSync(keyFile, privatePem)
+  const keysFile = join(dir, 'keys.json')
+  writeFileSync(
+    keysFile,
+    JSON.stringify({
+      schemaVersion: 1,
+      distribution: 'rackonte-official',
+      keys: [
+        {
+          keyId: `ed25519:${(await import('node:crypto')).createHash('sha256').update(publicPem).digest('hex').slice(0, 16)}`,
+          publicKey: publicPem,
+          status: 'active',
+        },
+      ],
+    }),
+  )
+  const makeReleaseDir = async (
+    component: 'server' | 'agent',
+    version: string,
+    checksum: string,
+  ) => {
+    const releaseDir = join(dir, `release-${component}-${version}`)
+    mkdirSync(releaseDir, { recursive: true })
+    const entry: ReleaseCatalogEntry = {
+      component,
+      version,
+      channel: 'stable',
+      releaseId: `${component}-${version}-abcdef123456`,
+      publishedAt: 1000,
+      sourceRevision: 'abcdef123456',
+      notes: 'Release notes.',
+      platforms: ['linux'],
+      architectures: ['amd64', 'arm64'],
+      artifacts: [
+        {
+          id: `${component}-${version}-amd64`,
+          name: `${component}-linux-amd64`,
+          platform: 'linux',
+          architecture: 'amd64',
+          checksum,
+          sizeBytes: 10,
+        },
+        {
+          id: `${component}-${version}-arm64`,
+          name: `${component}-linux-arm64`,
+          platform: 'linux',
+          architecture: 'arm64',
+          checksum: checksum.replace(/^./, (c) => (c === 'a' ? 'b' : 'a')),
+          sizeBytes: 10,
+        },
+      ],
+      minimumServerVersion: component === 'server' ? version : null,
+      protocolRange: component === 'agent' ? { minimum: 1, maximum: 1 } : null,
+      databaseMigration: component === 'server' ? '0011_software_updates' : null,
+      upgradeNotes: 'Upgrade notes.',
+      rollbackNotes: 'Rollback notes.',
+    }
+    const payload: ReleaseCatalogPayload = {
+      schemaVersion: 1,
+      generatedAt: 1000,
+      releases: [entry],
+    }
+    writeFileSync(
+      join(releaseDir, 'release-catalog.json'),
+      JSON.stringify({ schemaVersion: 1, payload, signature: signPayload(payload, privatePem) }),
+    )
+    return releaseDir
+  }
+  const publish = (args: string[]) => {
+    const result = Bun.spawnSync(
+      [
+        'bun',
+        'run',
+        join(import.meta.dir, '..', 'scripts/release-catalog-publish.ts'),
+        ...args,
+        '--key-file',
+        keyFile,
+        '--trusted-keys',
+        keysFile,
+        '--repo-root',
+        work,
+        '--confirm-push',
+      ],
+      { stdout: 'pipe', stderr: 'pipe' },
+    )
+    return {
+      exitCode: result.exitCode,
+      stdout: result.stdout.toString(),
+      stderr: result.stderr.toString(),
+    }
+  }
+  const serverDir = await makeReleaseDir('server', '0.2.1', 'a'.repeat(64))
+  const unconfirmed = Bun.spawnSync(
+    [
+      'bun',
+      'run',
+      join(import.meta.dir, '..', 'scripts/release-catalog-publish.ts'),
+      '--component',
+      'server',
+      '--version',
+      '0.2.1',
+      '--release-dir',
+      serverDir,
+      '--container-digest',
+      `sha256:${'c'.repeat(64)}`,
+      '--key-file',
+      keyFile,
+      '--trusted-keys',
+      keysFile,
+      '--repo-root',
+      work,
+    ],
+    { stdout: 'pipe', stderr: 'pipe' },
+  )
+  expect(unconfirmed.exitCode).not.toBe(0)
+  expect(runGit(['--git-dir', bare, 'branch', '--list', 'gh-pages'], dir)).toBe('')
+  const first = publish([
+    '--component',
+    'server',
+    '--version',
+    '0.2.1',
+    '--release-dir',
+    serverDir,
+    '--container-digest',
+    `sha256:${'c'.repeat(64)}`,
+  ])
+  expect(first.exitCode).toBe(0)
+  const agentDir = await makeReleaseDir('agent', '0.6.4', 'd'.repeat(64))
+  const second = publish(['--component', 'agent', '--version', '0.6.4', '--release-dir', agentDir])
+  expect(second.exitCode).toBe(0)
+  const catalogText = Bun.spawnSync(
+    ['git', '--git-dir', bare, 'show', 'gh-pages:release-catalog.json'],
+    { stdout: 'pipe' },
+  ).stdout.toString()
+  const catalog = JSON.parse(catalogText) as ReleaseCatalogEnvelope
+  expect(
+    catalog.payload.releases.map((item) => `${item.component}@${item.version}`).sort(),
+  ).toEqual(['agent@0.6.4', 'server@0.2.1'])
+  expect(catalog.payload.generation).toBe(2)
+  expect(verifyCatalogEnvelopeWithKeys(catalog, [publicPem])).toBe(true)
+  const before = runGit(['--git-dir', bare, 'rev-parse', 'gh-pages'], dir)
+  const duplicate = publish([
+    '--component',
+    'server',
+    '--version',
+    '0.2.1',
+    '--release-dir',
+    serverDir,
+    '--container-digest',
+    `sha256:${'c'.repeat(64)}`,
+  ])
+  expect(duplicate.exitCode).toBe(0)
+  expect(runGit(['--git-dir', bare, 'rev-parse', 'gh-pages'], dir)).toBe(before)
+  const mutated = await makeReleaseDir('server', '0.2.1', 'e'.repeat(64))
+  const conflict = publish([
+    '--component',
+    'server',
+    '--version',
+    '0.2.1',
+    '--release-dir',
+    mutated,
+    '--container-digest',
+    `sha256:${'c'.repeat(64)}`,
+  ])
+  expect(conflict.exitCode).not.toBe(0)
+})
+
+test('official workflows deploy Pages through pinned Actions in workflow mode without legacy PAT hacks', () => {
+  const fs = require('node:fs') as typeof import('node:fs')
+  for (const file of ['release-server.yml', 'release-agent.yml']) {
+    const text = fs.readFileSync(join(import.meta.dir, '..', '.github/workflows', file), 'utf8')
+    expect(text).toContain('actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d')
+    expect(text).toContain('actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9')
+    expect(text).toContain('actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346')
+    expect(text).toContain('include-hidden-files: true')
+    expect(text).toContain('group: release-pages-deployment')
+    const deployJob = text.slice(text.indexOf('  deploy:'))
+    expect(deployJob).not.toContain('RELEASE_SIGNING_PRIVATE_KEY')
+    expect(deployJob).toContain('pages: write')
+    expect(deployJob).toContain('id-token: write')
+    expect(deployJob).toContain('Verify anonymously accessible deployed catalog')
+  }
+  const setup = fs.readFileSync(
+    join(import.meta.dir, '..', 'scripts/release-github-setup.ts'),
+    'utf8',
+  )
+  expect(setup).toContain('build_type=workflow')
+  expect(setup).not.toContain('build_type=legacy')
+  const docs = fs.readFileSync(join(import.meta.dir, '..', 'docs/release-publishing.md'), 'utf8')
+  expect(docs).not.toContain('build_type=legacy')
 })
